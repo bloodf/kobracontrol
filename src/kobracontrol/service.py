@@ -16,6 +16,7 @@ command the state does not allow is refused whatever the page shows.
 
 import base64
 import contextlib
+import math
 import os
 import queue
 import re
@@ -214,6 +215,14 @@ def _background(fn, name):
     threading.Thread(target=fn, name="kobracontrol-" + name, daemon=True).start()
 
 
+
+def _finite(value):
+    """float(value), refusing NaN and infinities (min(hi, nan) is hi: "nan" would clamp to the maximum)."""
+    number = float(value)
+    if not math.isfinite(number):
+        raise ValueError(tr("not a number"))
+    return number
+
 class Service(LocatingMixin, FilesMixin, JobsMixin, StockMixin, UsageMixin):
     def __init__(self, publish, log=print, cert_dir="", tls=None, http_port=18910, mqtt_port=9883,
                  fetch=kobra.fetch_credentials, ledger_path=None, spools_path=None, camera_factory=camera.Camera, relay_factory=camera.Relay,
@@ -237,6 +246,7 @@ class Service(LocatingMixin, FilesMixin, JobsMixin, StockMixin, UsageMixin):
         self._changed = threading.Event()
         self.lease_until, self.camera_on = 0.0, False
         self.camera_mse = False      # the page plays H.264 itself (lease `mse`): Relay, no ffmpeg
+        self._leases = {}            # page ("tab", "device") -> [until, camera, mse]: lease_until & co are their union
         self._relay_refused = {}   # stream URL -> (times refused, until): Relay or the page could not play it
         self._told_no_ffmpeg = False   # the ffmpeg path is needed but ffmpeg is missing: told the page once
         self.ledger = usage.Ledger(usage.LedgerStore(ledger_path, log) if ledger_path else None)
@@ -436,18 +446,27 @@ class Service(LocatingMixin, FilesMixin, JobsMixin, StockMixin, UsageMixin):
         _background(self.stop_cameras, "camera-stop")
         self.release(previous)
 
-    def touch(self, camera=None, stock=None, mse=None, hidden=False):
-        """The page's lease: statuses (and the camera, the stock list when asked) for LEASE_SECONDS. A hidden page
-        lets go at once: no statuses or camera for a tab nobody looks at."""
+    def touch(self, camera=None, stock=None, mse=None, hidden=False, page="tab"):
+        """A page's lease: statuses (and the camera, the stock list when asked) for LEASE_SECONDS. A hidden page
+        lets go at once: no statuses or camera for a tab nobody looks at. Each page (the Kobra Control tab, the page in
+        OrcaSlicer's Device tab) holds its own; the service serves while any of them does, the camera while any of
+        them wants it (Relay only when all of those play it themselves)."""
         if stock:
             self.want_stock()
         with self.lock:
-            self.lease_until = 0.0 if hidden else time.monotonic() + LEASE_SECONDS
+            now = time.monotonic()
+            lease = self._leases.setdefault(page, [0.0, False, False])
+            lease[0] = 0.0 if hidden else now + LEASE_SECONDS
             if camera is not None:
-                self.camera_on = bool(camera)
+                lease[1] = bool(camera)
             if mse is not None:
-                self.camera_mse = bool(mse)
-        if camera is False:
+                lease[2] = bool(mse)
+            watching = [v for v in self._leases.values() if v[1] and v[0] > now]
+            self.lease_until = max(v[0] for v in self._leases.values())
+            self.camera_on = bool(watching)
+            self.camera_mse = bool(watching) and all(v[2] for v in watching)
+            camera_off = camera is False and not watching
+        if camera_off:
             self._relay_refused = {}   # turned off by the user: the next Turn on tries the built-in player again
             _background(self.stop_cameras, "camera-stop")
 
@@ -936,8 +955,8 @@ class Service(LocatingMixin, FilesMixin, JobsMixin, StockMixin, UsageMixin):
     def cmd_set_temp(self, nozzle=None, bed=None):
         data = self._allowed("heat", tr("heating"))
         limits = profiles.limits(data["mode_id"] or "20030")   # per model: a Kobra 3 bed stops at 110, not 120
-        nozzle = None if nozzle is None else max(0, min(float(nozzle), limits["nozzle_max"]))
-        bed = None if bed is None else max(0, min(float(bed), limits["bed_max"]))
+        nozzle = None if nozzle is None else max(0, min(_finite(nozzle), limits["nozzle_max"]))
+        bed = None if bed is None else max(0, min(_finite(bed), limits["bed_max"]))
         if nozzle is None and bed is None:
             raise ValueError(tr("no temperature given"))
         if data["state"] == "printing":   # only a running print takes print/update; paused uses tempature/set
@@ -949,7 +968,7 @@ class Service(LocatingMixin, FilesMixin, JobsMixin, StockMixin, UsageMixin):
         return {"nozzle": nozzle, "bed": bed}
 
     def cmd_set_fan(self, pct):
-        pct = int(max(0, min(100, float(pct))))
+        pct = int(max(0, min(100, _finite(pct))))
         data, printer = self._data(), self._printer()
         sent = self._sent(printer.set_fan(pct))   # fan/setSpeed, verified on the printer: always sent
         if data["state"] == "printing":
@@ -1123,8 +1142,8 @@ class Service(LocatingMixin, FilesMixin, JobsMixin, StockMixin, UsageMixin):
 
     def cmd_dry_start(self, aces, temp, minutes):
         data = self._allowed("heat", tr("drying"))
-        temp = int(max(DRY_TEMP[0], min(DRY_TEMP[1], float(temp))))
-        minutes = int(max(DRY_MINUTES[0], min(DRY_MINUTES[1], float(minutes))))
+        temp = int(max(DRY_TEMP[0], min(DRY_TEMP[1], _finite(temp))))
+        minutes = int(max(DRY_MINUTES[0], min(DRY_MINUTES[1], _finite(minutes))))
         payload = ace.set_dry_payload(self._aces(data, aces), temp, minutes)   # minutes, as the printer counts
         return self._sent(self._printer().set_dry([b["id"] for b in payload["multi_color_box"]],
                                                   payload["multi_color_box"][0]["drying_status"]))

@@ -341,4 +341,5 @@ TEXT = {
     'API key missing: copy it from Kobra Control > Settings > Upload bridge': 'API-Schlüssel fehlt: kopieren Sie ihn unter Kobra Control > Einstellungen > Upload-Brücke',
     "the upload bridge's API key can't be read; try again, or make a new one in Kobra Control > Settings > Upload bridge": 'der API-Schlüssel der Upload-Brücke kann nicht gelesen werden; versuchen Sie es erneut oder erstellen Sie einen neuen unter Kobra Control > Einstellungen > Upload-Brücke',
     'the API key could not be saved (%s)': 'der API-Schlüssel konnte nicht gespeichert werden (%s)',
+    'not a number': 'keine Zahl',
 }

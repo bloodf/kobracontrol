@@ -111,7 +111,8 @@ class CloudError(kobra.KobraError):
 
 def printer_id(host):
     """'cloud:123' -> '123'; '' for a LAN address."""
-    return host[len(HOST_PREFIX):] if isinstance(host, str) and host.startswith(HOST_PREFIX) else ""
+    pid = host[len(HOST_PREFIX):] if isinstance(host, str) and host.startswith(HOST_PREFIX) else ""
+    return pid if pid.isascii() and pid.isdigit() else ""
 
 
 # signing, tokens ----------------------------------------------------------------------------------------------------
@@ -636,7 +637,9 @@ class CloudPrinter:
     nothing is published on it); every command is a REST order. Anything else raises NOT_ON_CLOUD."""
 
     def __init__(self, conn, inner):
-        self.conn, self.inner, self._files = conn, inner, {}
+        # filename -> cloud file id, kept by the connection: a reconnect makes a new CloudPrinter between an upload and
+        # its print
+        self.conn, self.inner, self._files = conn, inner, conn.cloud_files
 
     connected = property(lambda self: self.inner.connected)
     last_rx = property(lambda self: self.inner.last_rx)
@@ -713,6 +716,7 @@ class CloudConnection(connection.Connection):
     def __init__(self, host, account, log=print, tls=tls_context, mqtt_host=MQTT_HOST, mqtt_port=MQTT_PORT):
         super().__init__(host, tls, log, mqtt_port=mqtt_port, fetch=None)
         self.account, self.printer_id, self.mqtt_host = account, printer_id(host), mqtt_host
+        self.cloud_files = {}   # CloudPrinter._files, across reconnects
         self._rest_at = 0.0
 
     def view(self):

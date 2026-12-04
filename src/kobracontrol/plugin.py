@@ -377,24 +377,72 @@ PIPELINE_NAME = "Kobra print setup"
 SETUP_TTL = 15 * 60   # s a print setup choice waits for OrcaSlicer's upload
 _setups = {}          # id -> the print setup choice (ask_print's answer + "weights", "at")
 _setups_lock = threading.Lock()
+SETUPS_DIR = "print_setups"   # in the storage folder: a choice made in another OrcaSlicer window, for this one's bridge
+_SETUP_KEY = re.compile(r"[0-9a-f]{16}")
 
 
 def keep_setup(choice):
-    """The id a print setup choice is kept under until the bridge takes it (or SETUP_TTL passes)."""
+    """The id a print setup choice is kept under until the bridge takes it (or SETUP_TTL passes). Also written to the
+    storage folder: with two OrcaSlicer windows only one binds the bridge's port, and OrcaSlicer's upload from the
+    other window reaches that one."""
     key = secrets.token_hex(8)
     now = time.time()
     with _setups_lock:
         for old in [k for k, v in _setups.items() if now - v["at"] > SETUP_TTL]:
             del _setups[old]
         _setups[key] = {**choice, "at": now}
+    folder = _storage()
+    if folder:
+        try:
+            os.makedirs(os.path.join(folder, SETUPS_DIR), exist_ok=True)
+            data = {k: v for k, v in choice.items() if k != "remember"}
+            with open(os.path.join(folder, SETUPS_DIR, key + ".json"), "w", encoding="utf-8") as f:
+                json.dump(data, f)
+        except (OSError, TypeError, ValueError) as e:   # this window's own bridge still has it in memory
+            log("print setup not shared with other windows (%s)" % e)
     return key
 
 
+def _setup_from_file(key):
+    """The choice another window kept (keep_setup), once, and removed; None when there is none or it is old."""
+    folder = _storage()
+    if not folder:
+        return None
+    path = os.path.join(folder, SETUPS_DIR, key + ".json")
+    try:
+        at = os.path.getmtime(path)
+        with open(path, encoding="utf-8") as f:
+            setup = json.load(f)
+    except (OSError, ValueError):
+        return None
+    finally:
+        try:
+            os.remove(path)
+        except OSError:
+            pass
+    if not isinstance(setup, dict) or time.time() - at > SETUP_TTL:
+        return None
+    args = setup.get("remember_args")
+    weights = setup.get("weights") or {}
+    return {**setup, "at": at, "weights": {int(k): v for k, v in weights.items() if str(k).isdigit()},
+            "remember": (lambda: remember_choice(*args)) if isinstance(args, list) and len(args) == 3 else (lambda: None)}
+
+
 def take_setup(marker):
-    """The choice a G-code's marker names, once: None for no marker, another session's or an old one."""
+    """The choice a G-code's marker names, once: None for no marker, an unknown or an old one. Kept in this
+    process, else by another OrcaSlicer window in the storage folder."""
     key = marker.get("id") if isinstance(marker, dict) else None
+    if not isinstance(key, str) or not _SETUP_KEY.fullmatch(key):
+        return None
     with _setups_lock:
-        setup = _setups.pop(key, None) if isinstance(key, str) else None
+        setup = _setups.pop(key, None)
+    if setup is None:
+        setup = _setup_from_file(key)
+    else:   # taken here: the copy for other windows goes too
+        try:
+            os.remove(os.path.join(_storage(), SETUPS_DIR, key + ".json"))
+        except OSError:
+            pass
     return setup if setup is not None and time.time() - setup["at"] <= SETUP_TTL else None
 
 
@@ -1457,7 +1505,7 @@ class KobraControlPage(orca.pages.PagesPluginCapabilityBase):
             if kind == "hello" and browser:
                 target = _target(on_main("page-hints", ui_preset_hints, _last_hints))
                 svc.set_target(target)
-                svc.touch(camera=False)
+                svc.touch(camera=False, page="device")
                 svc.submit(data.get("id"), "connect", {"retry": data.get("retry") is True})
                 self._requirements(svc, self._post_config(browser), browser=browser)
             elif kind == "hello":
@@ -1480,6 +1528,7 @@ class KobraControlPage(orca.pages.PagesPluginCapabilityBase):
                 self._requirements(svc, self._post_config(browser), force=True, browser=browser)
             elif kind == "lease":
                 svc.touch(camera=data.get("camera"), stock=data.get("stock") is True, mse=data.get("mse") is True,
+                          page="device" if browser else "tab",
                           hidden=data.get("hidden") is True)
             elif kind == "frame_ack":
                 svc.ack_frame()
@@ -1490,7 +1539,7 @@ class KobraControlPage(orca.pages.PagesPluginCapabilityBase):
             elif kind == "video_error":   # the page's player cannot play this stream: fall back to ffmpeg
                 svc.video_error()
             elif kind == "cmd":
-                svc.touch()
+                svc.touch(page="device" if browser else "tab")
                 gen = data.get("gen")
                 svc.submit(data.get("id"), data.get("cmd"), data.get("args") or {},
                            gen if isinstance(gen, int) and not isinstance(gen, bool) else None)
@@ -1629,7 +1678,7 @@ class KobraControlPage(orca.pages.PagesPluginCapabilityBase):
                    "spoolman_url": target.spoolman_url, "spoolman_source": target.spoolman_source} if target else None
         return {"type": "config", "settings": cfg, "certificate": certificate_state(), "spooler": spooler, "setup": dict(_last_setup),
                 "version": VERSION, "limits": dict(LIMITS), "located": located, "agent_id": AGENT_ID,
-                "bridge": bridge_state()}
+                "bridge": {**bridge_state(), **({"key": ""} if browser else {})}}   # the Device tab never holds the key
 
     def on_lifecycle_event(self, event, ctx):
         if event == getattr(orca.LifecycleEvent, "DeviceSelected", None) or (
@@ -1762,10 +1811,12 @@ def ask_print(name, plate_index, plate, host, trays, filaments, task, cancel_fn)
     choice = printsetup.read_answer(answer, fils, data["slots"], data["mode"], start, options, auto_feed)
     ids, described = printsetup.tray_list(choice["trays"], fils, len(trays))
     feed = choice["auto_feed"] if auto_feed is not None and choice["auto_feed"] != auto_feed else None
+    args = [host, choice["remember"], {o["key"]: choice["task"][o["key"]] for o in options if not o["lock"]}]
     return {"host": host, "trays": ids, "filaments": described, "task": choice["task"], "auto_feed": feed,
             "name": printsetup.task_name(choice["name"], job["name"]),
-            "remember": lambda: remember_choice(host, choice["remember"],
-                                                {o["key"]: choice["task"][o["key"]] for o in options if not o["lock"]})}
+            "remember": lambda: remember_choice(*args),
+            # the same, as data: a choice another OrcaSlicer window takes (keep_setup)
+            "remember_args": args}
 
 
 def remember_choice(host, remember_on, task):

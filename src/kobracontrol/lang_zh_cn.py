@@ -341,4 +341,5 @@ TEXT = {
     'API key missing: copy it from Kobra Control > Settings > Upload bridge': '缺少 API 密钥：请在 Kobra Control > 设置 > 上传桥接 中复制',
     "the upload bridge's API key can't be read; try again, or make a new one in Kobra Control > Settings > Upload bridge": '无法读取上传桥接的 API 密钥；请重试，或在 Kobra Control > 设置 > 上传桥接 中生成新密钥',
     'the API key could not be saved (%s)': '无法保存 API 密钥（%s）',
+    'not a number': '不是数字',
 }
