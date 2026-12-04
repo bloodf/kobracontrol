@@ -395,7 +395,7 @@ def keep_setup(choice):
     if folder:
         try:
             os.makedirs(os.path.join(folder, SETUPS_DIR), exist_ok=True)
-            data = {k: v for k, v in choice.items() if k != "remember"}
+            data = {**{k: v for k, v in choice.items() if k != "remember"}, "at": now}
             with open(os.path.join(folder, SETUPS_DIR, key + ".json"), "w", encoding="utf-8") as f:
                 json.dump(data, f)
         except (OSError, TypeError, ValueError) as e:   # this window's own bridge still has it in memory
@@ -410,7 +410,6 @@ def _setup_from_file(key):
         return None
     path = os.path.join(folder, SETUPS_DIR, key + ".json")
     try:
-        at = os.path.getmtime(path)
         with open(path, encoding="utf-8") as f:
             setup = json.load(f)
     except (OSError, ValueError):
@@ -420,7 +419,8 @@ def _setup_from_file(key):
             os.remove(path)
         except OSError:
             pass
-    if not isinstance(setup, dict) or time.time() - at > SETUP_TTL:
+    at = setup.get("at") if isinstance(setup, dict) else None
+    if not isinstance(at, (int, float)) or isinstance(at, bool) or time.time() - at > SETUP_TTL:
         return None
     args = setup.get("remember_args")
     weights = setup.get("weights") or {}

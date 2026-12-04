@@ -121,11 +121,68 @@ class SetupAcrossWindows(unittest.TestCase):
         plugin._setups.clear()
         folder = os.path.join(plugin._storage_dir, plugin.SETUPS_DIR)
         path = os.path.join(folder, key + ".json")
-        os.utime(path, (time.time() - plugin.SETUP_TTL - 5,) * 2)
-        self.assertIsNone(plugin.take_setup({"id": key}))
+        later = time.time() + plugin.SETUP_TTL + 5
+        with mock.patch.object(plugin.time, "time", lambda: later):
+            self.assertIsNone(plugin.take_setup({"id": key}))
         self.assertFalse(os.path.exists(path))   # an old one is removed
         for odd in ("../settings", "a/b", "", "x" * 200, None, 5):
             self.assertIsNone(plugin.take_setup({"id": odd}), odd)
+
+
+class KeyFile(unittest.TestCase):
+    """2: a key file saved with a BOM (an editor) or with junk in it is not a transient read error: the BOM is
+    dropped and the key kept; junk gets a new key, instead of an upload bridge that refuses every request for good."""
+
+    def test_bom_and_junk(self):
+        import tempfile
+        import bridge
+        folder = tempfile.mkdtemp()
+        key = bridge.new_key()
+        with open(os.path.join(folder, bridge.KEY_FILE), "wb") as f:
+            f.write(b"\xef\xbb\xbf" + key.encode("ascii") + b"\r\n")
+        self.assertEqual(bridge.read_key(folder, missing=None), key)
+        self.assertEqual(bridge.key_for(folder), key)
+        for junk in (b"\xff\xfe\x00k", b"not a key", b""):
+            with open(os.path.join(folder, bridge.KEY_FILE), "wb") as f:
+                f.write(junk)
+            self.assertIsNone(bridge.read_key(folder, missing=None), junk)
+            new = bridge.key_for(folder)
+            self.assertRegex(new, r"^[\w-]{20,}$")
+            self.assertEqual(bridge.read_key(folder), new)
+
+    def test_a_transient_read_error_keeps_the_file(self):
+        import tempfile
+        import bridge
+        folder = tempfile.mkdtemp()
+        key = bridge.key_for(folder)
+        with mock.patch("builtins.open", side_effect=PermissionError("busy")):
+            self.assertEqual(bridge.key_for(folder), "")
+        self.assertEqual(bridge.read_key(folder), key)
+
+
+class SettingsTwoWindows(unittest.TestCase):
+    """3: two windows saving settings at once (fixed in 0.23.8, kept as a test)."""
+
+    def test_concurrent_saves(self):
+        import tempfile
+        import threading
+        import settings
+        path = os.path.join(tempfile.mkdtemp(), "settings.json")
+        errors = []
+
+        def run():
+            store = settings.Store(path)
+            for n in range(200):
+                try:
+                    store.update({"bridge_port": 8000 + (n % 100)})
+                except Exception as e:
+                    errors.append(e)
+        threads = [threading.Thread(target=run) for _ in range(2)]
+        for t in threads:
+            t.start()
+        for t in threads:
+            t.join()
+        self.assertEqual(errors, [])
 
 
 class CloudPrinterId(unittest.TestCase):

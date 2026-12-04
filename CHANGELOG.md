@@ -4,6 +4,18 @@ All notable changes are listed here, in the [Keep a Changelog](https://keepachan
 
 ## [Unreleased]
 
+## [0.23.9] - 2026-12-04
+
+### Fixed
+
+- **The Device tab no longer stops the Kobra Control tab's camera.** Each page now holds its own status and camera lease: hiding one (switching away from OrcaSlicer's Device tab, say) no longer pauses the statuses or turns off the camera in the other.
+- **Printing from a second OrcaSlicer window keeps its print setup.** With two windows open only one runs the upload bridge; the slots and options chosen in the other window's Kobra print setup were dropped when its upload arrived. The choice is now handed over through the plugin's storage folder.
+- **Anycubic Cloud: a reconnect between the upload and the start no longer loses the file.** The uploaded file's cloud id is kept across reconnects.
+- **An upload bridge key file saved with a BOM, or with something else in it, no longer locks the bridge.** A BOM is dropped and the key kept; anything that is not a key gets a new key.
+- "nan" or "inf" is refused as a fan speed, temperature or drying setting (it was taken as the maximum).
+- A cloud printer address that isn't a number ("cloud:abc") names no printer instead of failing.
+- The page in OrcaSlicer's Device tab no longer receives the upload bridge's API key (it never needs it).
+
 ## [0.23.8] - 2026-12-04
 
 ### Changed

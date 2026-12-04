@@ -639,7 +639,8 @@ class CloudPrinter:
     def __init__(self, conn, inner):
         # filename -> cloud file id, kept by the connection: a reconnect makes a new CloudPrinter between an upload and
         # its print
-        self.conn, self.inner, self._files = conn, inner, conn.cloud_files
+        files = getattr(conn, "cloud_files", None)
+        self.conn, self.inner, self._files = conn, inner, files if isinstance(files, dict) else {}
 
     connected = property(lambda self: self.inner.connected)
     last_rx = property(lambda self: self.inner.last_rx)

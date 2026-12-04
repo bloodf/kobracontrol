@@ -704,7 +704,7 @@ class ServiceLifecycle(unittest.TestCase):
     def test_touch_asks_for_stock_and_leaves_the_camera_as_is(self):
         svc, _, _ = bare_service(self)
         svc.peers = mock.Mock()
-        svc.camera_on = True
+        svc.touch(camera=True)
         svc.touch(stock=True)
         svc.peers.want_stock.assert_called_once_with(False)
         self.assertTrue(svc.camera_on)

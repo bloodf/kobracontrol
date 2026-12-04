@@ -1532,7 +1532,7 @@ class PageBasics(PageCase):
 
     def test_stream_and_lease_messages(self):
         self.page.on_message({"type": "lease", "camera": "live", "stock": "yes", "mse": True, "hidden": 1})
-        self.svc.touch.assert_called_with(camera="live", stock=False, mse=True, hidden=False)
+        self.svc.touch.assert_called_with(camera="live", stock=False, mse=True, page="tab", hidden=False)
         for kind, method in (("frame_ack", "ack_frame"), ("video_ack", "video_ack"), ("video_reset", "video_reset"),
                              ("video_error", "video_error")):
             self.page.handle({"type": kind})
