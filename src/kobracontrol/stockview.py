@@ -89,22 +89,25 @@ class StockMixin:
             by_spool = {v: k for k, v in sorted(self.bindings.items(), reverse=True)}   # lowest slot wins a tie
         return {**stock, "rows": [{**r, "bound_slot": by_spool.get(r["id"])} for r in stock["rows"]]}
 
-    def own_stock(self, target):
+    def own_stock(self, target, refresh=False):
         """Kobra Control's own Spoolman spools as a stock list (source "spoolman"), for when Spooler shares none: not
         installed, stopped, or a version that publishes its list only for u1control. None without a Spoolman address
-        or when Spoolman can't be read."""
+        or when Spoolman can't be read. refresh (the Stock tab's Refresh): Spoolman is read again, the list held kept
+        when that fails."""
         if target is None or not target.spoolman_url:
             return None
         with self.lock:
             spools = list(self.spools)
-        if not spools:
+        if refresh or not spools:
             # ponytail: an empty Spoolman is read again on every stock poll (5 s); a "read once" flag if that matters
             try:
                 self.cmd_spools()
             except Exception:
-                return None
-            with self.lock:
-                spools = list(self.spools)
+                if not spools:
+                    return None
+            else:
+                with self.lock:
+                    spools = list(self.spools)
         origin = peers.normalize_origin(target.spoolman_url)
         rows = [{"id": sp["id"], "filament_id": sp.get("filament_id"), "name": sp.get("name") or "",
                  "vendor": sp.get("vendor") or "Generic", "material": sp.get("material") or "",

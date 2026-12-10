@@ -236,8 +236,9 @@ class FilesMixin:
         printer = self._printer()
         printer.delete_files(names, **self._where(printer, place))
         cache = self._dcache(printer)
-        for n in names:
-            cache.pop(n, None)
+        with self._details_lock:   # cmd_files iterates the same dict on another command thread
+            for n in names:
+                cache.pop(n, None)
         return self.cmd_files(place)
 
     # Time-lapse videos. Neither command moves the printer, so both run while it prints too: like the file

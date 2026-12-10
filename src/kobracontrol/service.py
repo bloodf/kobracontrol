@@ -1364,7 +1364,7 @@ class Service(LocatingMixin, FilesMixin, JobsMixin, StockMixin, UsageMixin, Clou
             reason = "unsupported" if waited >= STOCK_UNSUPPORTED_S else "waiting"
         else:
             reason = stock if stock == "stale" else out["stock"].get("code") or stock
-        own = self.own_stock(self._snapshot()[-1]) if reason is not None else None
+        own = self.own_stock(self._snapshot()[-1], refresh) if reason is not None else None
         if own is not None:   # Spooler shares no list: Kobra Control's own Spoolman read, never an endless wait
             return {**out, "stock": own, "same_spoolman": None, "available": True, "reason": None, "spooler_reason": reason}
         return {**out, "available": reason is None, "reason": reason}
