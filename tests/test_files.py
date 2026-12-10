@@ -233,7 +233,7 @@ class MixinTests(unittest.TestCase):
     def test_folder_paths_only_for_moonraker(self):
         """Owner decision 2026-12-10: Rinkhals (Moonraker) files in folders; the Anycubic LAN rules stay."""
         self.assertEqual(files.valid_path("parts/a b.gcode"), "parts/a b.gcode")
-        for bad in ("/a.gcode", "../a.gcode", "a/../b.gcode", "a/./b", "a//b", "a/", "a\\b", "", "a/\x7f", None,
+        for bad in ("/a.gcode", "../a.gcode", ".thumbs/a.png", "a/../b.gcode", "a/./b", "a//b", "a/", "a\\b", "", "a/\x7f", None,
                     "x/" * 600 + "a"):
             with self.assertRaises(ValueError, msg=repr(bad)):
                 files.valid_path(bad)

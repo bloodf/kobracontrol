@@ -38,8 +38,11 @@ def valid_path(name):
     whose every segment is a valid_name. No absolute path, no "." or ".." segment, no empty segment, no backslash."""
     if not isinstance(name, str) or not name or len(name) > MAX_PATH or name.startswith("/") or "\\" in name:
         raise ValueError(tr("not a valid file name"))
-    for part in name.split("/"):   # "" (a leading, doubled or trailing /), ".", ".." and control characters refused
+    *folders, last = name.split("/")
+    for part in folders + [last]:   # "" (a leading, doubled or trailing /), ".", ".." and control characters refused
         valid_name(part)
+    if any(part.startswith(".") for part in folders):   # hidden folders (.thumbs) are not listed (MoonrakerPrinter)
+        raise ValueError(tr("not a valid file name"))
     return name
 
 
