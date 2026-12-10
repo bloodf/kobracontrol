@@ -93,6 +93,20 @@ class Retry(RetryCase):
             host.cmd_usage_retry(entry["id"])   # gone: a second press sends nothing
         self.assertEqual(self.uses7(), [(7, 2.0)])
 
+    def test_two_equal_failed_bookings_on_one_spool_are_both_sent(self):
+        """Review r4 (Codex): the first retry's rise was read as the second's own landing; 2 g was lost."""
+        for refused in (False, True):
+            with self.subTest(refused=refused):
+                Spoolman.used, test_usage.FakeSpoolman.uses = {7: 100.0, 9: 50.0}, []
+                host, entry = self.failed(refused=refused)
+                twin = {**host.ledger.unconfirmed[0], "id": entry["id"] + "-twin"}
+                host.ledger.unconfirmed = host.ledger.unconfirmed + [twin]
+                host.cmd_usage_retry(entry["id"])
+                result = host.cmd_usage_retry(twin["id"])
+                self.assertEqual(Spoolman.used[7], 104.0)
+                self.assertEqual(self.uses7(), [(7, 2.0), (7, 2.0)])
+                self.assertFalse(result["acknowledged"][-1].get("found"))
+
     def test_a_tiny_booking_that_did_not_land_is_sent(self):
         """Review r2 (Gemini): a booking of 0.05 g or less counted as landed when nothing had risen at all."""
         host, entry = self.failed()
