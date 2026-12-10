@@ -3,9 +3,12 @@ holds it, and a tag can be remembered for a spool (docs/protocol.md, "RFID tags 
 
 import io
 import json
+import math
 import os
 import sys
+import time
 import unittest
+from unittest import mock
 import urllib.error
 from types import SimpleNamespace
 
@@ -13,13 +16,19 @@ ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path[:0] = [os.path.join(ROOT, "src", "kobracontrol"), os.path.join(ROOT, "tests")]
 
 import ace  # noqa: E402
+import service  # noqa: E402
 import settings  # noqa: E402
 import spoolman as sm  # noqa: E402
-from test_edges_service import FakeConn, FakeSm, ace_view, attach, bare_service, raw_spool  # noqa: E402
+from test_edges_service import FakeConn, FakeSm, ace_view, attach, bare_service, base_view, raw_spool  # noqa: E402
 
 
 def slot(**raw):
     return ace._to_slot({"index": 0, "status": 5, "type": "PLA", "color": [255, 0, 0], **raw}, 0, 0, 0)
+
+
+def reported():
+    """A printer whose box report has come (before it, the slots are a placeholder)."""
+    return FakeConn(view=base_view(boxes_reported=True))
 
 
 def hub_slot(index=0, **raw):
@@ -181,6 +190,8 @@ class FollowByTag(unittest.TestCase):
         self.svc._changed_slots = lambda conn: ({0: self.slot}, [0], {0})
         self.other = FakeConn(host="10.0.0.99", view=ace_view())
         self.svc.connections[self.other.host] = self.other
+        # steady state: the connect-time tag sync (#189) is done for both (its own tests start from a fresh service)
+        self.svc._tag_sync_at = {self.conn.host: math.inf, self.other.host: math.inf}
 
     def follow(self):
         self.svc._follow_one(self.svc.generation, self.other, self.target, False)
@@ -235,7 +246,7 @@ class FollowByTag(unittest.TestCase):
 
     def test_initial_connect_syncs_matching_tag_without_colour_fallback(self):
         svc, _, _ = bare_service(self)
-        conn = FakeConn()
+        conn = reported()
         attach(svc, conn, spoolman_url="http://sm.invalid", spoolman_tag_field="kobra_tag")
         target = svc.target
         FakeSm.spools_data = [raw_spool(1, colour="0000FF"),
@@ -247,14 +258,66 @@ class FollowByTag(unittest.TestCase):
         svc._follow_one(svc.generation, conn, target, True)
         self.assertEqual(FakeSm.calls, [(2, "Anycubic Kobra X S1")])
 
-    def initial(self, spools, slots):
-        svc, published, _ = bare_service(self)
-        conn = FakeConn()
+    def initial(self, spools, slots, selected=True, fail=None):
+        svc, self.published, _ = bare_service(self)
+        FakeSm.fail = fail
+        conn = reported()
         attach(svc, conn, spoolman_url="http://sm.invalid", spoolman_tag_field="kobra_tag")
         FakeSm.spools_data = spools
         svc._data = lambda c: {"slots": slots}
+        svc._follow_one(svc.generation, conn, svc.target, selected)
+        return svc, conn
+
+    def test_initial_connect_is_tried_again_after_spoolman_failed(self):
+        svc, conn = self.initial([{**raw_spool(2), "extra": {"kobra_tag": '"1"'}}], [hub_slot(0, sku="1", edit_status=1)],
+                                 selected=False, fail="spools")
+        self.assertEqual(FakeSm.calls, [])
+        FakeSm.fail = None
+        svc._follow_one(svc.generation, conn, svc.target, False)   # not every second while Spoolman is down
+        self.assertEqual(FakeSm.calls, [])
+        later = time.monotonic() + service.TAG_SYNC_RETRY + 1
+        with mock.patch.object(service.time, "monotonic", return_value=later):
+            svc._follow_one(svc.generation, conn, svc.target, False)
+        self.assertEqual(FakeSm.calls, [(2, "Anycubic Kobra X S1")])
+
+    def test_an_unexpected_error_waits_for_the_retry_too(self):
+        """Not every second: any failure, not only Spoolman's, puts the connect sync off for a minute."""
+        svc, published, _ = bare_service(self)
+        conn = reported()
+        attach(svc, conn, spoolman_url="http://sm.invalid", spoolman_tag_field="kobra_tag")
+        svc._data = lambda c: {"slots": [hub_slot(0, sku="1", edit_status=1)]}
+        svc.job_options = mock.Mock(side_effect=RuntimeError("boom"))
+        with self.assertRaises(RuntimeError):
+            svc._follow_one(svc.generation, conn, svc.target, False)
+        self.assertGreater(svc._tag_sync_at[conn.host], time.monotonic())
+
+    def test_a_slot_whose_colour_changed_is_still_synced_on_connect(self):
+        """A retry tick where the slot also changed (same tag): its tag still links it, once."""
+        svc, conn = self.initial([{**raw_spool(2), "extra": {"kobra_tag": '"1"'}}], [hub_slot(0, sku="1", edit_status=1)],
+                                 fail="spools")
+        FakeSm.fail = None
+        svc._data = lambda c: {"slots": [hub_slot(0, sku="1", edit_status=1, color=[250, 0, 0])]}
+        later = time.monotonic() + service.TAG_SYNC_RETRY + 1
+        with mock.patch.object(service.time, "monotonic", return_value=later):
+            svc._follow_one(svc.generation, conn, svc.target, True)
+        self.assertEqual(FakeSm.calls, [(2, "Anycubic Kobra X S1")])
+
+    def test_a_failed_connect_sync_alone_posts_no_notice(self):
+        self.initial([{**raw_spool(2), "extra": {"kobra_tag": '"1"'}}], [hub_slot(0, sku="1", edit_status=1)],
+                     selected=False, fail="spools")
+        self.assertFalse([m for m in self.published if m.get("type") == "notice"])
+
+    def test_initial_connect_runs_once_not_again_after_a_printer_switch(self):
+        """A hand link made after the connect sync stays when the printer state is reset (switch, relocation)."""
+        svc, conn = self.initial([{**raw_spool(2), "extra": {"kobra_tag": '"1"'}}], [hub_slot(0, sku="1", edit_status=1)])
+        self.assertEqual(FakeSm.calls, [(2, "Anycubic Kobra X S1")])
+        FakeSm.calls[:] = []
+        FakeSm.spools_data = [{**raw_spool(2), "extra": {"kobra_tag": '"1"'}},
+                              {**raw_spool(3, location="Anycubic Kobra X S1", colour="0000FF"), "extra": {"kobra_tag": '"9"'}}]
+        with svc.lock:
+            svc._reset_printer_state()
         svc._follow_one(svc.generation, conn, svc.target, True)
-        return svc, published
+        self.assertEqual(FakeSm.calls, [])
 
     def test_initial_connect_leaves_a_tag_shared_by_two_loaded_slots_alone(self):
         """Two slots reading one tag name no slot: linking both would bounce the spool between them every launch."""
@@ -284,7 +347,7 @@ class FollowByTag(unittest.TestCase):
 
     def test_initial_connect_without_a_tag_field_writes_nothing(self):
         svc, _, _ = bare_service(self)
-        conn = FakeConn()
+        conn = reported()
         attach(svc, conn, spoolman_url="http://sm.invalid", spoolman_tag_field="")
         FakeSm.spools_data = [raw_spool(1)]
         svc._data = lambda c: {"slots": [hub_slot(0, sku="1", edit_status=1)]}
@@ -295,7 +358,7 @@ class FollowByTag(unittest.TestCase):
 class ChangedTags(unittest.TestCase):
     def test_only_a_slot_whose_tag_changed_is_a_new_tag(self):
         svc, _, _ = bare_service(self)
-        conn = FakeConn()
+        conn = reported()
         views = iter([[slot(sku="A", edit_status=0)], [slot(sku="A", edit_status=0, color=[0, 0, 255])],
                       [slot(sku="B", edit_status=0)]])
         svc._data = lambda c: {"slots": next(views)}
@@ -305,7 +368,7 @@ class ChangedTags(unittest.TestCase):
 
     def test_reloading_an_unloaded_slot_with_cached_sku_is_a_new_tag(self):
         svc, _, _ = bare_service(self)
-        conn = FakeConn()
+        conn = reported()
         views = iter([[hub_slot(sku="1", status=4, edit_status=2)], [hub_slot(sku="1", status=5, edit_status=1)]])
         svc._data = lambda c: {"slots": next(views)}
         self.assertEqual(svc._changed_slots(conn)[1:], ([], set()))
@@ -314,11 +377,21 @@ class ChangedTags(unittest.TestCase):
     def test_an_ace_slot_coming_back_with_the_same_tag_is_not_a_new_tag(self):
         """ACE Pro (box_id >= 0) keeps #169's rule: only a changed tag is new, so a hand link survives a status flap."""
         svc, _, _ = bare_service(self)
-        conn = FakeConn()
+        conn = reported()
         views = iter([[slot(sku="1", status=4)], [slot(sku="1", status=5)]])
         svc._data = lambda c: {"slots": next(views)}
         svc._changed_slots(conn)
         self.assertEqual(svc._changed_slots(conn)[1:], ([0], set()))
+
+
+class BeforeTheBoxReport(unittest.TestCase):
+    def test_no_sample_is_kept_before_the_first_box_report(self):
+        """The placeholder slots shown before the box report would make every real slot look newly loaded."""
+        svc, _, _ = bare_service(self)
+        conn = FakeConn(view=base_view(boxes_reported=False))
+        svc._data = lambda c: {"slots": [slot(status=5)]}
+        self.assertEqual(svc._changed_slots(conn), (None, [], set()))
+        self.assertNotIn(conn.host, svc._last_slots)
 
 
 class RememberCommand(unittest.TestCase):

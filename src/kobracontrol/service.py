@@ -61,6 +61,7 @@ LEASE_SECONDS = 25.0   # the page renews it every 10 s while shown, and lets go 
 RELAY_RETRY_S = (60.0, 3600.0)   # a stream the built-in player refused goes to ffmpeg 60 s, then 5x longer each
                                 # time it is refused again (5 min, 25 min, 1 h at most), then is tried again
 STATUS_EVERY = 1.0
+TAG_SYNC_RETRY = 60.0   # s: the connect-time tag sync (#189) after Spoolman failed
 URGENT = ("pause", "stop")      # never wait behind the command worker
 # Own thread, at most one of each in flight. home: up to 90 s; device: three read-only queries, up to 5 s unanswered.
 BOUNDED = ("stock", "usage", "usage_ack", "usage_retry", "find_certificate", "home", "search_printer", "device",
@@ -332,6 +333,7 @@ class Service(LocatingMixin, FilesMixin, JobsMixin, StockMixin, UsageMixin, Clou
         self._camera_refused = set()
         self._shared = None   # the printers last published for Spooler (_share_printers)
         self._release_after = set()   # released while a print there was still tracked: closed once it is settled
+        self._tag_sync_at = {}   # host -> when to sync its loaded tags with Spoolman (#189); inf once done; kept on a switch
         self._reset_printer_state()
         self.cloud = None   # cloud.Account when Settings turn Anycubic Cloud on (plugin.py); None = LAN only
         # plugin.py: on_cloud_printers(printers) puts the account's printers into Settings > Printers (any thread)
@@ -950,7 +952,11 @@ class Service(LocatingMixin, FilesMixin, JobsMixin, StockMixin, UsageMixin, Clou
 
     def _changed_slots(self, conn):
         """(slots, changed global indexes, those of them whose RFID tag changed) of conn since its last sample; nothing
-        changed on the first one."""
+        changed on the first one. Before the printer's first box report its slots are a placeholder: (None, [], set())
+        and no sample kept, so the first real report is the first sample."""
+        view = conn.view()
+        if not view.get("boxes_reported") and view.get("transport") != "cloud":
+            return None, [], set()
         slots = {s["global_index"]: s for s in self._data(conn)["slots"]}
         with self.lock:
             previous = self._last_slots.get(conn.host)
@@ -966,6 +972,11 @@ class Service(LocatingMixin, FilesMixin, JobsMixin, StockMixin, UsageMixin, Clou
             or (slots[g].get("box_id", 0) < 0 and (previous.get(g) or {}).get("status") != 5)
         }
 
+    def _tag_sync_done(self, host, sync, at):
+        if sync:
+            with self.lock:
+                self._tag_sync_at = {**self._tag_sync_at, host: at}
+
     @staticmethod
     def _hand_link(slot, spools, sid, field):
         """On connect, a slot's link to an untagged spool that still matches its colour looks made by hand (#189):
@@ -977,17 +988,21 @@ class Service(LocatingMixin, FilesMixin, JobsMixin, StockMixin, UsageMixin, Clou
         return score is not None and score < sm.KEEP_LINK
 
     def _follow_one(self, gen, conn, target, selected):
-        with self.lock:
-            first_seen = conn.host not in self._last_slots
         slots, changed, new_tags = self._changed_slots(conn)
-        initial = not changed and first_seen and bool(target.spoolman_tag_field)
-        if initial:   # #189: a spool tapped and loaded while OrcaSlicer was closed. A tag two loaded slots read
-            # names neither; the colour fallback stays off.
+        if slots is None:
+            return
+        initial, real = set(), set(changed)
+        with self.lock:
+            sync = bool(target.spoolman_tag_field) and time.monotonic() >= self._tag_sync_at.get(conn.host, 0)
+        if sync:   # #189: once per host, spools tapped and loaded while OrcaSlicer was closed. A tag two loaded
+            # slots read names neither; no colour fallback for these. Put off first: any failure retries in a minute.
+            self._tag_sync_done(conn.host, sync, time.monotonic() + TAG_SYNC_RETRY)
             keys = [sm.tag_key(s.get("tag")) for s in slots.values() if s["status"] == 5]
-            changed = [g for g, s in slots.items()
-                       if s["status"] == 5 and s.get("tag") and keys.count(sm.tag_key(s["tag"])) == 1]
-            new_tags = set(changed)
+            initial = {g for g, s in slots.items() if g not in new_tags
+                       and s["status"] == 5 and s.get("tag") and keys.count(sm.tag_key(s["tag"])) == 1}
+            changed, new_tags = changed + sorted(initial - real), new_tags | initial
         if not changed:
+            self._tag_sync_done(conn.host, sync, math.inf)
             return
         if selected:
             name, others, prefix = target.name, target.others, ""
@@ -1016,14 +1031,14 @@ class Service(LocatingMixin, FilesMixin, JobsMixin, StockMixin, UsageMixin, Clou
                 if tagged:   # the slot's tag names one spool. Only a newly read tag links it: a link made by hand
                     # while the same tag stays in the slot is the user's choice, kept whatever else is re-read.
                     if g in new_tags and bindings.get(g) != tagged["id"] and not (
-                            initial and self._hand_link(slots[g], spools, bindings.get(g), target.spoolman_tag_field)):
+                            g in initial and self._hand_link(slots[g], spools, bindings.get(g), target.spoolman_tag_field)):
                         was = sm.slot_location(tagged.get("location"))
                         bind(g, tagged["id"], bindings.get(g))
                         bindings = {**{k: v for k, v in bindings.items() if v != tagged["id"] and k != g}, g: tagged["id"]}
                         text = tr("S%d now uses the Spoolman spool %s %s") % (g + 1, tagged["vendor"], tagged["name"])
                         self._notice(prefix + (tr("%s (moved from %s)") % (text, was) if was else text), gen)
                     continue
-                if initial:
+                if g in initial and g not in real:
                     continue
                 bound = next((s for s in spools if s["id"] == bindings.get(g)), None)
                 taken = set(bindings.values()) | {s["id"] for s in spools if sm.on_other_printer(s.get("location"), others)}
@@ -1036,9 +1051,11 @@ class Service(LocatingMixin, FilesMixin, JobsMixin, StockMixin, UsageMixin, Clou
                     bindings = {**{k: v for k, v in bindings.items() if v != pick["id"] and k != g}, g: pick["id"]}
                     self._notice(prefix + tr("S%d now uses the Spoolman spool %s %s") % (g + 1, pick["vendor"],
                                                                                          pick["name"]), gen)
+            self._tag_sync_done(conn.host, sync, math.inf)
         except (kobra.KobraError, sm.SpoolmanError, ValueError) as e:
             self.log("kobracontrol: Spoolman auto-link on %s failed: %r" % (conn.host, e))
-            self._notice(prefix + tr("Spoolman: %s") % (sm.user_reason(e) if isinstance(e, sm.SpoolmanError) else e), gen)
+            if real:   # the connect sync alone tries again quietly
+                self._notice(prefix + tr("Spoolman: %s") % (sm.user_reason(e) if isinstance(e, sm.SpoolmanError) else e), gen)
 
     # ------------------------------------------------------------------ commands
 
