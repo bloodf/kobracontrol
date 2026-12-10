@@ -2,10 +2,12 @@
 never booked twice. The spool's used weight is read before every send; a retry first reads it again, and a rise of
 the booking's grams since means the earlier call did land. Spoolman is an in-memory fake; no network."""
 
+import json
 import os
 import socket
 import sys
 import unittest
+from pathlib import Path
 import urllib.error
 from unittest import mock
 
@@ -111,6 +113,38 @@ class Retry(RetryCase):
                 self.assertEqual(Spoolman.used[7], 104.0)
                 self.assertEqual(self.uses7(), [(7, 2.0), (7, 2.0)])
                 self.assertFalse(result["acknowledged"][-1].get("found"))
+
+    def test_a_later_print_booked_on_the_spool_is_not_read_as_the_failed_ones_landing(self):
+        """Review r5 (both): a normal booking on the spool moved its weight, and Try again read that rise as its own."""
+        for grams in (2.0, 3.0):   # equal: read as landed, 2 g lost; other: refused as changed
+            with self.subTest(grams=grams):
+                Spoolman.used, test_usage.FakeSpoolman.uses = {7: 100.0, 9: 50.0}, []
+                host, entry = self.failed()
+                host.bindings = {0: 7}
+                host.remember_job("b.gcode", {0: 0}, [{"index": 0, "weight": grams}])
+                self.feed(host, ("printing", "b.gcode"), ("finished", ""))
+                self.assertEqual(Spoolman.used[7], 100.0 + grams)
+                result = host.cmd_usage_retry(entry["id"])
+                self.assertEqual(Spoolman.used[7], 102.0 + grams)
+                self.assertFalse(result["acknowledged"][-1].get("found"))
+
+    def test_the_retry_and_the_twins_new_mark_are_saved_together(self):
+        """Review r5 (Codex): settled in one save and the twin's mark moved in a second one; closing in between
+        left the twin reading the first booking as its own."""
+        host, entry = self.failed()
+        twin = {**host.ledger.unconfirmed[0], "id": entry["id"] + "-twin"}
+        host.ledger.unconfirmed = host.ledger.unconfirmed + [twin]
+        save = host.ledger.store.save
+
+        def closes_after_the_ack(jobs, unconfirmed, acknowledged=(), merge=None):
+            if any(u["id"] == entry["id"] for u in json.loads(Path(self.path).read_text())["acknowledged"]):
+                raise OSError("OrcaSlicer closed")
+            return save(jobs, unconfirmed, acknowledged, merge)
+        with mock.patch.object(host.ledger.store, "save", closes_after_the_ack):
+            host.cmd_usage_retry(entry["id"])
+        [left] = self.saved()["unconfirmed"]
+        self.assertEqual(left["id"], twin["id"])
+        self.assertEqual(left["used_before"], 102.0)
 
     def test_a_tiny_booking_that_did_not_land_is_sent(self):
         """Review r2 (Gemini): a booking of 0.05 g or less counted as landed when nothing had risen at all."""
