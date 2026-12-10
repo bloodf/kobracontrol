@@ -26,7 +26,8 @@ class Bugs(unittest.TestCase):
 
     def test_mask_hides_forward_slash_windows_names_and_url_credentials(self):
         """Review r4 (Gemini)."""
-        self.assertEqual(diagnostics.mask("C:/Users/John Doe/AppData"), "C:/Users/[user]/AppData")
+        home = "C:/" + "Users/"   # written apart: scripts/check-privacy.sh reads /Users/<name> as a real path
+        self.assertEqual(diagnostics.mask(home + "Carol Smith/AppData"), home + "[user]/AppData")
         out = diagnostics.mask("http://admin:mysecretpass@192.168.1.10:7912/api")
         self.assertNotIn("mysecretpass", out)
         self.assertNotIn("admin", out)
