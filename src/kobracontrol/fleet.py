@@ -303,7 +303,10 @@ class Fleet:
         """(revision, data URL or None) of the cloud job's picture: one per printer, fetched once per (host, path) on
         its own thread (a new signature of the same picture is not fetched again), the old one kept meanwhile."""
         url = str((project or {}).get("img") or "")
-        parts = urllib.parse.urlsplit(url) if url else None
+        try:
+            parts = urllib.parse.urlsplit(url) if url else None
+        except ValueError:   # a malformed address ("https://[::1/x.png") from the cloud: no picture, not a failed summary
+            parts = None
         if parts is None or parts.scheme != "https" or parts.hostname not in THUMB_HOSTS:
             with self.lock:
                 self._thumbs.pop(pid, None)
@@ -329,6 +332,13 @@ class Fleet:
         except (kobra.KobraError, OSError) as e:
             self.log("kobracontrol fleet: job picture not read (%s)" % e)
             image = None
+        except Exception as e:   # never left "fetching" for good: asked again on the next summary
+            self.log("kobracontrol fleet: job picture not read (%s)" % e)
+            with self.lock:
+                entry = self._thumbs.get(pid)
+                if entry is not None:
+                    entry["fetching"] = False
+            return
         with self.lock:
             entry = self._thumbs.get(pid)
             if entry is not None:
