@@ -2581,9 +2581,7 @@ test('settings: what is typed waits for Save, a switch saves at once; unsaved is
   eq(sent().filter(x => x.type === 'hello').length, 1, 'a switch does not reconnect the printer');
   await click(byTest('save'));
   const m = last('save_settings');
-  eq(m.settings, {host: '192.168.1.60', printer_name: 'Bench Kobra', ffmpeg_path: '/opt/ffmpeg', camera_enabled: false, auto_leveling: true, vibration_compensation: false,
-    flow_calibration: false, timelapse: false, spoolman_url: 'http://box:7912', spoolman_auto: true, spoolman_report_usage: true, spoolman_tag_field: '', print_dialog: true, remember_print_options: true,
-    bridge_enabled: false, bridge_port: 8765, cloud_enabled: false}, 'every setting, by its name');
+  eq(m.settings, {host: '192.168.1.60', ffmpeg_path: '/opt/ffmpeg'}, 'only the settings changed since the config (review r4 A4)');
   assert(!toasts().includes('Settings saved'), 'not saved before the answer');
   await reply(m, {});
   assert(toasts().includes('Settings saved'), 'saved after the answer');

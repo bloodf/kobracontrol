@@ -24,6 +24,7 @@ import uuid
 
 import ace
 import filelock
+from filmatch import _replace   # os.replace retried while Windows refuses it to a reader
 import settings
 import spoolman as sm
 from i18n import lazy, tr
@@ -205,7 +206,7 @@ class LedgerStore:
     def _set_aside(self, why):
         aside = "%s.bad-%d" % (self.path, int(time.time()))
         try:
-            os.replace(self.path, aside)
+            _replace(self.path, aside)
         except OSError as e:
             return tr("the print ledger %s is %s and could not be moved aside (%s); it was not used") % (self.path, why, e)
         return tr("the print ledger was %s; it was kept as %s and not used. Check Spoolman for prints that "
@@ -227,7 +228,7 @@ class LedgerStore:
                     json.dump(doc, f, separators=(",", ":"))
                     f.flush()
                     os.fsync(f.fileno())
-                os.replace(tmp, self.path)
+                _replace(tmp, self.path)
             except OSError:
                 try:
                     os.remove(tmp)
@@ -275,11 +276,15 @@ class Ledger:
             self.unconfirmed = [_with_id(u) for u in self.unconfirmed[-MAX_UNCONFIRMED:]]
             self._save()
 
-    def _save(self):   # caller holds self.lock (or is __init__)
+    def _save(self, landed=None):   # caller holds self.lock (or is __init__)
         """Write the ledger, merged with what other windows saved meanwhile; False when it couldn't be (the change
         stays in memory, and is reported). Jobs another window removed or is booking are dropped here too, their
-        ids left in self._lost."""
+        ids left in self._lost. landed: (booking, used weight before it), a booking that is in Spoolman now: in the
+        same write, the marks of other entries for its spool move up (_shift): this Ledger's at once, so they stay
+        moved when the write fails (the booking is in Spoolman), and another window's ones in the merge."""
         self._lost = set()
+        self._landed, self._moved = landed, set()
+        self.unconfirmed = self._shift(self.unconfirmed)
         if self.store is None:
             return True
         self._written = self._base
@@ -326,12 +331,31 @@ class Ledger:
         foreign = [j for j in foreign if id(j) in keep]
         mine = list(self.jobs.values())
         jobs = foreign[max(0, len(foreign) + len(mine) - MAX_JOBS):] + mine
-        self.unconfirmed, unconfirmed = self._merged(old, "unconfirmed", self.unconfirmed, disk_unconfirmed,
-                                                     MAX_UNCONFIRMED)
+        self.unconfirmed, unconfirmed = map(self._shift, self._merged(old, "unconfirmed", self.unconfirmed,
+                                                                      disk_unconfirmed, MAX_UNCONFIRMED))
         self.acknowledged, acknowledged = self._merged(old, "acknowledged", self.acknowledged, disk_acknowledged,
                                                        MAX_ACKNOWLEDGED)
         self._written = self._ids(jobs, unconfirmed, acknowledged)
         return jobs, unconfirmed, acknowledged
+
+    def _shift(self, entries):
+        """`entries` with the marks moved for the booking that landed in this save (review r4 C3, r5): another
+        entry for the same spool marked at the weight that booking started from would read its rise as its own
+        landing, so its mark moves up by the booking's grams. Each entry once per landing (self._moved: those moved)."""
+        if self._landed is None:
+            return entries
+        booking, before = self._landed
+
+        def same(u):
+            return (id(u) not in self._moved and u.get("id") != booking["id"] and u.get("spool") == booking["spool"]
+                    and u.get("spoolman") == booking["spoolman"] and u.get("used_before") is not None
+                    and abs(u["used_before"] - before) <= LANDED)
+
+        def moved(u):
+            new = {**u, "used_before": round(u["used_before"] + float(booking["grams"]), 2), "rev": u.get("rev", 0) + 1}
+            self._moved.add(id(new))
+            return new
+        return [moved(u) if same(u) else u for u in entries]
 
     def _merged(self, old, kind, mine, disk, cap):
         """(this Ledger's entries still valid, entries to write) for the unconfirmed or acknowledged list."""
@@ -443,7 +467,9 @@ class Ledger:
                          "maybe_applied": bool(maybe_applied), "tried_at": time.time(),
                          **({"no_answer": True} if unanswered else {})}
                 self.unconfirmed = (self.unconfirmed + [entry])[-MAX_UNCONFIRMED:]
-            self._save()
+            # booked: an earlier failed entry for the spool must not read this rise as its own (review r5)
+            booking = {**_unconfirmed(job, slot, grams, ""), "id": ""}
+            self._save(landed=(booking, used_before) if applied and used_before is not None else None)
 
     def end_booking(self, job):
         """Booking finished or stopped: forget it, unless it waits for a retry (retry_later keeps it)."""
@@ -491,26 +517,14 @@ class Ledger:
                 raise ValueError(tr(GONE))
             return new
 
-    def count_landed(self, entry, before):
-        """A booking of `entry` landed on top of `before` (the spool's used weight): other entries for the same spool
-        marked at that weight would read the same rise as their own, so their mark moves up by its grams (review r4)."""
-        with self.lock:
-            def same(u):
-                return (u.get("id") != entry["id"] and u.get("spool") == entry["spool"]
-                        and u.get("spoolman") == entry["spoolman"] and u.get("used_before") is not None
-                        and abs(u["used_before"] - before) <= LANDED)
-            if any(same(u) for u in self.unconfirmed):
-                self.unconfirmed = [{**u, "used_before": round(u["used_before"] + float(entry["grams"]), 2),
-                                     "rev": u.get("rev", 0) + 1} if same(u) else u for u in self.unconfirmed]
-                self._save()
-
     def sync(self):
         """Read what other windows saved (a save merges with the file); False when the file can't be written."""
         with self.lock:
             return self._save()
 
-    def settle(self, entry_id, **note):
-        """A retried entry is in Spoolman now: moved to the acknowledged list with `note`. Saved, or ValueError."""
+    def settle(self, entry_id, landed_on, **note):
+        """A retried entry is in Spoolman now, on top of used weight `landed_on`: moved to the acknowledged list with
+        `note`, and the marks of other entries for its spool moved (_shift) in the same save. Saved, or ValueError."""
         with self.lock:
             entry = next((u for u in self.unconfirmed if u.get("id") == entry_id), None)
             if entry is None:
@@ -518,8 +532,8 @@ class Ledger:
             done = {**entry, "acknowledged_at": time.time(), **note}
             self.unconfirmed = [u for u in self.unconfirmed if u is not entry]
             self.acknowledged = (self.acknowledged + [done])[-MAX_ACKNOWLEDGED:]
-            if not self._save():
-                self.unconfirmed = self.unconfirmed + [entry]
+            if not self._save(landed=(entry, landed_on)):
+                self.unconfirmed = self.unconfirmed + [entry]   # the others' marks stay moved: the booking landed
                 self.acknowledged = [u for u in self.acknowledged if u is not done]
                 raise ValueError(self.save_error)
             return done
@@ -793,7 +807,7 @@ class UsageMixin:
                 if job.per_slot:
                     self.ledger.retry_later(job)
                 return
-            self.ledger.end_use(job, slot, True)
+            self.ledger.end_use(job, slot, True, used_before=before)
             booked.append(slot)
         if booked:
             self._job_notice(job, tr("Spoolman updated with this print's filament use"))
@@ -873,8 +887,7 @@ class UsageMixin:
         return self._settled(entry, now, retried_at=time.time())
 
     def _settled(self, entry, before, **note):
-        self.ledger.settle(entry["id"], **note)
-        self.ledger.count_landed(entry, before)
+        self.ledger.settle(entry["id"], before, **note)
         return self.cmd_usage()
 
     def cmd_usage_ack(self, id):

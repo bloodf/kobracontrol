@@ -582,9 +582,12 @@ def take_setup(marker):
 
 def _print_setup_job(svc, path, filename, setup):
     """The bridge's thread: print the upload with the print setup's slots and options (the idle and material checks
-    again, the start, the Spoolman booking). Returns OrcaSlicer's answer."""
+    again, the start, the Spoolman booking). Returns OrcaSlicer's answer. The task name edited in the window names the
+    print; else OrcaSlicer's upload name (review r5)."""
+    sliced = setup.get("sliced_name")   # none in a choice an older version kept: not known as edited
+    edited = setup["name"] if sliced is not None and setup["name"] != printsetup.task_name(sliced, sliced) else ""
     try:
-        name = svc.print_job(setup["host"], path, 1, filename or setup["name"], setup["trays"], setup["filaments"],
+        name = svc.print_job(setup["host"], path, 1, edited or filename or setup["name"], setup["trays"], setup["filaments"],
                              setup["task"], auto_feed=setup["auto_feed"], weights=setup["weights"],
                              notice=lambda text: svc._notice(text))
     except kobra.KobraError as e:
@@ -637,7 +640,7 @@ def print_setup(ctx):
         choice = {"host": host, "trays": trays, "filaments": [], "task": task, "auto_feed": None, "name": name,
                   "remember": lambda: None}
     warn(svc.check_gcode(path))
-    key = keep_setup({**choice, "weights": {i: f["grams"] for i, f in plate["filaments"].items()}})
+    key = keep_setup({**choice, "sliced_name": name, "weights": {i: f["grams"] for i, f in plate["filaments"].items()}})
     with open(path, "a", encoding="utf-8", newline="\n") as f:
         f.write("\n" + printsetup.setup_line({"id": key}))
     if choice.get("upload_only"):
@@ -1795,8 +1798,20 @@ def guide_before():
         if values.get("how") == guide.CLOUD:
             get_store().update({"cloud_enabled": True})
             sync_cloud(service(), ask=True)
+    def sign_in_page(args):   # review r5: the browser only starts from the UI thread; guide.sign_in then says it is open
+        args.pop("sign_in_page", None)   # only ever this hook's answer, never the page's
+        values = args.get("values") if isinstance(args.get("values"), dict) else {}
+        if str(values.get("token") or "").strip() or not get_store().effective()["cloud_enabled"]:
+            return
+        try:
+            svc = service()
+            state = svc.cmd_cloud_state()
+            if not state["signed_in"] and not state.get("slicer_log"):   # else signed in, or Slicer Next's sign-in first
+                args["sign_in_page"] = svc.cmd_cloud_open_sign_in()
+        except Exception as e:   # the action still offers the address to open by hand
+            log("guide: Anycubic's sign-in page not opened (%s)" % e)
     return {"use_printer": lambda args: ask(guide.chosen_host(args)),
-            "check_printer": lambda args: ask(_guide_host()), "save_connection": cloud_on}
+            "check_printer": lambda args: ask(_guide_host()), "save_connection": cloud_on, "sign_in": sign_in_page}
 
 
 def make_guide():
@@ -2422,7 +2437,8 @@ def _show_print_dialog(page, host, cancel_fn, data, rebuild=None):
                     shown[0] = fresh
                     offline[0] = False
                     window.post({"slots": printsetup.page_slots(fresh, names), "state": fresh["state"],
-                                 "can_print": fresh["can"]["print"]})
+                                 "can_print": fresh["can"]["print"],   # the colour hints of the slots now (review r5)
+                                 "colour_far": printsetup.colour_far(current[0].get("filaments") or [], fresh["slots"])})
             except Exception as e:   # unreachable meanwhile: the window locks Start print until it answers again
                 log("print dialog: slots not refreshed (%s)" % e)
                 try:

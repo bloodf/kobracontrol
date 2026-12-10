@@ -173,6 +173,16 @@ class Guide(unittest.TestCase):
         self.assertTrue(self.account.signed_in)
 
 
+    def test_a_sign_in_page_opened_before_is_not_opened_again(self):
+        """Review r5 (Gemini): the page opens on the UI thread (plugin.guide_before); the action thread can't."""
+        self.account.token = ""
+        self.account.cmd_cloud_open_sign_in = mock.Mock(side_effect=AssertionError("opened on the action thread"))
+        self.store.update({"cloud_enabled": True})
+        out = self.actions["sign_in"]({"values": {"token": ""}, "sign_in_page": {"opened": True, "url": "https://login.x/a"}})
+        self.assertFalse(out["ok"])
+        self.assertIn("https://login.x/a", out["text"])
+
+
 class PluginSide(test_wizard.Base):
     def test_an_old_cloud_printer_choice_is_migrated_on_hello(self):
         self.register()

@@ -154,7 +154,10 @@ def actions(store, search=None, check=None, on_saved=None, account=None, current
             return _fail(str(e))
         url = state.get("login_url", "")
         opener = getattr(account, "cmd_cloud_open_sign_in", None)
-        if opener:
+        page = args.get("sign_in_page") if isinstance(args, dict) else None
+        if isinstance(page, dict):   # opened on the UI thread (plugin.guide_before): off it OrcaSlicer refuses the browser
+            url = page.get("url") or url
+        elif opener:
             try:
                 url = opener().get("url") or url
             except Exception:   # the address below still works by hand

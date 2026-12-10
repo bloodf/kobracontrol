@@ -1087,6 +1087,29 @@ class ServiceSpoolman(unittest.TestCase):
         self.svc.set_target(new)   # Save itself drops the old server's list: a link re-reads the new one first
         self.assertEqual(self.svc.spools, [])
 
+    def test_a_bind_or_unbind_that_ends_after_a_server_change_leaves_the_new_list_alone(self):
+        """Review r5 (Codex): a slow bind on server A ended after Settings saved server B and B's list was read; it
+        wrote A's locations into B's list and kept that list as A's."""
+        new = service.Target(self.conn.host, spoolman_url="http://b.invalid")
+        new.spooler_origin, new.spooler_books = self.svc._spooler_origin, self.svc._spooler_books
+        b_list = [sm.spool_view(raw_spool(2, location="Anycubic Kobra X S4", name="B two"))]
+        real = FakeSm.set_location
+        for call in (lambda: self.svc.cmd_bind(0, 2), lambda: self.svc.cmd_unbind(0)):
+            with self.subTest(call=call):
+                self.target = attach(self.svc, self.conn, spoolman_url="http://a.invalid")
+                FakeSm.spools_data = [raw_spool(2, location="Anycubic Kobra X S1")]
+                self.svc.spools, self.svc.bindings = [sm.spool_view(raw_spool(2, location="Anycubic Kobra X S1"))], {0: 2}
+                self.svc._spool_cache = None
+
+                def set_location(this, sid, loc):
+                    with self.svc.lock:   # Settings > Spoolman saved meanwhile, and B's list read
+                        self.svc.target, self.svc.spools = new, list(b_list)
+                    return real(this, sid, loc)
+                with mock.patch.object(FakeSm, "set_location", set_location), self.bound():
+                    call()
+                self.assertEqual(self.svc.spools, b_list)
+                self.assertNotEqual((self.svc._spool_cache or {}).get("spools"), b_list)
+
     def test_list_read_during_a_bind_keeps_the_binds_links(self):
         FakeSm.spools_data = [raw_spool(1, location="Anycubic Kobra X S3")]
         self.svc.bindings = {0: 9}

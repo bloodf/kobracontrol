@@ -801,6 +801,19 @@ class PrintSetupJob(PluginCase):
         self.assertEqual(svc.print_job.call_args[0][3], "cube")   # no filename: the setup's name
         self.assertTrue(self.logged("options not remembered (settings.json is read-only)"))
 
+    def test_a_task_name_edited_in_the_window_names_the_print(self):
+        """Review r5 (Gemini): OrcaSlicer's upload always has a file name, so the edited name was never used."""
+        svc = FakeSvc()
+        plugin._print_setup_job(svc, "/x.gcode", "cube.gcode", {**self.setup, "name": "Cube v2", "sliced_name": "cube",
+                                                                 "remember": lambda: None})
+        self.assertEqual(svc.print_job.call_args[0][3], "Cube v2")
+        plugin._print_setup_job(svc, "/x.gcode", "renamed.gcode", {**self.setup, "sliced_name": "cube",
+                                                                    "remember": lambda: None})
+        self.assertEqual(svc.print_job.call_args[0][3], "renamed.gcode")   # not edited: OrcaSlicer's upload name
+        plugin._print_setup_job(svc, "/x.gcode", "a.gcode", {**self.setup, "name": "a b", "sliced_name": "a  b",
+                                                              "remember": lambda: None})
+        self.assertEqual(svc.print_job.call_args[0][3], "a.gcode")   # only the field's own clean-up: not edited
+
     def test_notice_goes_to_the_service(self):
         svc = FakeSvc()
         plugin._print_setup_job(svc, "/x.gcode", "named.gcode", {**self.setup, "remember": lambda: None})
@@ -860,7 +873,8 @@ class PipelineStep(PluginCase):
         svc.set_target.assert_not_called()
         key = printsetup.read_setup(path)["id"]
         choice = plugin._setups[key]
-        self.assertEqual((choice["host"], choice["name"], choice["trays"]), ("10.0.0.2", "Würfel", [-1]))   # filament 2 unused (0 g)
+        self.assertEqual((choice["host"], choice["name"], choice["trays"]), ("10.0.0.2", "Würfel", [-1]))
+        self.assertEqual(choice["sliced_name"], "Würfel")   # filament 2 unused (0 g)
         self.assertEqual(choice["weights"], {0: 3.0})
 
     def test_prints_that_are_not_ours(self):
@@ -2576,12 +2590,28 @@ class Dialog(PluginCase):
         self.assertEqual(out["value"], ({"trays": {}}, DATA))
         self.assertEqual(plugin._open_dialogs, set())
 
+    def test_a_refresh_posts_the_colour_hints_of_the_new_slots(self):
+        """Review r5 (Gemini): a spool swapped while the window was open kept the colour hint from when it opened."""
+        def slot(rgb):
+            return {"global_index": 0, "box_id": 0, "box_pos": 1, "index": 0, "type": "PLA", "color": list(rgb),
+                    "usable": True}
+        page = {"printer": {"host": "10.0.0.2"}, "filaments": [{"index": 0, "colour": "#FF0000", "type": "PLA"}]}
+        self.svc.print_snapshot.return_value = ({**DATA, "slots": [slot((0, 0, 255))]}, {})
+        window, thread, out = self.show(page=page)
+        window.on_message({"ready": True})
+        wait(lambda: window.on_message({"refresh": True}) or any("slots" in p for p in window.posted))
+        self.assertEqual(window.posted[0]["colour_far"], ["0:4"])
+        self.svc.print_snapshot.return_value = ({**DATA, "slots": [slot((255, 0, 0))]}, {})
+        wait(lambda: window.posted[-1].get("colour_far") == [])
+        window.on_submit({"ok": 1})
+        thread.join(5)
+
     def test_a_refresh_posts_the_slots_and_an_unreachable_printer_shows_offline(self):
         window, thread, out = self.show()
         window.on_message({"ready": True})
         # asked again until answered: a request that lands between the refresher's wait and clear is lost (bugs_plugin.py)
         wait(lambda: window.on_message({"refresh": True}) or any("slots" in p for p in window.posted))
-        self.assertEqual(window.posted[0], {"slots": [], "state": "free", "can_print": True})
+        self.assertEqual(window.posted[0], {"slots": [], "state": "free", "can_print": True, "colour_far": []})
         self.svc.print_snapshot.side_effect = OSError("unreachable")
         wait(lambda: any(p.get("state") == "offline" for p in window.posted))
         self.assertFalse([p for p in window.posted if p.get("state") == "offline"][0]["can_print"])

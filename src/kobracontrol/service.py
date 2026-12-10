@@ -1646,18 +1646,19 @@ class Service(LocatingMixin, FilesMixin, JobsMixin, StockMixin, UsageMixin, Clou
             self.log("kobracontrol: Spoolman links not moved to the new printer name: %s" % e)
             return 0
         with self.lock:
-            self._set_locations(moved)
+            self._set_locations(moved, spoolman_url)
             if moved and self.target and not self._binds:   # the tab's slots show the moved links at once
                 self.bindings = sm.bindings_from_locations(self.spools, self.target.name, self.target.others)
         return len(moved)
 
-    def _set_locations(self, changes):
-        """{spool id: location} applied to the list held here and the remembered one, so what a bind wrote is not read back
-        as the old links. Caller holds self.lock."""
+    def _set_locations(self, changes, url, here=True):
+        """{spool id: location} applied to the list held here (here: it is url's) and the one remembered for url, so what a
+        bind wrote is not read back as the old links. Caller holds self.lock."""
         def apply(spools):
             return [{**s, "location": changes[s["id"]]} if s.get("id") in changes else s for s in spools]
-        self.spools = apply(self.spools)
-        if self._spool_cache:
+        if here:
+            self.spools = apply(self.spools)
+        if self._spool_cache and self._spool_cache["url"] == url:
             self._spool_cache = {**self._spool_cache, "spools": apply(self._spool_cache["spools"])}
 
     def print_snapshot(self, host):
@@ -1730,6 +1731,12 @@ class Service(LocatingMixin, FilesMixin, JobsMixin, StockMixin, UsageMixin, Clou
                            for sp in self.spools]
         return {}
 
+    def _same_list(self, gen, target):
+        """The list and links held here are still the ones a bind or unbind for target began on: the same selection and
+        Spoolman address (review r5: else its end would write one server's locations into another's list). Caller holds
+        self.lock."""
+        return (gen is None or gen == self.generation) and self.target is not None and _own_url(self.target) == _own_url(target)
+
     def cmd_bind(self, slot, spool_id):
         """Link a spool to a slot: its Spoolman location becomes "<printer name> S<n>" (the printer is not written)."""
         if not isinstance(slot, int) or isinstance(slot, bool) or slot < 0:
@@ -1761,16 +1768,19 @@ class Service(LocatingMixin, FilesMixin, JobsMixin, StockMixin, UsageMixin, Clou
                 smc.set_location(other, "")
         except BaseException:
             with self.lock:
-                if current and (gen is None or gen == self.generation):
+                if current and self._same_list(gen, target):
                     self.bindings = _undo_bind(self.bindings, was, slot, spool_id)
             raise
         finally:
             with self.lock:
                 self._binds -= 1
+        url = target.spoolman_url   # may read Spooler's presence file: not under the lock
         with self.lock:
-            self._set_locations({spool_id: sm.location_for(target.name, slot), **{o: "" for o in others}})
-            spools = self.spools
-        self._remember_spools(target.spoolman_url, spools)
+            here = self._same_list(gen, target)
+            self._set_locations({spool_id: sm.location_for(target.name, slot), **{o: "" for o in others}}, url, here)
+            spools = self.spools if here else None
+        if spools:   # empty: the list was dropped meanwhile (Settings), never kept as this server's
+            self._remember_spools(url, spools)
         self.links_changed()
         with self.lock:
             return {"bindings": {str(k): v for k, v in self.bindings.items()}}
@@ -1790,17 +1800,20 @@ class Service(LocatingMixin, FilesMixin, JobsMixin, StockMixin, UsageMixin, Clou
                 self._spoolman(target).set_location(sid, "")
         except BaseException:
             with self.lock:
-                if sid and current and (gen is None or gen == self.generation):
+                if sid and current and self._same_list(gen, target):
                     self.bindings = {**self.bindings, slot: sid}
             raise
         finally:
             with self.lock:
                 self._binds -= 1
         if sid:
+            url = target.spoolman_url
             with self.lock:
-                self._set_locations({sid: ""})
-                spools = self.spools
-            self._remember_spools(target.spoolman_url, spools)
+                here = self._same_list(gen, target)
+                self._set_locations({sid: ""}, url, here)
+                spools = self.spools if here else None
+            if spools:
+                self._remember_spools(url, spools)
             self.links_changed()
         with self.lock:
             return {"bindings": {str(k): v for k, v in self.bindings.items()}}
