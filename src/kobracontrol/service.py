@@ -1774,13 +1774,13 @@ class Service(LocatingMixin, FilesMixin, JobsMixin, StockMixin, UsageMixin, Clou
         finally:
             with self.lock:
                 self._binds -= 1
+        url = target.spoolman_url   # may read Spooler's presence file: not under the lock
         with self.lock:
             here = self._same_list(gen, target)
-            self._set_locations({spool_id: sm.location_for(target.name, slot), **{o: "" for o in others}},
-                                target.spoolman_url, here)
+            self._set_locations({spool_id: sm.location_for(target.name, slot), **{o: "" for o in others}}, url, here)
             spools = self.spools if here else None
-        if spools is not None:
-            self._remember_spools(target.spoolman_url, spools)
+        if spools:   # empty: the list was dropped meanwhile (Settings), never kept as this server's
+            self._remember_spools(url, spools)
         self.links_changed()
         with self.lock:
             return {"bindings": {str(k): v for k, v in self.bindings.items()}}
@@ -1807,12 +1807,13 @@ class Service(LocatingMixin, FilesMixin, JobsMixin, StockMixin, UsageMixin, Clou
             with self.lock:
                 self._binds -= 1
         if sid:
+            url = target.spoolman_url
             with self.lock:
                 here = self._same_list(gen, target)
-                self._set_locations({sid: ""}, target.spoolman_url, here)
+                self._set_locations({sid: ""}, url, here)
                 spools = self.spools if here else None
-            if spools is not None:
-                self._remember_spools(target.spoolman_url, spools)
+            if spools:
+                self._remember_spools(url, spools)
             self.links_changed()
         with self.lock:
             return {"bindings": {str(k): v for k, v in self.bindings.items()}}

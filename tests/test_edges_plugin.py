@@ -810,6 +810,9 @@ class PrintSetupJob(PluginCase):
         plugin._print_setup_job(svc, "/x.gcode", "renamed.gcode", {**self.setup, "sliced_name": "cube",
                                                                     "remember": lambda: None})
         self.assertEqual(svc.print_job.call_args[0][3], "renamed.gcode")   # not edited: OrcaSlicer's upload name
+        plugin._print_setup_job(svc, "/x.gcode", "a.gcode", {**self.setup, "name": "a b", "sliced_name": "a  b",
+                                                              "remember": lambda: None})
+        self.assertEqual(svc.print_job.call_args[0][3], "a.gcode")   # only the field's own clean-up: not edited
 
     def test_notice_goes_to_the_service(self):
         svc = FakeSvc()

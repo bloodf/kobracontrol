@@ -280,11 +280,12 @@ class Ledger:
         """Write the ledger, merged with what other windows saved meanwhile; False when it couldn't be (the change
         stays in memory, and is reported). Jobs another window removed or is booking are dropped here too, their
         ids left in self._lost. landed: (booking, used weight before it), a booking that is in Spoolman now: in the
-        same write, the marks of other entries for its spool move up (_shifted)."""
+        same write, the marks of other entries for its spool move up (_shift): this Ledger's at once, so they stay
+        moved when the write fails (the booking is in Spoolman), and another window's ones in the merge."""
         self._lost = set()
-        self._landed = landed
+        self._landed, self._moved = landed, set()
+        self.unconfirmed = self._shift(self.unconfirmed)
         if self.store is None:
-            self.unconfirmed = self._shift(self.unconfirmed)
             return True
         self._written = self._base
         try:
@@ -340,17 +341,21 @@ class Ledger:
     def _shift(self, entries):
         """`entries` with the marks moved for the booking that landed in this save (review r4 C3, r5): another
         entry for the same spool marked at the weight that booking started from would read its rise as its own
-        landing, so its mark moves up by the booking's grams. Another window's entries too (on the merged list)."""
+        landing, so its mark moves up by the booking's grams. Each entry once per landing (self._moved: those moved)."""
         if self._landed is None:
             return entries
         booking, before = self._landed
 
         def same(u):
-            return (u.get("id") != booking["id"] and u.get("spool") == booking["spool"]
+            return (id(u) not in self._moved and u.get("id") != booking["id"] and u.get("spool") == booking["spool"]
                     and u.get("spoolman") == booking["spoolman"] and u.get("used_before") is not None
                     and abs(u["used_before"] - before) <= LANDED)
-        return [{**u, "used_before": round(u["used_before"] + float(booking["grams"]), 2), "rev": u.get("rev", 0) + 1}
-                if same(u) else u for u in entries]
+
+        def moved(u):
+            new = {**u, "used_before": round(u["used_before"] + float(booking["grams"]), 2), "rev": u.get("rev", 0) + 1}
+            self._moved.add(id(new))
+            return new
+        return [moved(u) if same(u) else u for u in entries]
 
     def _merged(self, old, kind, mine, disk, cap):
         """(this Ledger's entries still valid, entries to write) for the unconfirmed or acknowledged list."""
@@ -527,9 +532,8 @@ class Ledger:
             done = {**entry, "acknowledged_at": time.time(), **note}
             self.unconfirmed = [u for u in self.unconfirmed if u is not entry]
             self.acknowledged = (self.acknowledged + [done])[-MAX_ACKNOWLEDGED:]
-            held = self.unconfirmed
             if not self._save(landed=(entry, landed_on)):
-                self.unconfirmed = held + [entry]   # marks unmoved too
+                self.unconfirmed = self.unconfirmed + [entry]   # the others' marks stay moved: the booking landed
                 self.acknowledged = [u for u in self.acknowledged if u is not done]
                 raise ValueError(self.save_error)
             return done

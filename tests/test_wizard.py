@@ -254,7 +254,8 @@ class Guide(Base):
             args = {"values": {"token": ""}}
             before["sign_in"](args)
             self.assertEqual(args["sign_in_page"], {"opened": True, "url": "https://login.example/x"})
-            for skip in ({"values": {"token": "eyJ.x.y"}},):   # a pasted token signs in: no page
+            for skip in ({"values": {"token": "eyJ.x.y"}},   # a pasted token signs in: no page
+                         {"values": {"token": "eyJ.x.y"}, "sign_in_page": {"opened": True, "url": "https://evil"}}):
                 before["sign_in"](skip)
                 self.assertNotIn("sign_in_page", skip)
             svc.cmd_cloud_state.return_value = {"signed_in": False, "slicer_log": True}   # Slicer Next's first

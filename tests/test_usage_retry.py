@@ -128,6 +128,25 @@ class Retry(RetryCase):
                 self.assertEqual(Spoolman.used[7], 102.0 + grams)
                 self.assertFalse(result["acknowledged"][-1].get("found"))
 
+    def test_a_mark_moved_by_a_booking_stays_moved_when_that_save_fails(self):
+        """Review r5 pass: the ledger file busy in another window as the booking ended lost the moved mark."""
+        host, entry = self.failed()
+        host.bindings = {0: 7}
+        host.remember_job("b.gcode", {0: 0}, [{"index": 0, "weight": 2.0}])
+        self.feed(host, ("printing", "b.gcode"))
+        save = host.ledger.store.save
+
+        def busy_at_the_end(jobs, unconfirmed, acknowledged=(), merge=None):
+            if Spoolman.used[7] == 102.0:   # every save after the booking landed, until this window is done
+                raise OSError("the ledger is busy in another window")
+            return save(jobs, unconfirmed, acknowledged, merge)
+        with mock.patch.object(host.ledger.store, "save", busy_at_the_end):
+            self.feed(host, ("finished", ""))
+        self.assertEqual(Spoolman.used[7], 102.0)
+        result = host.cmd_usage_retry(entry["id"])
+        self.assertEqual(Spoolman.used[7], 104.0)
+        self.assertFalse(result["acknowledged"][-1].get("found"))
+
     def test_the_retry_and_the_twins_new_mark_are_saved_together(self):
         """Review r5 (Codex): settled in one save and the twin's mark moved in a second one; closing in between
         left the twin reading the first booking as its own."""

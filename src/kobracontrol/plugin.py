@@ -584,7 +584,8 @@ def _print_setup_job(svc, path, filename, setup):
     """The bridge's thread: print the upload with the print setup's slots and options (the idle and material checks
     again, the start, the Spoolman booking). Returns OrcaSlicer's answer. The task name edited in the window names the
     print; else OrcaSlicer's upload name (review r5)."""
-    edited = setup["name"] if setup.get("name") != setup.get("sliced_name") else ""
+    sliced = setup.get("sliced_name")   # none in a choice an older version kept: not known as edited
+    edited = setup["name"] if sliced is not None and setup["name"] != printsetup.task_name(sliced, sliced) else ""
     try:
         name = svc.print_job(setup["host"], path, 1, edited or filename or setup["name"], setup["trays"], setup["filaments"],
                              setup["task"], auto_feed=setup["auto_feed"], weights=setup["weights"],
@@ -1798,6 +1799,7 @@ def guide_before():
             get_store().update({"cloud_enabled": True})
             sync_cloud(service(), ask=True)
     def sign_in_page(args):   # review r5: the browser only starts from the UI thread; guide.sign_in then says it is open
+        args.pop("sign_in_page", None)   # only ever this hook's answer, never the page's
         values = args.get("values") if isinstance(args.get("values"), dict) else {}
         if str(values.get("token") or "").strip() or not get_store().effective()["cloud_enabled"]:
             return
