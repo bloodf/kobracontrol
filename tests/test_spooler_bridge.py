@@ -249,6 +249,14 @@ class OldOfdMatchTests(unittest.TestCase):
         # the bundle gone from OrcaSlicer: the automatic choice, no error
         self.assertEqual(sb.slot_match(self.ctx(), self.slot, None)["source"], "generic")
 
+    def test_the_aces_rfid_read_state_is_not_a_tag_key(self):
+        """Review r4 (Gemini): rfid 2 ("identified") was stored as "tag:2", shared by every tagged spool."""
+        tagged = {**self.slot, "rfid": 2, "sku": "AHPLBK-101"}
+        self.assertNotIn("tag:2", sb.slot_match(self.ctx(), tagged, None)["keys"])
+        sb.remember_slot(self.ctx(), tagged, None, "Generic PLA", [self.path], self.path)
+        other = {**self.slot, "rfid": 2, "sku": "AHPETG-201", "type": "PETG"}
+        self.assertNotEqual(sb.slot_match(self.ctx(), other, None)["source"], "remembered")
+
     def test_an_ofd_id_remembered_falls_back_to_automatic(self):
         sb.filmatch.remember(self.path, {"mat:|pla|": "ofd:f6670de4-545e-537e-8152-fd09f7e5ff37"}, self.LABEL)
         sb.filmatch.remember(self.path, {"spool:5": "ofd:f6670de4-545e-537e-8152-fd09f7e5ff37"})

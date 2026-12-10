@@ -293,7 +293,8 @@ def slot_match(ctx, slot, spool):
     "remembered" (picked by hand), "spooler" (Spooler's preset of the spool), "generic" or "none"."""
     head, known, generic, ranked = _slot_presets(ctx, slot, spool)
     fits = {r["name"] for r in ranked}
-    keys = filmatch.observation_keys((spool or {}).get("id"), slot.get("rfid") or "", slot.get("sku") or "", head["vendor"], head["type"])
+    # no tag uid: the ACE's "rfid" is a read state (2 = identified), the same for every tagged spool (docs/protocol.md)
+    keys = filmatch.observation_keys((spool or {}).get("id"), "", slot.get("sku") or "", head["vendor"], head["type"])
     name, source, used = "", "none", ""
     linked = find_user_preset(spool["orca_preset"], ctx["users"])[0] if (spool or {}).get("orca_preset") else None
     if linked and known.get(linked["name"]):
