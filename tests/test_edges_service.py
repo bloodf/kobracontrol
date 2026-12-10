@@ -407,6 +407,12 @@ class CameraUrl(unittest.TestCase):
         view = {"connected": True, "camera_url": "http://PRINTER.local:8080/flv"}
         self.assertEqual(connection.camera_url_for(view, "printer.LOCAL"), "http://PRINTER.local:8080/flv")
 
+    def test_only_stream_schemes_are_returned(self):
+        """Review r4 (Gemini): file:// or smb:// on the printer's own address went to OrcaSlicer's player."""
+        for url in ("file://%s/etc/passwd" % HOST, "smb://%s/share" % HOST):
+            self.assertEqual(connection.camera_url_for({"connected": True, "camera_url": url}, HOST), "")
+        self.assertTrue(connection.camera_url_for({"connected": True, "camera_url": "rtsp://%s/s" % HOST}, HOST))
+
     def test_offline_view_has_no_stream(self):
         self.assertEqual(connection.camera_url_for({"connected": False, "camera_url": "http://h/x"}, "h"), "")
 

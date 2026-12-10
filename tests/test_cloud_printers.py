@@ -135,6 +135,16 @@ class Guide(unittest.TestCase):
         self.assertTrue(a["use_printer"]({"item": {"id": "192.0.2.10"}})["ok"])
         self.assertEqual((self.store.effective()["host"], self.store.effective()["printers"]), ("192.0.2.10", []))
 
+    def test_a_failed_network_search_still_lists_the_cloud_printers(self):
+        """Review r4 (Gemini): an OSError from the multicast search failed the step."""
+        def search():
+            raise OSError("no multicast route")
+        a = guide.actions(self.store, search=search, account=self.account, on_cloud=lambda: None)
+        a["save_connection"]({"values": {"how": "cloud"}})
+        a["sign_in"]({"values": {"token": ""}})
+        out = a["find_printers"]({})
+        self.assertEqual([i["id"] for i in out["data"]["items"]], ["cloud:52074", "cloud:60001"])
+
     def test_the_cloud_path_signs_in_lists_the_account_and_picks_a_cloud_printer(self):
         a, cloud_on = self.actions, []
         a = guide.actions(self.store, search=lambda: [("192.0.2.10", {})], account=self.account,

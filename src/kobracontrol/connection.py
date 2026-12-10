@@ -463,12 +463,17 @@ def wait_until(predicate, timeout, step=0.05):
         time.sleep(step)
 
 
+STREAM_SCHEMES = ("http", "https", "rtsp")
+
+
 def camera_url_for(view, host, log=None, logged=None):
     """The printer's stream URL only when its host is the printer itself, else "". The URL comes from the
     printer and goes to ffmpeg (or to OrcaSlicer's viewer), so a stream elsewhere is never opened."""
     url = (view.get("camera_url") or "") if view and view.get("connected") else ""
     try:
-        same = bool(url) and (urllib.parse.urlsplit(url).hostname or "").lower() == str(host).lower()
+        parts = urllib.parse.urlsplit(url)
+        same = (bool(url) and parts.scheme.lower() in STREAM_SCHEMES   # never file:// or smb:// on the printer's name
+                and (parts.hostname or "").lower() == str(host).lower())
     except ValueError:
         same = False
     if url and not same:
