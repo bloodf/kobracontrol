@@ -429,6 +429,14 @@ class Commands(unittest.TestCase):
         self.assertIn("start", self.svc.camera.calls)
         self.assertNotIn("start", self.svc.relay.calls)
 
+    def test_a_cloud_printer_without_rinkhals_runs_no_lan_camera(self):
+        """Review r4 (Gemini): a pure cloud printer ran Relay on "" (no_stream) or said no_ffmpeg."""
+        self.svc.camera_mse = True
+        real = self.conn.view
+        self.conn.view = lambda: {**real(), "transport": "cloud", "rinkhals_host": ""}
+        self.svc._camera_tick(self.svc.target)
+        self.assertNotIn("start", self.svc.camera.calls)
+        self.assertNotIn("start", self.svc.relay.calls)
 
 
 if __name__ == "__main__":

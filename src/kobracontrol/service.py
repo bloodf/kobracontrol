@@ -788,6 +788,10 @@ class Service(LocatingMixin, FilesMixin, JobsMixin, StockMixin, UsageMixin, Clou
         if printer is None or not conn.connected:
             return
         view = conn.view()
+        if view.get("transport") == "cloud" and not view.get("rinkhals_host"):   # its camera is the page's (Agora)
+            self.camera.stop()
+            self.relay.stop()
+            return
         key = (target.host, view["camera_url_rev"], id(printer))
         if key != self._capture:
             self._capture = key
