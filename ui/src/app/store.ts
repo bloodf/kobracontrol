@@ -172,7 +172,6 @@ function reset(): void {
   Object.assign(s, { info: null, error: '', offline: '', status: null, statusAt: 0,
     frame: '', video: false, camError: '', camReason: '', usageError: '', retryAt: 0, history: {}, historyAt: 0, device: '' });   // candidates stay until an answer replaces them
   if (s.stock) s.stock = { ...s.stock, bindings: {}, same_spoolman: null, usage: 'unknown' };
-  pendingLinks.clear();   // another printer's slots never show a link made on this one
   cancelDialog();
 }
 
@@ -193,7 +192,10 @@ export async function hello(retry = false): Promise<void> {
   try {
     const r: Info = await bridge.request({ type: 'hello', retry });
     if (epoch !== s.epoch) return;
-    if (was && r.address !== was) Object.assign(s, { spools: [], spoolsError: '', spoolsLoaded: false });   // another printer
+    if (was && r.address !== was) {   // another printer: its slots never show a link made on the last one
+      Object.assign(s, { spools: [], spoolsError: '', spoolsLoaded: false });
+      pendingLinks.clear();
+    }
     spoolsFor = r.address;
     s.info = r;
     s.phase = 'connected';
@@ -292,12 +294,12 @@ function offerTag(slot: number, spoolId: number): void {
 }
 /** Link a spool to a slot (null: unlink) and show it now; the slot goes back when Spoolman refuses. */
 export async function linkSpool(slot: number, spoolId: number | null, slotName: string) {
-  const was = s.status?.slots.find(sl => sl.global_index === slot)?.spool_id ?? null, epoch = s.epoch;
+  const was = s.status?.slots.find(sl => sl.global_index === slot)?.spool_id ?? null, printer = spoolsFor;
   pendingLinks.set(slot, spoolId);
   if (s.status) s.status = withPendingLinks(s.status, pendingLinks);
   const r = await run({ key: `bind:${slot}`, label: t(spoolId ? 'act.bind' : 'act.unbind', { slot: slotName }), cmd: spoolId ? 'bind' : 'unbind',
     args: spoolId ? { slot, spool_id: spoolId } : { slot }, timeoutMs: 60000 });
-  if (epoch !== s.epoch) return r;   // the page moved to another printer meanwhile: its slots are not this one's
+  if (spoolsFor !== printer) return r;   // the page moved to another printer meanwhile: its slots are not this one's
   pendingLinks.delete(slot);
   if (r.ok) { linkDone(slot, slotName, spoolId, was); if (spoolId) offerTag(slot, spoolId); }
   else {

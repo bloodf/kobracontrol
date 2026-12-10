@@ -789,6 +789,7 @@ class Service(LocatingMixin, FilesMixin, JobsMixin, StockMixin, UsageMixin, Clou
             return
         view = conn.view()
         if view.get("transport") == "cloud" and not view.get("rinkhals_host"):   # its camera is the page's (Agora)
+            self._capture = None
             self.camera.stop()
             self.relay.stop()
             return

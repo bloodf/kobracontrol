@@ -2668,7 +2668,9 @@ class KobraAgent(pa.PrinterAgentBase):
     def _load_links(self, target, gen=None):
         """One read at a time; a read asked for while one runs is done right after it. A read started before the
         agent attached to another printer is dropped (review r4: it filled the new printer's trays)."""
-        self._links_want = (self._links_gen if gen is None else gen, target)
+        if gen is not None and gen != self._links_gen:
+            return   # asked before the agent attached to another printer: that one's own read is asked for
+        self._links_want = (self._links_gen, target)
         while self._links_busy.acquire(blocking=False):
             try:
                 want = self._links_want
