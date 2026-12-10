@@ -3,7 +3,7 @@ import { computed, ref } from 'vue';
 import Button from 'primevue/button';
 import { OuiFormRow, OuiFormSection, OuiIcon, OuiPrinterList, ouiText, type OuiPrinterEdit } from '@orca-plugins/ui-foundation/src/components';
 import { plus, printer, search } from '@orca-plugins/ui-foundation/src/icons';
-import { activeId, current, printers, savePrinters, usePrinter } from '../app/printers';
+import { activeId, current, printerChoices, printers, savePrinters, usePrinter } from '../app/printers';
 import { run, tracker } from '../app/store';
 import { t } from '../core/i18n';
 import { MAX_PRINTERS, addPrinter, cleanHost, editPrinter, quickAdds, removePrinter, type FoundPrinter } from '../core/printers';
@@ -11,14 +11,16 @@ import { MAX_PRINTERS, addPrinter, cleanHost, editPrinter, quickAdds, removePrin
 // Settings > Printers: the printers Kobra Control can switch between. Empty, Kobra Control uses one printer, found by
 // itself or set under Connection, as before. The first add keeps that printer too, so nothing is lost.
 const found = ref<FoundPrinter[] | null>(null);
-const shown = (p: { host: string; cloud: string }) => (p.cloud ? t('cloud.title') : p.host);
 const offers = computed(() => quickAdds(found.value ?? [], printers.value));
 const full = computed(() => printers.value.length >= MAX_PRINTERS);
-const rows = computed(() => printers.value.map(p => ({ ...p, address: shown(p) })));
+// a cloud printer's LAN address (Rinkhals) is shown and editable; the cloud's name only when it has none
+const rows = printerChoices;
+const shown = (p: { host: string; cloud: string }) => p.host || (p.cloud ? t('cloud.title') : '');
 
 function add(entry: { name: string; host: string; cloud: string }): void {
   const { list, active } = addPrinter(printers.value, entry, current.value);
   if (list.length > printers.value.length) void savePrinters(list, active ?? activeId.value, t('ok.settings'));
+  else if (!full.value) tracker.notify('error', ouiText().printers.addressTaken);   // already saved: said, not silently dropped
 }
 function addTyped(e: { name: string; address: string }): void {
   const host = cleanHost(e.address);

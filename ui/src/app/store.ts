@@ -5,7 +5,7 @@ import { showToast, type OuiToastAction } from '@orca-plugins/ui-foundation/src/
 import { t, tMaybe } from '../core/i18n';
 import { cancelDialog } from '../core/dialog';
 import { autoRefresh, cleanEvery, userBusy, REFRESH_DEFAULT_S } from '../core/autorefresh';
-import { boundSlots, withPendingLinks } from '../core/logic';
+import { boundSlots, cloudOnly, withPendingLinks } from '../core/logic';
 import { playable } from '../core/player';
 import type { Certificate, Config, Info, Limits, Located, OtherCopy, PresetMatch, Requirement, RequirementId, Spool, Status, StockView, UsageView } from './types';
 
@@ -158,7 +158,7 @@ const BUSY_WHY = { feed: 'reason.noFeed', move: 'reason.noMove', heat: 'reason.n
 export const unconfirmedWhy = (kind: 'heat' | 'dry'): string => (!s.status?.unconfirmed?.includes(kind) ? ''
   : t(s.status.transport === 'rinkhals' ? 'reason.rinkhalsHeatOff' : kind === 'heat' ? 'reason.cloudSettingsOff' : 'reason.cloudDryOff'));
 export const whyText = (kind?: keyof typeof BUSY_WHY): string | undefined => controlsOff.value
-  || (kind && busy.value[kind] ? ((kind === 'heat' || kind === 'dry') && unconfirmedWhy(kind)) || t(s.status?.transport !== 'cloud' ? BUSY_WHY[kind] : kind === 'move' ? 'reason.cloud' : kind === 'heat' ? 'reason.cloudHeat' : BUSY_WHY[kind]) : undefined) || undefined;
+  || (kind && busy.value[kind] ? ((kind === 'heat' || kind === 'dry') && unconfirmedWhy(kind)) || t(s.status?.transport !== 'cloud' ? BUSY_WHY[kind] : kind === 'move' ? (cloudOnly(s.status) ? 'reason.cloud' : BUSY_WHY.move) : kind === 'heat' ? 'reason.cloudHeat' : BUSY_WHY[kind]) : undefined) || undefined;
 /** Numbers in the status are real only after the printer has reported once (blank is never 0). */
 export const reported = computed(() => !!s.status?.updated_at);
 /** Spool id bound to each slot (global index). */
@@ -172,6 +172,7 @@ function reset(): void {
   Object.assign(s, { info: null, error: '', offline: '', status: null, statusAt: 0,
     frame: '', video: false, camError: '', camReason: '', usageError: '', retryAt: 0, history: {}, historyAt: 0, device: '' });   // candidates stay until an answer replaces them
   if (s.stock) s.stock = { ...s.stock, bindings: {}, same_spoolman: null, usage: 'unknown' };
+  pendingLinks.clear();   // another printer's slots never show a link made on this one
   cancelDialog();
 }
 
@@ -291,11 +292,12 @@ function offerTag(slot: number, spoolId: number): void {
 }
 /** Link a spool to a slot (null: unlink) and show it now; the slot goes back when Spoolman refuses. */
 export async function linkSpool(slot: number, spoolId: number | null, slotName: string) {
-  const was = s.status?.slots.find(sl => sl.global_index === slot)?.spool_id ?? null;
+  const was = s.status?.slots.find(sl => sl.global_index === slot)?.spool_id ?? null, epoch = s.epoch;
   pendingLinks.set(slot, spoolId);
   if (s.status) s.status = withPendingLinks(s.status, pendingLinks);
   const r = await run({ key: `bind:${slot}`, label: t(spoolId ? 'act.bind' : 'act.unbind', { slot: slotName }), cmd: spoolId ? 'bind' : 'unbind',
     args: spoolId ? { slot, spool_id: spoolId } : { slot }, timeoutMs: 60000 });
+  if (epoch !== s.epoch) return r;   // the page moved to another printer meanwhile: its slots are not this one's
   pendingLinks.delete(slot);
   if (r.ok) { linkDone(slot, slotName, spoolId, was); if (spoolId) offerTag(slot, spoolId); }
   else {
@@ -338,15 +340,18 @@ export async function loadStock(refresh: boolean): Promise<void> {
   }
 }
 
+let usageSeq = 0;
 export async function loadUsage(): Promise<void> {
-  const epoch = s.epoch;
+  const epoch = s.epoch, mine = ++usageSeq;
   try {
     const r: UsageView = await bridge.command('usage', {}, s.info?.generation);
-    if (epoch === s.epoch) { s.usage = r; s.usageError = ''; }
+    if (epoch === s.epoch && mine === usageSeq) { s.usage = r; s.usageError = ''; }
   } catch (e) {
-    if (epoch === s.epoch) s.usageError = message(e);
+    if (epoch === s.epoch && mine === usageSeq) s.usageError = message(e);
   }
 }
+/** An answer of Try again or "I checked it": newer than any poll still out, which is dropped when it comes. */
+export function takeUsage(r: UsageView): void { usageSeq++; s.usage = r; }
 
 /** The Stock tab lists spools only when the plugin says the list is usable (`available`); otherwise it says why not. */
 export const stockVisible = computed(() => !s.stockError && s.stock?.available === true);
@@ -369,12 +374,22 @@ function onMessage(m: any): void {
     case 'requirements': s.requirements = Array.isArray(m.items) ? m.items : []; s.checking = m.checking === true;
       s.copies = Array.isArray(m.copies) ? m.copies.filter((c: any) => typeof c?.path === 'string').map((c: any) => ({ path: c.path, version: String(c.version ?? '') })) : []; break;
     case 'notice': tracker.notify('info', String(m.text ?? '')); break;
-    case 'config': s.config = m; s.certificate = m.certificate ?? null; s.located = m.located ?? null; s.limits = { ...LIMITS, ...(m.limits ?? {}) }; configHandlers.forEach(h => h(m)); break;
+    case 'config': spoolmanMoved(m); s.config = m; s.certificate = m.certificate ?? null; s.located = m.located ?? null; s.limits = { ...LIMITS, ...(m.limits ?? {}) }; configHandlers.forEach(h => h(m)); break;
     case 'selection_changed': void hello(); break;
     case 'printers_changed': printersHandlers.forEach(h => h()); break;   // saved by the plugin (cloud printers, the guide)
     case 'show_tab': if (m.tab === 'settings') openSettings('print-h'); else if (['dash', 'stock', 'files'].includes(m.tab)) s.tab = m.tab; break;   // the print setup's "Plugin settings"
     case 'reply': if (m.error) tracker.notify('error', t('msg.plugin', { error: String(m.error) })); break;
   }
+}
+/** The Spoolman address in Settings (or Spooler's) changed: the spools held are another server's. */
+let spoolmanWas: string | null = null;
+function spoolmanMoved(m: Config): void {
+  const now = String(m?.settings?.spoolman_url || m?.located?.spoolman_url || '');
+  const was = spoolmanWas;
+  spoolmanWas = now;
+  if (was === null || was === now) return;
+  Object.assign(s, { spools: [], spoolsError: '', spoolsLoaded: false });
+  if (now) void loadSpools(true);
 }
 const HISTORY_EVERY_MS = 30000, HISTORY_MAX = 20;   // ten minutes of readings, one every 30 s
 function keepHistory(d: Status): void {

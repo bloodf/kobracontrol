@@ -1,6 +1,7 @@
 import { computed, reactive, ref, watch } from 'vue';
 import * as bridge from '../core/bridge';
 import { message } from '../core/tracker';
+import { keepEdits } from '../core/logic';
 import { t, onLangPref } from '../core/i18n';
 import { hello, onConfig, s, tracker } from './store';
 import type { Config } from './types';
@@ -74,10 +75,11 @@ async function saveSwitches(): Promise<void> {
 }
 
 function fill(m: Config): void {
-  const keep = flushing || (!saving.value && dirty.value);
+  const before = config.value && !saving.value ? fromSettings(config.value.settings) : null;
   config.value = m;
   if (!cameraApplied) { cameraApplied = true; s.camOn = m.settings.camera_enabled === true; }
-  if (!keep) Object.assign(form, fromSettings(m.settings));
+  // Only what is typed and not saved yet stays: after a printer switch its address and name are the new printer's.
+  if (!flushing) Object.assign(form, keepEdits({ ...form }, before, fromSettings(m.settings)));
 }
 
 export async function save(): Promise<void> {
@@ -85,7 +87,9 @@ export async function save(): Promise<void> {
   if (!c || saving.value) return;
   saving.value = true;
   try {
-    const r = await bridge.request({ type: 'save_settings', settings: toSettings(form) });
+    // only what differs from what is saved: an untouched field never overwrites the printer in use (review r4)
+    const now = toSettings(form), keys = differing();
+    const r = await bridge.request({ type: 'save_settings', settings: Object.fromEntries(keys.map(k => [k, now[k]])) });
     if (r?.connect_error) tracker.notify('error', t('settings.savedBut', { error: r.connect_error }));
     else tracker.notify('success', t('ok.settings'));
     void hello();
