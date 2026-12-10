@@ -22,6 +22,11 @@ def slot(**raw):
     return ace._to_slot({"index": 0, "status": 5, "type": "PLA", "color": [255, 0, 0], **raw}, 0, 0, 0)
 
 
+def hub_slot(index=0, **raw):
+    """A Kobra X head hub slot (box_id -1)."""
+    return ace._to_slot({"index": index, "status": 5, "type": "PLA", "color": [255, 0, 0], **raw}, index, -1, 0)
+
+
 class SlotTag(unittest.TestCase):
     def test_a_tag_read_by_rfid_is_its_sku(self):
         self.assertEqual(slot(sku=" KC-0042 ", edit_status=0)["tag"], "KC-0042")
@@ -242,6 +247,50 @@ class FollowByTag(unittest.TestCase):
         svc._follow_one(svc.generation, conn, target, True)
         self.assertEqual(FakeSm.calls, [(2, "Anycubic Kobra X S1")])
 
+    def initial(self, spools, slots):
+        svc, published, _ = bare_service(self)
+        conn = FakeConn()
+        attach(svc, conn, spoolman_url="http://sm.invalid", spoolman_tag_field="kobra_tag")
+        FakeSm.spools_data = spools
+        svc._data = lambda c: {"slots": slots}
+        svc._follow_one(svc.generation, conn, svc.target, True)
+        return svc, published
+
+    def test_initial_connect_leaves_a_tag_shared_by_two_loaded_slots_alone(self):
+        """Two slots reading one tag name no slot: linking both would bounce the spool between them every launch."""
+        self.initial([{**raw_spool(2), "extra": {"kobra_tag": '"1"'}}],
+                     [hub_slot(0, sku="1", edit_status=1), hub_slot(1, sku="1", edit_status=1)])
+        self.assertEqual(FakeSm.calls, [])
+
+    def test_initial_connect_keeps_a_hand_link_to_an_untagged_spool_that_still_matches(self):
+        """The tradeoff in #189: a slot linked by hand to an untagged spool of its colour is not snapped back."""
+        self.initial([{**raw_spool(1, location="Anycubic Kobra X S1"), "extra": {}},
+                      {**raw_spool(2, colour="00FF00"), "extra": {"kobra_tag": '"1"'}}],
+                     [hub_slot(0, sku="1", edit_status=1)])
+        self.assertEqual(FakeSm.calls, [])
+
+    def test_initial_connect_replaces_a_link_to_a_spool_with_another_tag(self):
+        """A spool swapped while OrcaSlicer was closed: the old spool's own tag says it is not this one."""
+        self.initial([{**raw_spool(1, location="Anycubic Kobra X S1"), "extra": {"kobra_tag": '"2"'}},
+                      {**raw_spool(2, colour="00FF00"), "extra": {"kobra_tag": '"1"'}}],
+                     [hub_slot(0, sku="1", edit_status=1)])
+        self.assertEqual(FakeSm.calls, [(2, "Anycubic Kobra X S1"), (1, "")])
+
+    def test_initial_connect_replaces_a_link_whose_colour_no_longer_matches(self):
+        self.initial([{**raw_spool(1, location="Anycubic Kobra X S1", colour="0000FF"), "extra": {}},
+                      {**raw_spool(2, colour="00FF00"), "extra": {"kobra_tag": '"1"'}}],
+                     [hub_slot(0, sku="1", edit_status=1)])
+        self.assertEqual(FakeSm.calls, [(2, "Anycubic Kobra X S1"), (1, "")])
+
+    def test_initial_connect_without_a_tag_field_writes_nothing(self):
+        svc, _, _ = bare_service(self)
+        conn = FakeConn()
+        attach(svc, conn, spoolman_url="http://sm.invalid", spoolman_tag_field="")
+        FakeSm.spools_data = [raw_spool(1)]
+        svc._data = lambda c: {"slots": [hub_slot(0, sku="1", edit_status=1)]}
+        svc._follow_one(svc.generation, conn, svc.target, True)
+        self.assertEqual(FakeSm.calls, [])
+
 
 class ChangedTags(unittest.TestCase):
     def test_only_a_slot_whose_tag_changed_is_a_new_tag(self):
@@ -257,10 +306,19 @@ class ChangedTags(unittest.TestCase):
     def test_reloading_an_unloaded_slot_with_cached_sku_is_a_new_tag(self):
         svc, _, _ = bare_service(self)
         conn = FakeConn()
-        views = iter([[slot(sku="1", status=4)], [slot(sku="1", status=5)]])
+        views = iter([[hub_slot(sku="1", status=4, edit_status=2)], [hub_slot(sku="1", status=5, edit_status=1)]])
         svc._data = lambda c: {"slots": next(views)}
         self.assertEqual(svc._changed_slots(conn)[1:], ([], set()))
         self.assertEqual(svc._changed_slots(conn)[1:], ([0], {0}))
+
+    def test_an_ace_slot_coming_back_with_the_same_tag_is_not_a_new_tag(self):
+        """ACE Pro (box_id >= 0) keeps #169's rule: only a changed tag is new, so a hand link survives a status flap."""
+        svc, _, _ = bare_service(self)
+        conn = FakeConn()
+        views = iter([[slot(sku="1", status=4)], [slot(sku="1", status=5)]])
+        svc._data = lambda c: {"slots": next(views)}
+        svc._changed_slots(conn)
+        self.assertEqual(svc._changed_slots(conn)[1:], ([0], set()))
 
 
 class RememberCommand(unittest.TestCase):

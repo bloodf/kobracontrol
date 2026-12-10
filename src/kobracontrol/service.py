@@ -958,19 +958,34 @@ class Service(LocatingMixin, FilesMixin, JobsMixin, StockMixin, UsageMixin, Clou
         if previous is None:
             return slots, [], set()
         changed = [g for g, s in slots.items() if s["status"] == 5 and sm.slot_changed(previous.get(g), s)]
+        # Kobra X's head hub (box_id < 0) keeps an unloaded slot's sku, so unload, tap, load reads the same tag:
+        # there coming back loaded is a new tag too. ACE Pro keeps #169's rule (only a changed tag is new).
         return slots, changed, {
             g for g in changed
             if slots[g].get("tag") != (previous.get(g) or {}).get("tag")
-            or (previous.get(g) or {}).get("status") != 5
+            or (slots[g].get("box_id", 0) < 0 and (previous.get(g) or {}).get("status") != 5)
         }
+
+    @staticmethod
+    def _hand_link(slot, spools, sid, field):
+        """On connect, a slot's link to an untagged spool that still matches its colour looks made by hand (#189):
+        kept. A spool carrying another tag, or no longer matching, was swapped while OrcaSlicer was closed."""
+        bound = next((s for s in spools if s["id"] == sid), None)
+        if not bound or sm.tag_key((bound.get("extra") or {}).get(field)):
+            return False
+        score = sm.match_score(slot, bound)
+        return score is not None and score < sm.KEEP_LINK
 
     def _follow_one(self, gen, conn, target, selected):
         with self.lock:
             first_seen = conn.host not in self._last_slots
         slots, changed, new_tags = self._changed_slots(conn)
         initial = not changed and first_seen and bool(target.spoolman_tag_field)
-        if initial:
-            changed = [g for g, s in slots.items() if s["status"] == 5 and s.get("tag")]
+        if initial:   # #189: a spool tapped and loaded while OrcaSlicer was closed. A tag two loaded slots read
+            # names neither; the colour fallback stays off.
+            keys = [sm.tag_key(s.get("tag")) for s in slots.values() if s["status"] == 5]
+            changed = [g for g, s in slots.items()
+                       if s["status"] == 5 and s.get("tag") and keys.count(sm.tag_key(s["tag"])) == 1]
             new_tags = set(changed)
         if not changed:
             return
@@ -1000,7 +1015,8 @@ class Service(LocatingMixin, FilesMixin, JobsMixin, StockMixin, UsageMixin, Clou
                 tagged = sm.spool_for_tag(spools, target.spoolman_tag_field, slots[g].get("tag"))
                 if tagged:   # the slot's tag names one spool. Only a newly read tag links it: a link made by hand
                     # while the same tag stays in the slot is the user's choice, kept whatever else is re-read.
-                    if g in new_tags and bindings.get(g) != tagged["id"]:
+                    if g in new_tags and bindings.get(g) != tagged["id"] and not (
+                            initial and self._hand_link(slots[g], spools, bindings.get(g), target.spoolman_tag_field)):
                         was = sm.slot_location(tagged.get("location"))
                         bind(g, tagged["id"], bindings.get(g))
                         bindings = {**{k: v for k, v in bindings.items() if v != tagged["id"] and k != g}, g: tagged["id"]}

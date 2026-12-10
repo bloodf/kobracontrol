@@ -4,6 +4,14 @@ All notable changes are listed here, in the [Keep a Changelog](https://keepachan
 
 ## [Unreleased]
 
+### Added
+
+- **Spools loaded while OrcaSlicer was closed are linked when it opens.** If a Spoolman tag field is set, each loaded slot whose NFC tag names one spool is linked to it on connect. Slots with no tag, an unknown tag or a tag two slots share are left alone, and a slot you linked by hand to an untagged spool of its colour keeps that link. By @Trentan (#190, #189).
+
+### Fixed
+
+- **NFC tags link Spoolman spools on the Kobra X's own filament hub.** The Kobra X reports a tapped tag differently from the ACE Pro, so its tags were ignored, and unloading a spool, tapping its tag and loading it again didn't link it. Both work now. ACE Pro slots behave as before. Found, fixed and tested on a Kobra X by @Trentan (#188).
+
 ## [0.30.0] - 2026-12-10
 
 ### Please test

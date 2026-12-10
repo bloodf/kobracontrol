@@ -33,7 +33,7 @@ Slot dict (`aggregate_slots`):
     rfid          int | None
     sku           str | None
     tag           str   the SKU a read RFID tag carries (sku when edit_status is 0, "recognised by RFID", or not
-                        reported), "" for none; the key a Spoolman spool's tag field is matched on (docs/protocol.md)
+                        reported; 0, 1 or 2 on Kobra X head hub slots), "" for none; the key a Spoolman spool's tag field is matched on (docs/protocol.md)
     percent       int | None   consumables_percent (spool remaining), None if absent
     weight        int | None   grams, None if absent
     brand         str   brand_name; the firmware's "public" means no brand -> ""
