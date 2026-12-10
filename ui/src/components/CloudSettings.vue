@@ -5,10 +5,10 @@ import InputText from 'primevue/inputtext';
 import ToggleSwitch from 'primevue/toggleswitch';
 import { OuiDetails, OuiDisclosure, OuiFormRow, OuiFormSection, OuiIcon, OuiStatus } from '@orca-plugins/ui-foundation/src/components';
 import { external, plus, refresh, user } from '@orca-plugins/ui-foundation/src/icons';
-import { run, tracker } from '../app/store';
+import { s, run, tracker } from '../app/store';
 import { config, form } from '../app/settings';
 import { activeId, current, printers as saved, reloadPrinters, savePrinters, usePrinter } from '../app/printers';
-import { addPrinter } from '../core/printers';
+import { MAX_PRINTERS, addPrinter } from '../core/printers';
 import { fmt, t } from '../core/i18n';
 import { deviceTab } from '../core/host';
 
@@ -32,8 +32,8 @@ const failed = ref(false);   // the last read of the printers failed (the toast 
 const token = ref('');
 const on = computed(() => form.cloud && enabled.value);
 const SOON = 14 * 86400;   // s before the sign-in ends when the page asks for a new one
-const ended = computed(() => !!state.value?.expires && state.value.expires <= Date.now() / 1000);
-const endsSoon = computed(() => !!state.value?.signed_in && !!state.value.expires && state.value.expires - Date.now() / 1000 < SOON);
+const ended = computed(() => !!state.value?.expires && state.value.expires <= s.now / 1000);
+const endsSoon = computed(() => !!state.value?.signed_in && !!state.value.expires && state.value.expires - s.now / 1000 < SOON);
 const loginUrl = computed(() => (state.value?.login_url?.startsWith('https://uc.makeronline.com/') ? state.value.login_url : ''));
 const chip = computed(() => (!enabled.value ? 'idle' : state.value?.signed_in ? 'ok' : 'warn'));
 const chipText = computed(() => t(!enabled.value ? 'cloud.chip.off' : state.value?.signed_in ? 'cloud.chip.on'
@@ -60,6 +60,12 @@ async function loadState(): Promise<void> {
   if (r.result?.signed_in) void loadPrinters();
 }
 watch(enabled, now => { state.value = null; printers.value = null; if (now) void loadState(); }, { immediate: true });
+// The page stays mounted: the session may have ended (or been renewed) since it was read. Read again when Settings
+// open, and when the printer's reason changes (an ended session is said there first).
+watch(() => [s.tab === 'settings', s.offline] as const, ([open], before) => {
+  if (open && enabled.value && state.value && (!before?.[0] || s.offline !== before[1])) void refreshState();
+});
+const full = computed(() => saved.value.length >= MAX_PRINTERS);
 
 function signedIn(email: string): void {
   state.value = { ...(state.value as CloudState), signed_in: true, expired: false, email };
@@ -156,7 +162,7 @@ function add(p: CloudPrinter): void {
               <OuiStatus v-if="p.printing" state="busy" variant="plain">{{ t('cloud.printing') }}</OuiStatus>
               <OuiStatus v-if="savedOf(p.id)?.id === activeId" state="ok" data-test="cloud-in-use">{{ t('cloud.inUse') }}</OuiStatus>
               <Button v-else-if="savedOf(p.id)" size="small" severity="secondary" :label="t('cloud.use')" data-test="cloud-use" @click="usePrinter(savedOf(p.id)!.id)" />
-              <Button v-else size="small" severity="secondary" :label="t('printers.add')" data-test="cloud-add" @click="add(p)">
+              <Button v-else size="small" severity="secondary" :label="t('printers.add')" :disabled="full" data-test="cloud-add" @click="add(p)">
                 <template #icon><OuiIcon :icon="plus" :size="14" /></template></Button>
             </li>
           </ul>

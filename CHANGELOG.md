@@ -9,6 +9,14 @@ All notable changes are listed here, in the [Keep a Changelog](https://keepachan
 - **A printer that is switched off is no longer an error.** When a printer is off, asleep or out of reach (on the LAN or on Anycubic Cloud), the page says so in one calm line with when it was last seen, and the badge says Offline. No red alert, no countdown, no toast, and nothing comes back after you close it. Kobra Control keeps trying quietly and picks the printer up again when it answers. Things you have to act on (an ended cloud sign-in, another app holding the printer, something else answering at the address) are still said. The Printers tab shows an offline printer as Offline without an error line.
 - **One Anycubic Cloud connection for the whole account.** All your cloud printers now share one MQTT session instead of one each, with its own client id so it no longer knocks Anycubic Slicer Next's off (or the other way round). If Anycubic refuses the login, Kobra Control stops asking until you sign in again or press Retry, and says so once. Network drops are retried with a growing, slightly random delay, so several printers and windows don't all retry at the same moment. When Anycubic's broker reports a printer offline, it shows as offline at once.
 
+### Fixed
+
+- **A long cloud print behind many newer jobs is still found.** When more than 100 newer jobs on your other printers pushed it off the first page, the printer showed idle, Pause and Stop couldn't find the job, and a new print could be started on it. Kobra Control now looks the job up among the printing ones, and a printer Anycubic reports as busy is treated as busy even when its job can't be found.
+- **Settings > Anycubic Cloud no longer shows "Signed in" after the session ended.** The sign-in is read again each time Settings opens, and the end date updates while OrcaSlicer stays open.
+- **Cloud camera:** when the printer refuses to start its camera, the page says so at once instead of after 30 seconds, and stopping the camera while it is still joining no longer leaves the video session open.
+- **Cloud session renewal:** a renewal that fails after you signed in again no longer eats into the new sign-in's renewals, and a broker refusal right after a renewal renews the right session.
+- **Settings > Anycubic Cloud:** Add is off when 16 printers are already saved, as in Settings > Printers.
+
 ## [0.30.0] - 2026-12-10
 
 ### Please test

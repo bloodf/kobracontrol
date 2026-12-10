@@ -66,7 +66,10 @@ export class CloudCamera {
   private client: IAgoraRTCClient | null = null;
   private timer = 0;
   private run = 0;   // the current start; a stop or a newer start makes an older one's callbacks do nothing
-  private published = false;   // the printer published its picture in this run: reports before that are an old session's
+  private published = false;   // the printer published its picture in this run
+  private lastN = 0;            // the newest video/report seen; startN: the newest one when this run asked for its ticket
+  private startN = Infinity;
+  private failedN = 0;          // the newest startCapture failure the printer reported
   private video: () => HTMLVideoElement | null;
   private api: CloudCameraApi;
   private onState: (s: CloudCamState, e?: CloudCamError, detail?: string) => void;
@@ -87,6 +90,7 @@ export class CloudCamera {
     let rtc: IAgoraRTC, t: Ticket;
     try { rtc = await sharedSdk(this.api.sdk); } catch { return this.fail(run, 'sdk'); }
     if (run !== this.run) return;
+    this.startN = this.lastN;   // a report after this one answers this run's start
     try {
       const asked = ticketing.catch(() => undefined).then(() => this.api.ticket());
       ticketing = asked;
@@ -99,6 +103,7 @@ export class CloudCamera {
     if (mode && (!key || !salt)) return this.fail(run, 'nokey');
     const client = rtc.createClient({ mode: 'live', codec: 'h264', role: 'host' });   // as Anycubic's app; never publishes
     this.client = client;
+    if (this.failedN > this.startN) return this.fail(run, 'network');   // refused while the ticket was on its way
     this.timer = window.setTimeout(() => this.fail(run, 'timeout'), NO_VIDEO_MS);
     client.on('user-published', async (user, kind) => {
       if (kind !== 'video' || run !== this.run) return;
@@ -126,7 +131,9 @@ export class CloudCamera {
     try {
       if (mode) client.setEncryptionConfig(mode as EncryptionMode, key, b64bytes(salt));
       await client.join(t.appid, t.channel, t.token, t.uid as number | null);
-    } catch { this.fail(run, 'join'); }
+    } catch { this.fail(run, 'join'); return; }
+    // stopped (or started again) while joining: a leave() during join() may not hold, so leave again now it is done
+    if (this.client !== client) { client.removeAllListeners(); await client.leave().catch(() => undefined); }
   }
 
   /** Leave the channel and show nothing. Never a stopCapture: it would cut every other viewer. */
@@ -138,10 +145,18 @@ export class CloudCamera {
 
   /** The printer's video/report (the plugin passes it on in the status): act only while this page watches. */
   report(r: VideoReport): void {
-    if (!this.client || !this.published) return;   // a report left from the session before this start
+    if (r.n < this.lastN) this.lastN = this.startN = 0;   // the plugin's count started again (a reload)
+    this.lastN = Math.max(this.lastN, r.n);
+    // the start failing on the printer: only a report that came after this run asked (not one left from before)
+    if (r.action === 'startCapture' && ['pushFailed', 'initFailed', 'connectError'].includes(r.state)) {
+      this.failedN = r.n;
+      if (this.client && (this.published || r.n > this.startN)) this.fail(this.run, 'network');
+      return;
+    }
+    if (!this.client) return;
+    if (!this.published) return;   // a report left from the session before this start
     // code 200: another viewer stopped it; no code at all is unknown, not the printer stopping
     if ((r.action === 'stopCapture' || r.state === 'pushStopped') && r.code != null && r.code !== 200) this.fail(this.run, 'left');
-    else if (r.action === 'startCapture' && ['pushFailed', 'initFailed', 'connectError'].includes(r.state)) this.fail(this.run, 'network');
   }
 
   private fail(run: number, e: CloudCamError, detail?: string): void {

@@ -284,5 +284,85 @@ class LanAsleep(unittest.TestCase):
         self.assertTrue(c.offline)
 
 
+
+class ReviewR4Cloud(unittest.TestCase):
+    """Round-4 review findings on the cloud side (C1, A9)."""
+
+    def setUp(self):
+        self.dir = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, self.dir)
+        self.api = FakeApi()
+        self.account = cloud.Account(os.path.join(self.dir, "cloud.json"), http=self.api, sleep=lambda s: None)
+        self.account.sign_in(ACCESS)
+
+    def test_a_long_print_behind_many_newer_jobs_is_still_found(self):
+        # C1: the account's newest PROJECTS jobs all ended on other printers; this one still prints
+        old = {"id": 8, "printer_id": 52074, "print_status": 1, "pause": 0, "progress": 40}
+        self.api.projects = [{"id": 1000 + i, "printer_id": 9, "print_status": 2} for i in range(cloud.PROJECTS)] + [old]
+        self.api.answers["/work/project/getProjects?page=1&limit=%d&print_status=1" % cloud.PROJECTS] = {"code": 1, "data": [old]}
+        self.api.printers[0]["is_printing"] = cloud.BUSY
+        entry = self.account._fresh(52074)
+        self.assertEqual(self.account.active_project(52074, entry)["id"], 8)
+        self.assertEqual(cloud.info_report(entry, None)["data"]["state"], "busy", "busy even when no job is found")
+        with self.assertRaises(cloud.CloudError) as e:
+            self.account.start_print(52074, 1)
+        self.assertIn("already printing", str(e.exception))
+        self.assertNotIn("/work/operation/sendOrder", self.api.paths())
+        self.account.control(52074, "pause")   # the job is found, so pause reaches it
+        self.assertEqual(self.api.calls[-1]["body"]["project_id"], 8)
+
+    def test_a_print_from_the_printers_own_files_keeps_the_ace_and_asks_once(self):
+        # busy with no account job (a print started on the printer): ACE orders still go, prints are refused, and the
+        # printing jobs are not asked again on every poll
+        self.api.printers[0]["is_printing"] = cloud.BUSY
+        self.api.answers["/work/project/getProjects?page=1&limit=%d&print_status=1" % cloud.PROJECTS] = {"code": 1, "data": []}
+        self.assertTrue(self.account.order(52074, cloud.FEED_ORDER, {}))
+        with self.assertRaises(cloud.CloudError):
+            self.account.start_print(52074, 1)
+        self.account.active_project(52074, self.account._fresh(52074))
+        self.assertEqual(sum("print_status=" in p for p in self.api.paths()), 1)
+
+    def test_an_idle_printer_asks_nothing_more(self):
+        self.account.active_project(52074, self.account._fresh(52074))
+        self.assertFalse(any("print_status=" in p for p in self.api.paths()))
+
+    def test_a_renewal_that_fails_after_a_new_sign_in_leaves_the_new_count_alone(self):
+        # A9: the stale renewal rolled its count back over the fresh sign-in's
+        real = self.account._exchange
+
+        def exchange(token, gen):
+            self.account._exchange = real
+            self.account.sign_in(ACCESS)   # the user signs in while the renewal is on its way
+            return real(token, gen)
+        self.account._exchange = exchange
+        self.account._renewals = (self.account.clock(),) * (cloud.RENEW_LIMIT - 1)   # renewals of the old sign-in
+        self.assertFalse(self.account.renew())
+        self.assertEqual(self.account._renewals, (), "the new sign-in starts with every renewal")
+
+    def test_the_token_the_broker_refused_is_read_after_the_status_check_renewed_it(self):
+        conn = cloud.CloudConnection("cloud:52074", self.account, lambda m: None, tls=lambda: None)
+        seen = []
+        real = self.account._fresh
+
+        def fresh(pid):
+            entry = real(pid)
+            self.account._data = {**self.account._data, "token": "renewed"}   # _fresh renewed the session
+            return entry
+
+        class Refused:
+            def __init__(self, *a, **k):
+                self.connected = False
+
+            def connect(self):
+                raise kobra.KobraError("not authorised", code=5)
+
+            def close(self):
+                pass
+        with mock.patch.object(self.account, "_fresh", fresh), mock.patch.object(cloud.cloudlink, "LinkedPrinter", Refused), \
+                mock.patch.object(self.account, "_renew_after", lambda token: seen.append(token) or False):
+            conn._open()
+        self.assertEqual(seen, ["renewed"])
+
+
 if __name__ == "__main__":
     unittest.main()

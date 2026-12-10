@@ -93,6 +93,8 @@ def cloud_card(row, entry, project, error="", read=True):
         card.update(state="paused" if cloud._int(project.get("pause")) else "printing" if printing else "busy",
                     filename=str(project.get("gcode_name") or project.get("name") or ""),
                     progress=cloud._int(project.get("progress")), left=remain * 60 if remain is not None else None)
+    elif cloud.busy(entry):   # its job is not among the account's newest: busy all the same
+        card["state"] = "busy"
     return card
 
 

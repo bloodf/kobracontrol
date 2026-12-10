@@ -2855,6 +2855,40 @@ test('anycubic cloud: the account printers are saved printers; Use and Add pick 
   const pick = byTest('printer-pick');
   assert(text(pick).includes('Garage K2') || text(pick).includes('Bench Kobra'), 'the header select: ' + text(pick));
 `);
+test('anycubic cloud: Add is off at the printer limit (review r4 A25)', CLOUD_JS + `
+  const SAVED = Array.from({length: 16}, (_, i) => ({id: 'p' + i, name: 'Printer ' + i, host: '192.168.1.' + (10 + i), cloud: ''}));
+  await ready(VIEW());
+  await post(CLOUD_ON({printers: SAVED, active_printer: 'p0'}));
+  await tab('settings');
+  await until(() => last('cmd', 'cloud_state'), 'state asked');
+  await reply(last('cmd', 'cloud_state'), {enabled: true, signed_in: true, email: 'me@example.org', slicer_log: false});
+  await until(() => last('cmd', 'cloud_printers'), 'printers asked');
+  await reply(last('cmd', 'cloud_printers'), CLOUD_PRINTERS);
+  await until(() => last('config'), 'saved printers read again');
+  await reply(last('config'), {});
+  await until(() => q('[data-printer="77"] [data-test="cloud-add"]'), 'Add shown');
+  assert(q('[data-printer="77"] [data-test="cloud-add"]').disabled, 'sixteen saved: Add is off');
+`);
+test('anycubic cloud: Settings read the sign-in again when opened, so an ended one is never shown as signed in (review r4 A1)', CLOUD_JS + `
+  await ready(VIEW());
+  await post(CLOUD_ON());
+  await tab('settings');
+  await until(() => last('cmd', 'cloud_state'), 'state asked');
+  await reply(last('cmd', 'cloud_state'), {enabled: true, signed_in: true, email: 'me@example.org', slicer_log: false,
+    login_url: 'https://uc.makeronline.com/login/oauth/authorize?state=x', expires: 4102444800});
+  await until(() => last('cmd', 'cloud_printers'), 'printers asked');
+  await reply(last('cmd', 'cloud_printers'), []);
+  await until(() => text(byTest('cloud-chip')) === 'Signed in', 'signed in');
+  const asked = cmds('cloud_state').length;
+  await tab('dash');
+  await post({type: 'offline', error: 'Anycubic Cloud ended this session', quiet: false});   // the session ended meanwhile
+  await tab('settings');
+  await until(() => cmds('cloud_state').length > asked, 'read again on opening Settings');
+  await reply(last('cmd', 'cloud_state'), {enabled: true, signed_in: false, expired: true, email: '', slicer_log: false,
+    login_url: 'https://uc.makeronline.com/login/oauth/authorize?state=y', expires: 4102444800});
+  await until(() => byTest('cloud-browser'), 'the sign-in is offered');
+  assert(text(byTest('cloud-chip')) !== 'Signed in', 'not shown as signed in: ' + text(byTest('cloud-chip')));
+`);
 test('printers: none saved is one printer as before; the first add keeps it; header select switches and is remembered', `
   await ready(VIEW());
   eq(byTest('printer-pick'), null, 'no saved printers: no select in the header');
