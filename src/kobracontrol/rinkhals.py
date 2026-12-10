@@ -204,6 +204,8 @@ class MoonrakerPrinter:
     """kobra.Printer's surface over Rinkhals' Moonraker. request()/send() of the read-only polls fetch and report;
     every command is one HTTP call. Anything else raises NOT_ON_RINKHALS."""
 
+    nested_files = True   # files in folders under the G-code root are listed, printed and deleted (files.valid_path)
+
     tls_fingerprint = ""
     last_rx = 0.0
 
@@ -411,7 +413,8 @@ class MoonrakerPrinter:
     def list_files(self, timeout=15):
         listing = self._call("GET", "/server/files/list", {"root": "gcodes"}, timeout)
         rows = [{"filename": f["path"], "size": _int(f.get("size")) or 0, "timestamp": int(_num(f.get("modified")) or 0)}
-                for f in (listing if isinstance(listing, list) else []) if isinstance(f, dict) and isinstance(f.get("path"), str)]
+                for f in (listing if isinstance(listing, list) else []) if isinstance(f, dict) and isinstance(f.get("path"), str)
+                and not any(part.startswith(".") for part in f["path"].split("/")[:-1])]   # .thumbs/ and other hidden folders
         return sorted(rows, key=lambda f: -f["timestamp"])
 
     def file_details(self, filename, timeout=8):

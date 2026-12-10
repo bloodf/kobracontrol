@@ -15,6 +15,7 @@ import kobra
 import profiles
 from i18n import tr
 
+MAX_PATH = 1024   # characters of a Moonraker path (valid_path)
 MAX_NAME = 255
 MAX_DELETE = 200
 VIDEO_EXT = ".mp4"
@@ -32,13 +33,29 @@ def valid_name(name):
     return name
 
 
-def valid_names(names):
+def valid_path(name):
+    """A file under Moonraker's G-code root (Rinkhals), unchanged, or ValueError: a relative path ("parts/a.gcode")
+    whose every segment is a valid_name. No absolute path, no "." or ".." segment, no empty segment, no backslash."""
+    if not isinstance(name, str) or not name or len(name) > MAX_PATH or name.startswith("/") or "\\" in name:
+        raise ValueError(tr("not a valid file name"))
+    for part in name.split("/"):   # "" (a leading, doubled or trailing /), ".", ".." and control characters refused
+        valid_name(part)
+    return name
+
+
+def checker(printer):
+    """valid_path for a printer whose files may sit in folders (MoonrakerPrinter.nested_files), else valid_name: the
+    Anycubic LAN rules are unchanged."""
+    return valid_path if getattr(printer, "nested_files", False) is True else valid_name
+
+
+def valid_names(names, check=valid_name):
     """Checked, de-duplicated names (order kept) for a delete; ValueError for none, too many or a bad one."""
     if not isinstance(names, (list, tuple)) or not names:
         raise ValueError(tr("no files chosen"))
     if len(names) > MAX_DELETE:
         raise ValueError(tr("too many files at once (at most %d)") % MAX_DELETE)
-    return list(dict.fromkeys(valid_name(n) for n in names))
+    return list(dict.fromkeys(check(n) for n in names))
 
 
 def valid_video_name(name):
@@ -81,7 +98,7 @@ def _number(value):
     return value if isinstance(value, (int, float)) and not isinstance(value, bool) else 0
 
 
-def rows(files, details=None):
+def rows(files, details=None, check=valid_name):
     """Rows for the page, in the printer's order (newest first): {"name", "size", "timestamp", "thumbnail"}.
     details: {file name: file_details dict} for the files whose details were requested; thumbnail is a PNG
     data URL, or None while unknown."""
@@ -90,7 +107,7 @@ def rows(files, details=None):
     for f in files if isinstance(files, list) else []:
         name = f.get("filename") if isinstance(f, dict) else None
         try:
-            valid_name(name)
+            check(name)
         except ValueError:
             continue
         out.append({"name": name, "size": _number(f.get("size")), "timestamp": _number(f.get("timestamp")),
@@ -99,9 +116,9 @@ def rows(files, details=None):
 
 
 def print_payload(files, name, mapping, auto_leveling=False, vibration_compensation=False, skip_parts=None,
-                  flow_calibration=False, timelapse=False):
+                  flow_calibration=False, timelapse=False, check=valid_name):
     """print/start data for a file that is on the printer (ValueError when it is not in `files`)."""
-    valid_name(name)
+    check(name)
     found = next((f for f in files or [] if isinstance(f, dict) and f.get("filename") == name), None)
     if found is None:
         raise ValueError(tr("%s is not on the printer") % name)
@@ -199,11 +216,11 @@ class FilesMixin:
             for gone in [n for n in cache if n not in names]:   # deleted (maybe re-uploaded): details are stale
                 del cache[gone]
             details = dict(cache)
-        return {"files": rows(listing, details)}
+        return {"files": rows(listing, details, checker(printer))}
 
     def cmd_file_details(self, name):
         printer = self._printer()
-        details = printer.file_details(valid_name(name))
+        details = printer.file_details(checker(printer)(name))
         cache = self._dcache(printer)
         with self._details_lock:   # cmd_files prunes the same dict
             cache[name] = details
@@ -225,15 +242,15 @@ class FilesMixin:
         cloud = uploaded is not None and where.get("place", "cloud") == "cloud"
         listed = [{"filename": name}] if pending and cloud and uploaded(name) else printer.list_files(**where)
         payload = print_payload(listed, name, mapping, auto_leveling, vibration_compensation,
-                                flow_calibration=flow_calibration, timelapse=timelapse)
+                                flow_calibration=flow_calibration, timelapse=timelapse, check=checker(printer))
         if cloud and not pending:   # CloudPrinter only (never sent to a printer): the listed file, not an upload
             payload = {**payload, kobra.LISTED: True}
         printer.start_print(payload, **where)
         return {"started": name}
 
     def cmd_file_delete(self, names, place=""):
-        names = valid_names(names)
         printer = self._printer()
+        names = valid_names(names, checker(printer))
         printer.delete_files(names, **self._where(printer, place))
         cache = self._dcache(printer)
         with self._details_lock:   # cmd_files iterates the same dict on another command thread
