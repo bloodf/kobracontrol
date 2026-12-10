@@ -30,6 +30,12 @@ class SlotTag(unittest.TestCase):
         self.assertEqual(slot(sku="KC-0042", edit_status=1)["tag"], "")
         self.assertEqual(slot(sku="KC-0042", edit_status=2)["tag"], "")
 
+    def test_kobra_x_hub_slot_keeps_sku_with_edit_status_1_or_2(self):
+        for status in (0, 1, 2):
+            s = ace._to_slot({"index": 0, "status": 5, "type": "PLA+", "color": [232, 61, 137],
+                              "sku": "1", "edit_status": status}, 0, -1, 0)
+            self.assertEqual(s["tag"], "1")
+
     def test_no_sku_no_tag_and_a_report_without_edit_status_keeps_the_sku(self):
         self.assertEqual(slot(sku="", edit_status=0)["tag"], "")
         self.assertEqual(slot()["tag"], "")
@@ -233,6 +239,14 @@ class ChangedTags(unittest.TestCase):
         self.assertEqual(svc._changed_slots(conn)[1:], ([], set()))   # the first sample changes nothing
         self.assertEqual(svc._changed_slots(conn)[1:], ([0], set()))  # colour changed, same tag
         self.assertEqual(svc._changed_slots(conn)[1:], ([0], {0}))    # a new tag
+
+    def test_reloading_an_unloaded_slot_with_cached_sku_is_a_new_tag(self):
+        svc, _, _ = bare_service(self)
+        conn = FakeConn()
+        views = iter([[slot(sku="1", status=4)], [slot(sku="1", status=5)]])
+        svc._data = lambda c: {"slots": next(views)}
+        self.assertEqual(svc._changed_slots(conn)[1:], ([], set()))
+        self.assertEqual(svc._changed_slots(conn)[1:], ([0], {0}))
 
 
 class RememberCommand(unittest.TestCase):

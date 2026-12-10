@@ -958,7 +958,11 @@ class Service(LocatingMixin, FilesMixin, JobsMixin, StockMixin, UsageMixin, Clou
         if previous is None:
             return slots, [], set()
         changed = [g for g, s in slots.items() if s["status"] == 5 and sm.slot_changed(previous.get(g), s)]
-        return slots, changed, {g for g in changed if slots[g].get("tag") != (previous.get(g) or {}).get("tag")}
+        return slots, changed, {
+            g for g in changed
+            if slots[g].get("tag") != (previous.get(g) or {}).get("tag")
+            or (previous.get(g) or {}).get("status") != 5
+        }
 
     def _follow_one(self, gen, conn, target, selected):
         slots, changed, new_tags = self._changed_slots(conn)

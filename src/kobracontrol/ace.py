@@ -133,7 +133,7 @@ def _to_slot(raw, global_index, box_id, box_pos, index=None):
         "color": [max(0, min(255, int(_num(v, 0)))) for v in c[:3]],
         "rfid": None if rfid is None else _num(rfid, 0),
         "sku": None if sku is None else str(sku),
-        "tag": str(sku or "").strip()[:64] if _rfid_read(raw.get("edit_status")) else "",
+        "tag": str(sku or "").strip()[:64] if _rfid_read(raw.get("edit_status"), box_id) else "",
         "percent": None if raw.get("consumables_percent") is None else _num(raw["consumables_percent"], None),
         "weight": None if raw.get("weight") is None else _num(raw["weight"], None),
         "brand": _brand(raw.get("brand_name")),
@@ -142,9 +142,15 @@ def _to_slot(raw, global_index, box_id, box_pos, index=None):
     }
 
 
-def _rfid_read(edit_status):
-    """edit_status 0 ("recognised by RFID"), also spelled "0" or 0.0; a report without it counts too. Never a bool."""
-    return edit_status is None or (not isinstance(edit_status, bool) and _num(edit_status, None) == 0)
+def _rfid_read(edit_status, box_id=0):
+    """edit_status 0 ("recognised by RFID"), also spelled "0" or 0.0; a report without it counts too.
+    Kobra X's integrated head hub (box_id < 0) reports 1 (loaded) / 2 (unloaded) even for tapped tags. Never a bool."""
+    if edit_status is None:
+        return True
+    if isinstance(edit_status, bool):
+        return False
+    val = _num(edit_status, None)
+    return val in (0, 1, 2) if box_id < 0 else val == 0
 
 
 def _indexed(raw_slots, limit):
