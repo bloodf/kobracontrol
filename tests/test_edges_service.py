@@ -619,6 +619,18 @@ class Locating(unittest.TestCase):
         self.assertEqual(h.cmd_search_printer(), {"address": "10.0.0.5", "source": "preset"})
         self.assertIsNone(h.locate_error)
 
+    def test_search_again_finding_the_printer_moved_answers_its_new_address(self):
+        """Review r4 (Gemini): the move counted a new generation and the answer was address ""."""
+        h = LocHost()
+        h.target = service.Target("", preset_host="10.0.0.5")
+        h.target.host, h.target.source = "10.0.0.5", "preset"
+
+        def moved(gen, search_only=False):
+            h.generation += 1
+            h.target.host = "10.0.0.6"
+        h._locate = moved
+        self.assertEqual(h.cmd_search_printer()["address"], "10.0.0.6")
+
     def test_choosing_an_offered_printer_that_does_not_answer_raises(self):
         h = LocHost(probe=lambda ip: (_ for _ in ()).throw(kobra.KobraError("gone")))
         h.target = service.Target("")
