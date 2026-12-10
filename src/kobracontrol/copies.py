@@ -13,6 +13,8 @@ import os
 import re
 import zipfile
 
+import peers
+
 STATE = ".install_state.json"
 PACKAGE = "kobracontrol/__init__.py"   # plugin.py, as scripts/build.py packs it
 _DIST_INFO = re.compile(r"^kobracontrol-([^/]+)\.dist-info/")
@@ -43,10 +45,10 @@ def _version(folder):
 def other_copies(here=__file__):
     """[{"path", "version"}] of the other Kobra Control copies, given a file of this one; [] when alone or unknown."""
     own = _install_root(here)
-    base, found, _ = own.rpartition(os.sep + "orca_plugins" + os.sep)
-    if not own or not found:
+    base = peers.data_root(own)
+    if not own or not base:
         return []
-    plugins = base + os.sep + "orca_plugins"
+    plugins = os.path.join(base, "orca_plugins")
     folders = glob.glob(os.path.join(glob.escape(plugins), "*", "")) + \
         glob.glob(os.path.join(glob.escape(plugins), "_subscribed", "*", "*", ""))
     own = os.path.realpath(own)

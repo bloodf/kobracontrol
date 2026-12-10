@@ -200,8 +200,12 @@ class PresenceFileTests(unittest.TestCase):
         self.assertEqual(len(logs), 1)
 
     def test_data_root_from_storage(self):
-        root = os.path.abspath(os.path.join(os.sep, "x", "OrcaSlicer"))  # D:\x\OrcaSlicer on Windows
-        self.assertEqual(peers.data_root(os.path.join(root, "orca_plugins", "plugin_data", "kobracontrol")), root)
+        with tempfile.TemporaryDirectory() as tmp:
+            root = os.path.join(tmp, "OrcaSlicer")
+            storage = os.path.join(root, "orca_plugins", "plugin_data", "kobracontrol")
+            self.assertEqual(peers.data_root(storage), "")   # no system/: a checkout, not OrcaSlicer's data folder
+            os.makedirs(os.path.join(root, "system"))
+            self.assertEqual(peers.data_root(storage), root)
         self.assertEqual(peers.data_root("/somewhere/else"), "")
 
 

@@ -26,10 +26,11 @@ orca = test_plugin.orca
 
 
 def storage(case):
-    """A storage folder inside an OrcaSlicer-like data folder: <data>/orca_plugins/kobracontrol."""
+    """A storage folder inside an OrcaSlicer-like data folder: <data>/orca_plugins/kobracontrol, next to <data>/system."""
     data = tempfile.mkdtemp()
     folder = os.path.join(data, "orca_plugins", "kobracontrol")
     os.makedirs(folder)
+    os.makedirs(os.path.join(data, "system"))
     return data, folder
 
 

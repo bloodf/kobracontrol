@@ -34,6 +34,7 @@ class OtherCopiesTests(unittest.TestCase):
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
         self.plugins = os.path.join(tmp.name, "orca_plugins")
+        os.makedirs(os.path.join(tmp.name, "system"))   # OrcaSlicer's data folder always holds it
 
     def test_alone(self):
         here = install(os.path.join(self.plugins, "kobracontrol_any.whl"), "kobracontrol_any.whl")

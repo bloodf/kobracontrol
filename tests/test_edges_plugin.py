@@ -1060,6 +1060,7 @@ class _Link:
 class SpoolerLinkEdges(PluginCase):
     def test_started_once_under_orcaslicers_data_folder(self):
         root = _tmpdir(self)
+        os.makedirs(os.path.join(root, "system"))   # OrcaSlicer's data folder always holds it
         plugin._storage_dir = os.path.join(root, "orca_plugins", "kobracontrol")
         svc = FakeSvc()
         svc.shared_printers = lambda: []
@@ -1082,6 +1083,7 @@ class SpoolerLinkEdges(PluginCase):
 
     def test_without_a_service_the_link_waits_for_one(self):
         root = _tmpdir(self)
+        os.makedirs(os.path.join(root, "system"))   # OrcaSlicer's data folder always holds it
         plugin._storage_dir = os.path.join(root, "orca_plugins", "kobracontrol")
         self.patch(plugin.peers, "SpoolerLink", _Link)
         link = plugin.start_link()
@@ -1114,6 +1116,7 @@ class SpoolerState(PluginCase):
 
     def test_spoolers_settings_file_counts(self):
         root = _tmpdir(self)
+        os.makedirs(os.path.join(root, "system"))   # OrcaSlicer's data folder always holds it
         plugin._storage_dir = os.path.join(root, "orca_plugins", "kobracontrol")
         os.makedirs(os.path.join(root, "spooler"))
         with open(os.path.join(root, "spooler", plugin.spooler_bridge.SETTINGS_FILE), "w") as f:

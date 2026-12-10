@@ -9,6 +9,7 @@ import os
 import re
 
 import filmatch
+import peers
 import profiles
 import spoolman
 
@@ -33,13 +34,9 @@ def detect(bundle_ids, filament_presets_meta, settings_file_exists=False):
 
 
 def data_dir(storage_path):
-    """Spooler's data folder from this plugin's storage path ("" when no orca_plugins folder above it)."""
-    cur = os.path.abspath(storage_path or "")
-    while os.path.dirname(cur) != cur:
-        if os.path.basename(cur) == "orca_plugins":
-            return os.path.join(os.path.dirname(cur), DATA_SUBDIR)
-        cur = os.path.dirname(cur)
-    return ""
+    """Spooler's data folder from this plugin's storage path ("" when OrcaSlicer's data folder isn't above it)."""
+    root = peers.data_root(storage_path)
+    return os.path.join(root, DATA_SUBDIR) if root else ""
 
 
 def read_json(folder, name):
