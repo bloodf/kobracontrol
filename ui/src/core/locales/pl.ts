@@ -35,6 +35,8 @@ export const pl: Record<PolishKey, string> = {
   'target.connecting': 'Łączenie z drukarką…',
   'target.connectingTo': "Łączenie z {printer}…",
   'target.tryNow': "Spróbuj teraz",
+  'target.asleep': "{printer} jest offline; Kobra Control połączy się ponownie, gdy wróci.",
+  'target.lastSeen': "Ostatnio widziana {age}.",
   'target.stale': 'Ostatni stan drukarki: {age}; wartości mogą być nieaktualne.',
   'tls.changed.title': 'Certyfikat drukarki się zmienił',
   'tls.changed.body': '{printer} przedstawiła inny certyfikat TLS niż przy ostatnim połączeniu. Jeśli drukarka nie była resetowana ani aktualizowana, w jej imieniu może odpowiadać inne urządzenie w twojej sieci. Kobra Control pozostaje połączona; sprawdź drukarkę, zanim wyślesz do niej wydruk.',

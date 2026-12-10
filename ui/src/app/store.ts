@@ -22,6 +22,9 @@ export const s = reactive({
   info: null as Info | null,
   error: '',
   offline: '',
+  /** The printer is just off, asleep or out of reach (the plugin keeps trying quietly): a state, not an error. */
+  quiet: false,
+  lastSeen: 0,                       // unix s the printer last answered, 0 = not in this session
   status: null as Status | null,
   statusAt: 0,
   now: Date.now(),
@@ -169,7 +172,7 @@ function reset(): void {
   s.epoch++;
   // The Spoolman spools stay: they are the last ones read, and hello() clears them only for another printer. An
   // OrcaSlicer device or preset event (selection_changed) says hello again for the same printer, and must not blank them.
-  Object.assign(s, { info: null, error: '', offline: '', status: null, statusAt: 0,
+  Object.assign(s, { info: null, error: '', offline: '', quiet: false, lastSeen: 0, status: null, statusAt: 0,
     frame: '', video: false, camError: '', camReason: '', usageError: '', retryAt: 0, history: {}, historyAt: 0, device: '' });   // candidates stay until an answer replaces them
   if (s.stock) s.stock = { ...s.stock, bindings: {}, same_spoolman: null, usage: 'unknown' };
   cancelDialog();
@@ -209,6 +212,8 @@ export async function hello(retry = false): Promise<void> {
     s.phase = e instanceof bridge.ReplyError && e.noCertificate ? 'noCertificate'
       : e instanceof bridge.ReplyError && e.noTarget ? 'noTarget' : 'unreachable';
     s.error = message(e);
+    s.quiet = e instanceof bridge.ReplyError && e.offline;
+    s.lastSeen = e instanceof bridge.ReplyError ? e.lastSeen : 0;
     s.candidates = e instanceof bridge.ReplyError ? e.candidates : [];
     s.offline = '';   // the answer is newer than any 'offline' message that came while it was awaited
   } finally {
@@ -365,12 +370,13 @@ function onMessage(m: any): void {
       s.status = withPendingLinks(m.data, pendingLinks); s.statusAt = Date.now();
       if (m.data?.limits) s.limits = { ...LIMITS, ...m.data.limits };   // per model: a Kobra 3 bed stops at 110
       if (m.data?.connected === true) keepHistory(m.data);
-      if (m.data?.connected === true) s.offline = '';   // a disconnected status is followed by its 'offline' message
+      if (m.data?.connected === true) Object.assign(s, { offline: '', quiet: false });   // a disconnected status is followed by its 'offline' message
       // Statuses come every second, connected or not: only one that says connected means it answers again.
       if (m.data?.connected === true && (s.phase === 'unreachable' || s.phase === 'noCertificate') && !helloInFlight) void hello();
       break;
     // s.now too: the countdown is retry_at minus now, and the 1 s clock can lag behind in a throttled tab.
-    case 'offline': s.offline = String(m.error ?? ''); s.retryAt = Number(m.retry_at) || 0; s.now = Date.now(); break;
+    case 'offline': s.offline = String(m.error ?? ''); s.quiet = m.quiet === true; s.lastSeen = Number(m.last_seen) || 0;
+      s.retryAt = Number(m.retry_at) || 0; s.now = Date.now(); break;
     case 'frame': s.frame = m.image; s.video = false; s.camError = ''; s.camReason = ''; break;
     case 'camera_error': if (s.camOn) { s.camError = String(m.error ?? ''); s.camReason = String(m.reason ?? 'failed'); s.frame = ''; s.video = false; } break;
     case 'requirements': s.requirements = Array.isArray(m.items) ? m.items : []; s.checking = m.checking === true;

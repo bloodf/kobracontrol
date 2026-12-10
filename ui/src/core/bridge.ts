@@ -12,7 +12,7 @@ let attached = false;
 
 export class ReplyError extends Error {
   constructor(message: string, readonly noTarget = false, readonly noCertificate = false, readonly candidates: Candidate[] = [],
-              readonly pending: string[] = []) { super(message); }
+              readonly pending: string[] = [], readonly offline = false, readonly lastSeen = 0) { super(message); }
 }
 
 function host(): OrcaHostBridge {
@@ -29,7 +29,7 @@ export function attach(): void {
       const w = waiters.get(m.id)!;
       waiters.delete(m.id);
       if ('error' in m) w.reject(new ReplyError(String(m.error), m.no_target === true, m.no_certificate === true, Array.isArray(m.candidates) ? m.candidates : [],
-        Array.isArray(m.pending) ? m.pending.map(String) : []));
+        Array.isArray(m.pending) ? m.pending.map(String) : [], m.offline === true, Number(m.last_seen) || 0));
       else w.resolve(m.result);
       return;
     }

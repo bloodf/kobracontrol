@@ -29,6 +29,8 @@ export const zhCN: Record<MessageKey, string> = {
   'target.connecting': "正在连接打印机…",
   'target.connectingTo': "正在连接 {printer}…",
   'target.tryNow': "立即重试",
+  'target.asleep': "{printer} 已离线；恢复后 Kobra Control 会自动重新连接。",
+  'target.lastSeen': "最后在线：{age}。",
   'target.stale': "打印机最近一次状态：{age}；数值可能已过时。",
   'tls.changed.title': "打印机证书已更改",
   'tls.changed.body': "{printer} 提供的 TLS 证书与上次连接时不同。如果打印机未被重置或更新，可能是网络中的其他设备在冒充它应答。Kobra Control 保持连接；发送打印任务前请先检查打印机。",

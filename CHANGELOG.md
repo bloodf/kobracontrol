@@ -4,6 +4,11 @@ All notable changes are listed here, in the [Keep a Changelog](https://keepachan
 
 ## [Unreleased]
 
+### Changed
+
+- **A printer that is switched off is no longer an error.** When a printer is off, asleep or out of reach (on the LAN or on Anycubic Cloud), the page says so in one calm line with when it was last seen, and the badge says Offline. No red alert, no countdown, no toast, and nothing comes back after you close it. Kobra Control keeps trying quietly and picks the printer up again when it answers. Things you have to act on (an ended cloud sign-in, another app holding the printer, something else answering at the address) are still said. The Printers tab shows an offline printer as Offline without an error line.
+- **One Anycubic Cloud connection for the whole account.** All your cloud printers now share one MQTT session instead of one each, with its own client id so it no longer knocks Anycubic Slicer Next's off (or the other way round). If Anycubic refuses the login, Kobra Control stops asking until you sign in again or press Retry, and says so once. Network drops are retried with a growing, slightly random delay, so several printers and windows don't all retry at the same moment. When Anycubic's broker reports a printer offline, it shows as offline at once.
+
 ## [0.30.0] - 2026-12-10
 
 ### Please test

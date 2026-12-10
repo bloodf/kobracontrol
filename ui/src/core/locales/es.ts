@@ -31,6 +31,8 @@ export const es: Record<MessageKey, string> = {
   'target.connecting': "Conectando con la impresora…",
   'target.connectingTo': "Conectando con {printer}…",
   'target.tryNow': "Intentar ahora",
+  'target.asleep': "{printer} está sin conexión; Kobra Control se vuelve a conectar cuando vuelva.",
+  'target.lastSeen': "Visto por última vez {age}.",
   'target.stale': "Último estado de la impresora: {age}; los valores pueden no estar actualizados.",
   'tls.changed.title': "El certificado de la impresora cambió",
   'tls.changed.body': "{printer} presentó un certificado TLS distinto al de la última conexión. Si la impresora no se restableció ni se actualizó, puede que otro dispositivo de su red esté respondiendo en su lugar. Kobra Control sigue conectado; compruebe la impresora antes de enviarle una impresión.",

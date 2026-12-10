@@ -98,15 +98,17 @@ class Basics(unittest.TestCase):
         self.assertEqual(password, base64.b64encode(b"E" * 256).decode())
         self.assertEqual(username, "user|pcf|a@b.c|" + md5((client_id + password + client_id).encode()).hexdigest())
 
-    def test_each_printer_has_its_own_mqtt_client_id(self):
-        # one client id for every printer of the account: the broker dropped one session each time another connected
+    def test_the_account_has_one_mqtt_client_id_of_its_own(self):
+        # one session per account (cloudlink.py), with an id that is not Anycubic Slicer Next's (the token alone): the
+        # broker drops a session when another connects with the same id
         account = cloud.Account(os.path.join(tempfile.mkdtemp(), "cloud.json"), http=FakeApi())
         self.addCleanup(shutil.rmtree, os.path.dirname(account.store.path))
         account.sign_in(ACCESS)
         with mock.patch.object(cloud, "rsa_encrypt", lambda m: b"E" * 256):
-            (a, ida), (_, idb), (_, ida2) = (account.mqtt_credentials({"id": i, "key": "k"}) for i in (1, 2, 1))
-        self.assertNotEqual(ida, idb, "two printers, two sessions")
-        self.assertEqual(ida, ida2, "the same printer keeps its id across reconnects")
+            (a, ida), (_, idb) = (account.mqtt_credentials({"id": i, "key": "k"}) for i in (1, 2))
+            slicer, _, _ = cloud.mqtt_login(account._data["token"], account.email)
+        self.assertEqual(ida, idb, "every printer of the account on one session")
+        self.assertNotEqual(ida, slicer, "not Anycubic Slicer Next's id")
         self.assertRegex(ida, r"^pcf_[0-9a-f]{32}$", "the shape Anycubic Slicer Next's id has")
         md5 = __import__("hashlib").md5
         self.assertEqual(a.username.rsplit("|", 1)[1], md5((ida + a.password + ida).encode()).hexdigest(), "signed with that id")
@@ -521,7 +523,7 @@ class CloudOpen(unittest.TestCase):
         account._fresh.return_value = {"name": "Shop K2"}
         account.mqtt_credentials.return_value = (kobra.Credentials("x", "u", "p", "dev", "20021"), "pcf_x")
         conn = cloud.CloudConnection("cloud:52074", account, lambda m: None, tls=lambda: None)
-        with mock.patch.object(cloud.kobra, "Printer", lambda *a, **k: inners.append(self.Inner()) or inners[-1]), \
+        with mock.patch.object(cloud.cloudlink, "LinkedPrinter", lambda *a, **k: inners.append(self.Inner()) or inners[-1]), \
                 mock.patch.object(conn, "_poll", lambda initial=False: poll(inners[-1])):
             try:
                 opened = conn._open()
@@ -560,7 +562,7 @@ class CloudOpen(unittest.TestCase):
         class Refused(self.Inner):
             def connect(self):
                 raise kobra.KobraError("not authorized", code=5)
-        with mock.patch.object(cloud.kobra, "Printer", lambda *a, **k: Refused()), \
+        with mock.patch.object(cloud.cloudlink, "LinkedPrinter", lambda *a, **k: Refused()), \
                 mock.patch.object(cloud, "rsa_encrypt", lambda m: b"E" * 256):
             for _ in range(cloud.RENEW_LIMIT + 3):
                 self.assertFalse(conn._open())

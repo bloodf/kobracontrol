@@ -1552,6 +1552,36 @@ test('cannot connect: statuses of a disconnected printer keep one steady error a
   eq(last('hello').retry, false, 'not a Retry');
 `);
 
+test('offline: a printer that is switched off is a calm state, no alert or toast, and comes back silently', `
+  await until(() => last('hello'));
+  const seen = Date.now() / 1000 - 300;
+  await fail(last('hello'), 'Bench Kobra is offline on Anycubic Cloud', {offline: true, last_seen: seen});
+  eq(text(byTest('link')), 'Offline', 'the badge says it');
+  const line = () => text(byTest('asleep'));
+  assert(line().includes('is offline') && line().includes('Last seen 5 min ago'), 'one calm line with when it was last seen: ' + line());
+  eq(alerts(), '', 'no alert');
+  eq(toasts(), '', 'no toast');
+  assert(!byTest('retry-in'), 'no countdown');
+  assert(btn('Try now', byTest('asleep')) && btn('Connection settings', byTest('asleep')), 'trying now and the settings stay one click away');
+  for (let i = 0; i < 5; i++) {   // the plugin publishes a status and an offline message every second while it is off
+    await post({type: 'status', data: VIEW({connected: false, state: 'offline'})});
+    await post({type: 'offline', error: 'Bench Kobra is offline on Anycubic Cloud', quiet: true, last_seen: seen, retry_at: Date.now() / 1000 + 30});
+  }
+  eq(alerts(), '', 'still no alert');
+  eq(toasts(), '', 'still no toast');
+  assert(text(q('#kc-why')).includes('is offline'), 'the controls still point at the reason');
+  await post({type: 'status', data: VIEW()});
+  await until(() => sent().filter(m => m.type === 'hello').length === 2, 'back: says hello');
+  await reply(last('hello'), {address: 'x', printer: 'Bench Kobra', generation: 2});
+  await post({type: 'status', data: VIEW()});
+  await until(() => !byTest('asleep'), 'the line goes');
+  eq(toasts(), '', 'coming back says nothing either');
+  await post({type: 'offline', error: 'connection to the printer lost (closed); reconnecting', quiet: true});
+  eq(alerts(), '', 'a drop after a long session is the same calm state');
+  await post({type: 'offline', error: 'Anycubic Cloud ended this session', quiet: false});
+  assert(text(byTest('target-banner')).includes('ended this session'), 'what the user must act on is still said: ' + text(byTest('target-banner')));
+`);
+
 test('offline: badge, banner, Status card, camera and every control agree, and the next try is shown', `
   await connect();
   await post(CONFIG());

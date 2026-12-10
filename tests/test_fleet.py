@@ -154,7 +154,7 @@ class Cards(unittest.TestCase):
         self.assertEqual(fleet.cloud_card({"id": "c", "name": "K2", "host": "cloud:7"}, entry, None)["state"], "idle")
         offline = fleet.cloud_card({"id": "c", "name": "K2", "host": "cloud:7"}, {**entry, "device_status": 2}, None)
         self.assertEqual((offline["online"], offline["state"]), (False, "offline"))
-        self.assertIn("K2", offline["error"])
+        self.assertEqual(offline["error"], "", "switched off is a state: the card says Offline, no error to read")
         gone = fleet.cloud_card({"id": "c", "name": "K2", "host": "cloud:7"}, None, None)
         self.assertFalse(gone["online"])
 

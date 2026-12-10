@@ -1045,7 +1045,7 @@ class CloudConnectionOpen(unittest.TestCase):
         self.account = cloud.Account(os.path.join(self.dir, "cloud.json"), http=self.api, sleep=lambda s: None)
         self.account.sign_in(ACCESS)
         self.conn = cloud.CloudConnection("cloud:52074", self.account, log=self.logs.append, tls=lambda: None)
-        patcher = mock.patch.object(cloud.kobra, "Printer")
+        patcher = mock.patch.object(cloud.cloudlink, "LinkedPrinter")
         self.Printer = patcher.start()
         self.addCleanup(patcher.stop)
         self.inner = self.Printer.return_value
@@ -1065,12 +1065,14 @@ class CloudConnectionOpen(unittest.TestCase):
         self.inner.close.assert_called_once_with()
         self.assertTrue(any("session renewed" in m for m in self.logs))
 
-    def test_broker_refusal_with_renewal_refused_is_just_an_error(self):
+    def test_broker_refusal_with_renewal_refused_waits_for_a_new_sign_in(self):
         self.inner.connect.side_effect = kobra.KobraError("not authorised", code=4)
         with mock.patch.object(self.account, "renew", return_value=False):
             self.assertFalse(self.conn._open())
         self.assertFalse(any("session renewed" in m for m in self.logs))
-        self.assertEqual(self.conn.error, "not authorised")
+        self.assertIn("Sign in again under Settings > Anycubic Cloud", self.conn.error)
+        self.assertTrue(self.conn.held, "no retry on a timer: only a new sign-in (or Retry) tries again")
+        self.assertFalse(self.conn.offline, "the account needs the user: said, not a calm offline state")
 
     def test_other_broker_errors_do_not_renew(self):
         self.inner.connect.side_effect = OSError("network down")
@@ -1090,7 +1092,8 @@ class CloudConnectionOpen(unittest.TestCase):
         self.conn.printer = old
         self.assertTrue(self.conn._open())
         old.close.assert_called_once_with()
-        self.assertEqual(self.inner.client_id[:4], "pcf_")
+        self.assertIs(self.Printer.call_args.args[1], self.account.links[(cloud.MQTT_HOST, cloud.MQTT_PORT)],
+                      "the printer's MQTT is a channel on the account's one session")
         self.assertIsInstance(self.conn.printer, cloud.CloudPrinter)
         self.assertEqual(self.conn.error, "")
 

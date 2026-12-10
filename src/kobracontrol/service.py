@@ -206,6 +206,16 @@ def can_flags(view):
             "console": idle and not ro and view.get("transport") == "rinkhals"}   # gconsole.py: Rinkhals only
 
 
+def offline_message(conn, host):
+    """The page's "offline" message for a connection that is down. quiet: the printer is just off, asleep or out of
+    reach (connection.Connection.offline): the page shows it as a state with when it was last seen, not as an error."""
+    message = {"type": "offline", "error": conn.error or tr("connecting to %s") % host, "retry_at": conn.next_try,
+               "quiet": bool(getattr(conn, "offline", False)), "last_seen": getattr(conn, "last_seen", 0.0)}
+    if conn.no_certificate:
+        message["no_certificate"] = True
+    return message
+
+
 def status_data(view, units_before=(), bindings=None, pending_load=-1):
     """status.data for the page (architecture.md) -> (data, ace units). The upload URL carries the printer's
     upload token, so it never leaves the plugin: `upload_url` is always "". `file_details` is left out: it holds
@@ -644,6 +654,8 @@ class Service(LocatingMixin, FilesMixin, JobsMixin, StockMixin, UsageMixin, Clou
             reply = {"type": "reply", "id": request_id, "error": str(e)}
             if getattr(e, "no_certificate", False):
                 reply["no_certificate"] = True
+            if getattr(e, "offline", False):
+                reply.update(offline=True, last_seen=getattr(e, "last_seen", 0.0))
             if getattr(e, "no_target", False):
                 reply["no_target"] = True
                 reply["candidates"] = [{"ip": c.get("ip", ""), "name": c.get("name", ""), "model": c.get("model", ""),
@@ -769,8 +781,7 @@ class Service(LocatingMixin, FilesMixin, JobsMixin, StockMixin, UsageMixin, Clou
         if self._current(gen):
             self.publish({"type": "status", "data": data, "gen": gen})
             if not data["connected"]:
-                self.publish({"type": "offline", "error": conn.error or tr("connecting to %s") % target.host,
-                              "retry_at": conn.next_try, **({"no_certificate": True} if conn.no_certificate else {})})
+                self.publish(offline_message(conn, target.host))
 
     def _camera_url(self):
         with self.lock:
@@ -1044,7 +1055,9 @@ class Service(LocatingMixin, FilesMixin, JobsMixin, StockMixin, UsageMixin, Clou
                 raise locate.NotFound("%s %s" % (conn.error or tr("The known printer does not answer."), offer),
                                       offer.candidates, rejected=offer.rejected)
             cls = connection.NoCertificate if conn.no_certificate else kobra.KobraError
-            raise cls(conn.error or tr("the printer at %s did not answer yet") % target.host)
+            error = cls(conn.error or tr("the printer at %s did not answer yet") % target.host)
+            error.offline, error.last_seen = getattr(conn, "offline", False), getattr(conn, "last_seen", 0.0)   # a state, shown calmly
+            raise error
         view = conn.view()
         return {"generation": gen, "address": target.host, "printer": target.name, "model": view["model"],
                 "firmware": view["firmware"], "limits": profiles.limits(view.get("mode_id") or "20030"), "source": target.source,

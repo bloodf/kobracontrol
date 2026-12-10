@@ -106,7 +106,18 @@ const needsLan = computed(() => s.status?.transport === 'rinkhals' && !!s.status
       </KcAlert>
       </div>
 
-      <KcAlert :show="top === 'offline'" id="kc-why" tone="error" :title="t('target.offline.title', { printer: printerName })"
+      <!-- Switched off, asleep or out of reach: a state, said in one calm line (no alert to close, no countdown). The
+           plugin keeps trying quietly and the line goes when the printer answers. -->
+      <div v-if="top === 'offline' && s.quiet" class="kc-asleep" data-test="asleep">
+        <p id="kc-why" class="oui-meta" :title="offlineWhy">
+          {{ t('target.asleep', { printer: printerName }) }}
+          <template v-if="s.lastSeen"> {{ t('target.lastSeen', { age: fmt.ago(s.lastSeen, s.now / 1000) }) }}</template>
+        </p>
+        <Button v-if="s.tab !== 'settings'" size="small" severity="secondary" text :label="t('banner.connSettings')" @click="openSettings(current?.cloud ? 'cloud-h' : 'conn-h')" />
+        <Button size="small" severity="secondary" text :label="t('target.tryNow')" @click="hello(true)" />
+      </div>
+
+      <KcAlert :show="top === 'offline' && !s.quiet" id="kc-why" tone="error" :title="t('target.offline.title', { printer: printerName })"
                  :dismiss-key="`offline:${where}:${s.offline || s.error}`">
         {{ offlineWhy }}
         <span v-if="retryIn" data-test="retry-in">{{ t('target.retryIn', { n: retryIn }) }}</span>

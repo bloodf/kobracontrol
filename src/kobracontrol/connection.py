@@ -9,6 +9,7 @@ When the session drops it reconnects with a growing delay, recovering the creden
 """
 
 import os
+import random
 import threading
 import time
 import urllib.parse
@@ -72,6 +73,12 @@ def _explain(host, error, origin="", http=False):
     return text
 
 
+def asleep(error):
+    """True when the printer simply did not answer (off, asleep, out of reach): no route, no answer in time. Not a
+    refused port (something else answers there), not OrcaSlicer's refusal."""
+    return getattr(error, "code", None) == "unreachable" and not refused(str(error))
+
+
 def refused(text):
     """True for a connection refused at once (errno 61 macOS, 111 Linux, 10061 Windows)."""
     text = text.lower()
@@ -88,6 +95,10 @@ class Connection:
         self.printer = None
         self.error, self.no_certificate = "", False
         self.failures = 0                   # failed attempts so far: lets a waiter return at the next failure
+        # The printer is off, asleep or out of reach for now (or the network blipped): a state the page shows calmly,
+        # not an error; the loop keeps trying quietly. False for anything the user has to act on.
+        self.offline = False
+        self.last_seen = 0.0                # time.time() the printer last answered, 0 = never in this session
         self.http_failed = False            # the last attempt failed at the HTTP step (/info, /ctrl), before MQTT
         self.denied = False                 # the last attempt was refused by OrcaSlicer's permission audit
         self.next_try = 0.0                 # time.time() of the next automatic attempt while waiting, else 0
@@ -194,9 +205,11 @@ class Connection:
                 self._backoff(delay)
 
     def _backoff(self, delay):
-        """Wait delay[0] (cut short only by retry() or stop()), then double it up to RETRY_MAX."""
-        self.next_try = 0.0 if self.held else time.time() + delay[0]
-        self._retry.wait(None if self.held else delay[0])
+        """Wait delay[0], less up to a fifth at random so printers and windows that failed together do not retry
+        together (cut short only by retry() or stop()), then double it up to RETRY_MAX."""
+        wait = delay[0] * (0.8 + 0.2 * random.random())
+        self.next_try = 0.0 if self.held else time.time() + wait
+        self._retry.wait(None if self.held else wait)
         self._retry.clear()
         self.next_try = 0.0
         if self._fresh:
@@ -251,7 +264,8 @@ class Connection:
                 return False
             self.transport = ""   # Moonraker did not answer either: the next attempt asks the LAN first again
             self.denied = getattr(e, "code", None) == "denied"
-            self._fail(_explain(self.host, e, self.origin, self.http_failed), getattr(e, "no_certificate", False))
+            self._fail(_explain(self.host, e, self.origin, self.http_failed), getattr(e, "no_certificate", False),
+                       offline=asleep(e))
             return False
         except OSError as e:   # e.g. the plugin sandbox refusing a socket before kobra wraps it
             if printer:
@@ -260,7 +274,7 @@ class Connection:
                 return self._open()
             self.transport = ""
             self.denied = isinstance(e, PermissionError)
-            self._fail(_explain(self.host, e, self.origin, self.http_failed), False)
+            self._fail(_explain(self.host, e, self.origin, self.http_failed), False, offline=asleep(e))
             return False
         except Exception as e:   # anything else a hostile or broken answer can raise (RecursionError, ...)
             if printer:
@@ -298,7 +312,8 @@ class Connection:
             return False
         self._refusals = 0
         self._opened_at = time.monotonic()
-        self.error, self.no_certificate, self.denied = "", False, False
+        self.error, self.no_certificate, self.denied, self.offline = "", False, False, False
+        self.last_seen = time.time()
         self._connected.set()
         self.log("kobracontrol: connected to %s" % self.host)
         self._notify()
@@ -406,9 +421,9 @@ class Connection:
             printer.close()
             self._wake.set()
 
-    def _fail(self, error, no_certificate):
+    def _fail(self, error, no_certificate, offline=False):
         changed = error != self.error
-        self.error, self.no_certificate = error, no_certificate
+        self.error, self.no_certificate, self.offline = error, no_certificate, offline
         self.failures += 1
         self.state.connected = False
         self._connected.clear()
@@ -420,6 +435,7 @@ class Connection:
         if self.raw_reports is not None:
             self.raw_reports.note(suffix, payload)
         self.state.apply(suffix, payload)
+        self.last_seen = time.time()
         self._notify()
 
     def _dropped(self, reason):
@@ -427,12 +443,13 @@ class Connection:
         self.state.connected = False
         self._connected.clear()
         opened = self._opened_at
-        if opened is not None and time.monotonic() - opened < STABLE_AFTER:
+        short = opened is not None and time.monotonic() - opened < STABLE_AFTER
+        if short:
             error = tr("the printer closed the session soon after it opened (%s); another app connected to the printer may "
                      "be the cause. Retrying with a growing delay") % (reason or tr("closed"))
         else:
             error = tr("connection to the printer lost (%s); reconnecting") % (reason or tr("closed"))
-        self.error = error
+        self.error, self.offline = error, not short   # a drop after a stable session: switched off, or a blip
         self.log("kobracontrol: %s: %s" % (self.host, error))
         self._notify()
         self._wake.set()

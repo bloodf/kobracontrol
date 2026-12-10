@@ -49,6 +49,7 @@ import urllib.parse
 import uuid
 
 import certs
+import cloudlink
 import connection
 import kobra
 import profiles
@@ -66,6 +67,9 @@ IMAGE_HOSTS = ("cloud-slice-prod.s3.us-east-2.amazonaws.com",)
 # OrcaCubic, Bob-41 and hass-anycubic_cloud). Anycubic can change them, and then every third-party client stops.
 APP_ID, APP_SECRET = "f9b3528877c94d5c9c5af32245db46ef", "0cf75926606049a3937f56b0373b99fb"
 APP_VERSION, DEVICE_TYPE = "2.0.0.3", "pcf"
+# Makes the account session's MQTT client id Kobra Control's own: not Anycubic Slicer Next's (the token alone), which
+# the broker would drop each time one of the two connects (cloudlink.py: one session per account).
+MQTT_KEY = "kobracontrol"
 # The broker's public key: the MQTT password is the token encrypted with it (both references carry the same bytes).
 BROKER_KEY = ("MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEAn2Kpx1AzT2Df1kf1MImTdqCgq5JDGdFTMw/Mx4TN6+oYUQyVUcSs8j+EPFla"
               "Cja7t9nXoNLrfS26PwdDzJEt+wVDCdoWvNxuie+0w2Zk8lpRHn76z+waTONO3OLaneWe0xINNMtAqmuV0w2HSoNmvrLqJ7iO8moNeUO92fHU"
@@ -97,6 +101,9 @@ RENEW_LIMIT, RENEW_WINDOW = 3, 3600.0
 # offline or gone. A timeout, a 5xx page or any other refusal keeps it; the next poll reads again.
 UPLOAD_TTL = 900.0   # s an upload is what a print of its name starts (jobs.PENDING_TTL is shorter)
 ENDS_SESSION = {INVALID_TOKEN, "signed_out", "offline", "gone"}
+# Errors that are a state, not a fault: the printer is off or asleep, or the cloud or the broker can't be reached for a
+# moment. The page shows the printer offline, calmly, and the loop keeps trying quietly (connection.Connection.offline).
+QUIET = {"offline", "unreachable"}
 ACTIVE = {1, 4, 5, 6, 7}        # project print_status of a job that has not ended (Bob-41: ACTIVE_PROJECT_STATES)
 PROJECTS = 100                  # newest account jobs read for the active ones (hass-anycubic_cloud reads up to 2000)
 PRINTING = 1                    # ... the only one pause and resume apply to; paused = pause != 0
@@ -362,8 +369,8 @@ def rsa_encrypt(message, key=None, random=os.urandom):
 
 def mqtt_login(token, email, key="", encrypt=rsa_encrypt):
     """(client_id, username, password) for the broker, from the workbench token (Bob-41 mqtt_auth_protocol.md §2).
-    key (a printer id) makes the client id one of that printer's: the broker drops a session when another connects
-    with the same id. Same shape as Slicer Next's ("pcf_" + 32 hex); the username's check is signed with it.
+    key (MQTT_KEY) makes the client id this app's own: the broker drops a session when another connects with the
+    same id. Same shape as Slicer Next's ("pcf_" + 32 hex); the username's check is signed with it.
     UNVERIFIED on the live broker that it takes any such id (hass-anycubic_cloud signs another one the same way)."""
     digest = hashlib.md5((token + ("/" + key if key else "")).encode()).hexdigest()
     password = base64.b64encode(encrypt(token.encode())).decode("ascii")
@@ -477,6 +484,7 @@ class Account:
         self._gen = 0   # a sign-in or sign-out: a renewal begun before it changes nothing
         self._data = self.store.load()
         self._expired = False
+        self.links = {}   # (broker host, port) -> cloudlink.AccountLink: the account's one MQTT session (cloudlink.shared)
         self.login_state = uuid.uuid4().hex   # the browser sign-in's state: only its address is taken
 
     # sign-in
@@ -566,6 +574,9 @@ class Account:
             self._data = {"access_token": token, "token": data["token"], "email": str(email), "pc_id": pc_id}
             self.store.save(self._data)
             self._expired = False
+            links = list(self.links.values())
+        for link in links:   # a new session: its login is tried at once
+            link.reset()
         return self.email
 
     def sign_out(self):
@@ -817,11 +828,17 @@ class Account:
                                                             "data": data, "ams_info": None, "settings": None})
         return True
 
-    def mqtt_credentials(self, entry):
-        """(kobra.Credentials for the broker, MQTT client id) of one printer entry."""
-        if not self.signed_in:
+    def mqtt_login(self):
+        """(client id, username, password) of the account's MQTT session (cloudlink.AccountLink), from the current
+        workbench token: a renewed token logs in with its own."""
+        token = self._data.get("token")
+        if not token:
             raise CloudError(tr(NOT_SIGNED_IN), code="signed_out")
-        client_id, username, password = mqtt_login(self._data["token"], self.email, str(entry.get("id") or ""))
+        return mqtt_login(token, self.email, MQTT_KEY)
+
+    def mqtt_credentials(self, entry):
+        """(kobra.Credentials for the broker, MQTT client id) of one printer entry: the account session's login."""
+        client_id, username, password = self.mqtt_login()
         return kobra.Credentials(MQTT_HOST, username, password, str(entry.get("key") or ""),
                                  str(entry.get("machine_type") or ""), str(entry.get("name") or "")), client_id
 
@@ -1122,6 +1139,12 @@ class CloudConnection(connection.Connection):
         self.side = None
         super().stop()
 
+    def retry(self):
+        link = self.account.links.get((self.mqtt_host, self.mqtt_port))
+        if link is not None and not self.connected:   # the user's Retry: the account session dials now too
+            link.reset()
+        super().retry()
+
     def _side_tick(self):
         """The connection loop only (never a command's poll_now): keep the Rinkhals session at the printer's LAN
         address, polled while it answers, dropped when it stops or the address changes, looked for again at most every
@@ -1160,6 +1183,11 @@ class CloudConnection(connection.Connection):
                  "through Anycubic Cloud" % (self.host, host))
 
     def _report(self, suffix, payload):
+        if isinstance(payload, dict) and payload.get("type") == "lastWill" and payload.get("action") == "onlineReport" \
+                and payload.get("state") == "offline" and self.state.connected:
+            # the broker's own word that the printer went away (hass-anycubic_cloud _process_mqtt_update_lastwill)
+            self._went_offline(tr(OFFLINE) % (self.state.view().get("printer_name") or self.printer_id))
+            return
         if suffix == "video/report" and isinstance(payload, dict):   # n: the page acts on each report once
             n = (self.camera_report or {}).get("n", 0) + 1
             self.camera_report = {"n": n, "action": str(payload.get("action") or ""), "state": str(payload.get("state") or ""),
@@ -1174,21 +1202,19 @@ class CloudConnection(connection.Connection):
         token = self.account._data.get("token")   # the session the broker may refuse
         try:
             entry = self.account._fresh(self.printer_id)
-            creds, client_id = self.account.mqtt_credentials(entry)
+            creds, _ = self.account.mqtt_credentials(entry)
             creds = dataclasses.replace(creds, ip=self.mqtt_host)
             profile = profiles.get(creds.mode_id)
             self.state.set_model(creds.mode_id, profile["name"] if profile else creds.model)
             self.http_failed = False
-            inner = kobra.Printer(creds, ssl_context=self.tls(), mqtt_port=self.mqtt_port, on_report=self._report,
-                                  on_disconnect=self._dropped)
-            inner.client_id = client_id
+            link = cloudlink.shared(self.account, self.mqtt_host, self.mqtt_port, self.tls, self.log)
+            inner = cloudlink.LinkedPrinter(creds, link, mqtt_port=self.mqtt_port, on_report=self._report,
+                                            on_disconnect=self._dropped)
             inner.connect()
         except (kobra.KobraError, OSError) as e:
             if inner:
                 inner.close()
-            if not self.http_failed and getattr(e, "code", None) in (4, 5) and self.account._renew_after(token):
-                self.log("kobracontrol: Anycubic Cloud session renewed; connecting again")
-            self._fail(str(e), False)
+            self._refused(e, token)
             return False
         if self._stop.is_set():
             inner.close()
@@ -1212,11 +1238,36 @@ class CloudConnection(connection.Connection):
             self.state.connected = False
             return False
         self._opened_at = time.monotonic()
-        self.error, self.no_certificate = "", False
+        self.error, self.no_certificate, self.offline = "", False, False
         self._connected.set()
         self.log("kobracontrol: connected to %s over Anycubic Cloud" % self.host)
         self._notify()
         return True
+
+    def _refused(self, error, token):
+        """Say why the session did not open: quietly for an offline printer or a network blip, once and then waiting
+        for the user when only a new sign-in helps (a broker refusal renews the session once first)."""
+        code = getattr(error, "code", None)
+        broker = not self.http_failed   # the REST side answered: the printer is online, the broker step failed
+        if broker and code in (4, 5) and self.account._renew_after(token):
+            self.log("kobracontrol: Anycubic Cloud session renewed; connecting again")
+            self._fresh = True
+            self._retry.set()   # at once, with the new session
+            self._fail(str(error), False, offline=True)
+            return
+        if code in (INVALID_TOKEN, "signed_out") or broker and code in (4, 5):
+            self.held = True   # connection._backoff: no timer, a sign-in (service._signed_in) or Retry tries again
+            ended = 0 < self.account.expires < time.time()
+            self._fail(tr(SIGN_IN_ENDED if ended else SESSION_ENDED) if code in (4, 5) else str(error), False)
+            return
+        # an offline printer or the cloud out of reach is a state; the broker out of reach while the cloud says the
+        # printer is online (a firewall on port 8883, say) is said
+        self._fail(str(error), False, offline=code in QUIET and not broker)
+
+    def _went_offline(self, error):
+        """The printer is offline now (REST poll or the broker's onlineReport): a state; the loop reconnects quietly."""
+        self._fail(error, False, offline=True)
+        self._wake.set()
 
     def poll_now(self):
         self._rest_at = 0.0
@@ -1233,12 +1284,18 @@ class CloudConnection(connection.Connection):
             project = self.account.active_project(self.printer_id)
         except kobra.KobraError as e:
             self.log("kobracontrol: %s: Anycubic Cloud status not read (%s)" % (self.host, e))
-            if getattr(e, "code", None) in ENDS_SESSION and self.printer and not initial:
+            code = getattr(e, "code", None)
+            if code in ENDS_SESSION and self.printer and not initial:
+                if code in QUIET:
+                    self._went_offline(str(e))
+                    self.printer.close()
+                    return
                 self._fail(str(e), False)   # shown as not connected now: closing the session tells nobody
-                self.printer.close()   # offline or gone: the loop reconnects with its backoff
+                self.printer.close()   # gone or signed out: the loop reconnects with its backoff
                 self._wake.set()
             return
         self.state.apply("info/report", info_report(entry, project))
+        self.last_seen = time.time()
         try:   # the ACE: the account's MQTT carries no multiColorBox report unless something asks the printer for one
             boxes = box_report(self.account.printer_info(self.printer_id))
         except kobra.KobraError as e:

@@ -21,6 +21,8 @@
 .kc-msgs-settings:has(.oui-banner) { margin: 0; padding: var(--oui-s3) var(--oui-s4) 0; }
 .kc-live { display: grid; gap: var(--oui-s2); min-width: 0; }
 .kc-msgs .kc-live { gap: 0; }
+.kc-asleep { display: flex; flex-wrap: wrap; align-items: center; gap: var(--oui-s2); }
+.kc-asleep p { margin: 0; }
 
 
 /* First run: one panel, one task. */

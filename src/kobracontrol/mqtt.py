@@ -155,7 +155,8 @@ class Client:
         try:
             raw = socket.create_connection((self.host, self.port), timeout=self.timeout)
         except OSError as e:
-            raise MqttError(tr("no answer on the printer's MQTT port %s:%s (%s)") % (self.host, self.port, e)) from None
+            raise MqttError(tr("no answer on the printer's MQTT port %s:%s (%s)") % (self.host, self.port, e),
+                            "unreachable") from None
         enable_tcp_keepalive(raw)
         try:
             # a context that checks the name (the cloud broker's) gets the host name; the printer's self-signed one does not
