@@ -113,6 +113,7 @@ class PluginModelId(unittest.TestCase):
     def test_data_dir_from_the_package(self):
         package = os.path.join(self.data, "orca_plugins", "_subscribed", "u", "k", "__whl_extracted__", "kobracontrol",
                                "kobracontrol", "plugin.py")
+        os.makedirs(os.path.join(self.data, "system"))
         with mock.patch.object(plugin, "__file__", package):
             self.assertEqual(plugin.data_dir(), self.data)
             self.assertNotIn(os.path.join(self.data, "system"), plugin.model_profile_dirs())   # no vendor folder yet
@@ -188,7 +189,7 @@ class PluginModelId(unittest.TestCase):
         package = os.path.join(self.data, "orca_plugins", "kobracontrol", "__whl_extracted__", "kobracontrol",
                                "kobracontrol", "plugin.py")
         with mock.patch.object(plugin, "__file__", package), mock.patch.object(plugin, "resources_dir", return_value=""):
-            self.assertEqual(plugin.data_dir(), self.data)
+            self.assertEqual(plugin.data_dir(), "")   # not OrcaSlicer's data folder
             self.assertEqual(plugin.model_profile_grants(), [])
             orca.permissions.clear()
             plugin._storage_dir, plugin._store = tempfile.mkdtemp(), None

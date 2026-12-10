@@ -457,6 +457,7 @@ class StorageRefusedAtRegister(unittest.TestCase):
         self.addCleanup(self._restore, saved)
         plugin._storage_dir, plugin._store = None, None
         self.data = os.path.realpath(tempfile.mkdtemp())
+        os.makedirs(os.path.join(self.data, "system"))   # OrcaSlicer's data folder always holds it
         self.addCleanup(shutil.rmtree, self.data, True)
 
     @staticmethod

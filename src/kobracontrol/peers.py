@@ -76,12 +76,17 @@ STATE_TEXT = {
 }
 
 
-def data_root(storage_path):
-    """OrcaSlicer's data folder from this plugin's storage path ("" when no orca_plugins folder above it)."""
-    cur = os.path.abspath(storage_path or "")
+def data_root(path):
+    """OrcaSlicer's data folder above `path` (storage path or package file): the parent of the nearest orca_plugins
+    folder, only when it holds the system/ preset folder OrcaSlicer makes at startup before any plugin loads. A source
+    checkout that merely sits in a folder named orca_plugins has none, so it is never taken for one. "" when not found."""
+    if not path:
+        return ""
+    cur = os.path.abspath(path)
     while os.path.dirname(cur) != cur:
         if os.path.basename(cur) == "orca_plugins":
-            return os.path.dirname(cur)
+            data = os.path.dirname(cur)
+            return data if os.path.isdir(os.path.join(data, "system")) else ""
         cur = os.path.dirname(cur)
     return ""
 

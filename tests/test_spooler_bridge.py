@@ -26,9 +26,11 @@ class DetectTests(unittest.TestCase):
         self.assertTrue(sb.detect([], [], settings_file_exists=True)["installed"])
 
     def test_data_dir(self):
-        root = os.path.abspath(os.path.join(os.sep, "x", "OrcaSlicer"))
-        self.assertEqual(sb.data_dir(os.path.join(root, "orca_plugins", "plugin_data", "kobracontrol")),
-                         os.path.join(root, "spooler"))
+        with tempfile.TemporaryDirectory() as tmp:
+            storage = os.path.join(tmp, "orca_plugins", "plugin_data", "kobracontrol")
+            self.assertEqual(sb.data_dir(storage), "")   # no system/: a checkout, not OrcaSlicer's data folder
+            os.makedirs(os.path.join(tmp, "system"))
+            self.assertEqual(sb.data_dir(storage), os.path.join(tmp, "spooler"))
         self.assertEqual(sb.data_dir("/somewhere/else"), "")
 
 
@@ -214,6 +216,7 @@ class SlotMatchTests(unittest.TestCase):
 
     def test_spoolers_store_first_and_written_while_installed(self):
         storage = os.path.join(self.tmp, "orca_plugins", "plugin_data", "kobracontrol")
+        os.makedirs(os.path.join(self.tmp, "system"))   # OrcaSlicer's data folder always holds it
         shared = os.path.join(self.tmp, sb.DATA_SUBDIR, "matches.json")
         own = os.path.join(storage, "matches.json")
         self.assertEqual(sb.match_paths(storage), ([shared, own], own))

@@ -145,9 +145,9 @@ _app_version_tried = False
 
 def data_dir():
     """OrcaSlicer's data folder, from the installed package (<data>/orca_plugins/...); "" when unknown."""
-    for path in (os.path.abspath(__file__), _storage_dir or ""):
-        base, found, _ = path.rpartition(os.sep + "orca_plugins" + os.sep)
-        if found:
+    for path in (__file__, _storage_dir):
+        base = peers.data_root(path)
+        if base:
             return base
     return ""
 
@@ -3088,7 +3088,7 @@ class KobraControl(orca.base):
         folder = _storage()
         _fresh = _fresh_install(folder)   # read before anything is written
         sync_language(False)
-        root = mesh.data_root(folder)
+        root = peers.data_root(folder)   # not mesh.data_root: a checkout in an orca_plugins folder is no data folder
         _mesh = mesh.Mesh("kobracontrol", "Kobra Control", VERSION, root, foundation=FOUNDATION, log=log)
         try:   # the guide is a help: never in the way of the plugin itself
             _guide = make_guide() if folder else None
