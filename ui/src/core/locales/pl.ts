@@ -621,7 +621,7 @@ export const pl: Record<PolishKey, string> = {
   'device.filament': 'Zużyty filament',
   'device.nameInvalid': 'Nazwa ma maksymalnie {max} bajtów (około {max} liter, mniej z polskimi znakami), bez cudzysłowów, ukośników wstecznych i nawiasów ostrych.',
   'reason.noDeviceChange': 'Ustawienia i nazwę drukarki można zmienić, gdy jest bezczynna',
-  'assist.title': 'Print Assist',
+  'assist.title': 'Asystent druku',
   'assist.asking': 'Odpytywanie drukarki…',
   'assist.none': 'Drukarka nie zgłosiła ustawień Print Assist.',
   'assist.whenIdle': 'Odczytywane z drukarki, gdy jest bezczynna.',

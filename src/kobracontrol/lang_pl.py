@@ -308,6 +308,7 @@ TEXT = {
     'waiting for the previous bridge to close': 'oczekiwanie na zamknięcie poprzedniego mostka',
     'Spool holder': 'Uchwyt na szpule',
     "That preset can't be used for this slot.": 'Ten profil nie pasuje do tego slotu.',
+    "settings.json can't be read now (%s); nothing was saved": 'nie można teraz odczytać settings.json (%s); nic nie zapisano',
     'not a valid setting: %s; nothing was saved': 'nieprawidłowe ustawienie: %s; nic nie zapisano',
     'another saved printer has this address or cloud printer; nothing was saved': 'inna zapisana drukarka ma ten adres lub tę drukarkę w chmurze; nic nie zapisano',
     'The %s at %s takes one app at a time over the LAN, and another app holds it now (Anycubic Slicer Next, Home Assistant, Kobralink or another OrcaSlicer). Close that app, then press Retry. Kobra Control does not keep retrying on its own.': '%s pod adresem %s obsługuje przez LAN tylko jedną aplikację naraz, a teraz zajmuje ją inna aplikacja (Anycubic Slicer Next, Home Assistant, Kobralink lub inny OrcaSlicer). Zamknij tę aplikację i kliknij „Spróbuj ponownie”. Kobra Control nie ponawia prób sama.',
