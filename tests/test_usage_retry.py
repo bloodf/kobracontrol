@@ -18,8 +18,10 @@ import usage  # noqa: E402
 
 
 class Spoolman(test_usage.FakeSpoolman):
-    """Keeps each spool's used weight. `landed`: spools whose next use is applied and then times out."""
-    used, landed, refuse, down = {}, set(), set(), False
+    """Keeps each spool's used weight. `landed`: spools whose next use is applied and then fails. A failing use is an
+    error answer (HTTP 503, may have been applied: Try again stays); `silent`: it gets no answer at all (a timeout:
+    never sent again, owner decision 2026-12-10)."""
+    used, landed, refuse, down, silent = {}, set(), set(), False, False
 
     def used_weight(self, sid):
         if Spoolman.down:
@@ -32,7 +34,9 @@ class Spoolman(test_usage.FakeSpoolman):
         if sid in test_usage.FakeSpoolman.fail_on:
             if sid in Spoolman.landed:
                 Spoolman.used[sid] = Spoolman.used.get(sid, 0.0) + grams
-            raise sm.SpoolmanError("timed out", "unreachable", maybe_applied=True)
+            if Spoolman.silent:
+                raise sm.SpoolmanError("timed out", "unreachable", maybe_applied=True)
+            raise sm.SpoolmanError("Spoolman said HTTP 503", "rejected", maybe_applied=True)
         Spoolman.used[sid] = Spoolman.used.get(sid, 0.0) + grams
         test_usage.FakeSpoolman.uses.append((sid, grams))
 
@@ -44,6 +48,7 @@ class RetryCase(test_usage.LedgerCase):
         settle.start()
         self.addCleanup(settle.stop)
         Spoolman.used, Spoolman.landed, Spoolman.refuse, Spoolman.down = {7: 100.0, 9: 50.0}, set(), set(), False
+        Spoolman.silent = False
 
     def start(self, **kw):
         host = super().start(**kw)
@@ -174,6 +179,40 @@ class Retry(RetryCase):
             with self.assertRaises(ValueError):
                 host.cmd_usage_retry(entry["id"])
         self.assertEqual(Spoolman.used[7], 100.0)
+
+
+class NoAnswer(RetryCase):
+    """Owner decision 2026-12-10: a send that got no answer (a timeout) is never sent again, by Try again either; only
+    "I checked it in Spoolman". A refusal, an error answer or Spoolman unreachable before sending keep Try again."""
+
+    def test_a_booking_that_got_no_answer_offers_only_i_checked_it(self):
+        Spoolman.silent = True
+        host, entry = self.failed()
+        self.assertTrue(entry["no_answer"])
+        self.assertFalse(entry["retry"])
+        with self.assertRaises(ValueError):
+            host.cmd_usage_retry(entry["id"])
+        self.assertEqual((self.uses7(), Spoolman.used[7]), ([], 100.0))
+        self.assertEqual(host.cmd_usage_ack(entry["id"])["unconfirmed"], [])
+
+    def test_a_try_again_that_gets_no_answer_is_not_offered_again(self):
+        host, entry = self.failed()                   # an error answer: Try again offered
+        self.assertTrue(entry["retry"])
+        test_usage.FakeSpoolman.fail_on, Spoolman.silent = {7}, True
+        with self.assertRaises(ValueError) as e:
+            host.cmd_usage_retry(entry["id"])
+        self.assertIn("did not answer", str(e.exception))
+        [kept] = host.cmd_usage()["unconfirmed"]
+        self.assertEqual((kept["retry"], kept["no_answer"]), (False, True))
+
+    def test_only_a_send_without_an_answer_counts(self):
+        err = sm.SpoolmanError
+        self.assertTrue(usage.no_answer(err("timed out", "unreachable", maybe_applied=True)))
+        self.assertTrue(usage.no_answer(socket.timeout("timed out")))
+        self.assertFalse(usage.no_answer(err("refused", "unreachable", maybe_applied=False)))   # before sending
+        self.assertFalse(usage.no_answer(err("HTTP 503", "rejected", maybe_applied=True)))      # an error answer
+        self.assertFalse(usage.no_answer(err("HTTP 400", "rejected")))
+        self.assertFalse(usage.no_answer(ValueError("bad")))
 
 
 class Guard(Retry):

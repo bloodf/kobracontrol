@@ -38,6 +38,8 @@ LANDED = 0.05   # g: Spoolman keeps used weight in floats; a booking's grams are
 GONE = lazy("That unconfirmed entry is no longer listed; nothing was changed.")
 NO_RETRY = lazy("Kobra Control can't tell whether this use reached Spoolman, so it won't send it again. Check the spool "
                 "in Spoolman, then mark it as checked.")
+NO_ANSWER = lazy("Spoolman did not answer (%s), so Kobra Control can't tell whether it recorded this use and won't send "
+                 "it again. Check the spool in Spoolman, then mark it as checked.")
 STILL_UNSURE = lazy("Spoolman may not have recorded it: %s. Kobra Control checks Spoolman before it tries again, so "
                     "Try again can't book it twice.")
 NOT_SENT = lazy("Nothing was sent: %s")
@@ -431,14 +433,15 @@ class Ledger:
             job.unsaved = "" if saved else self.save_error
             return False
 
-    def end_use(self, job, slot, applied, error="", used_before=None, maybe_applied=True):
+    def end_use(self, job, slot, applied, error="", used_before=None, maybe_applied=True, unanswered=False):
         """After the Spoolman call: applied, or listed as unconfirmed (it may have been). used_before: the spool's used
         weight read just before the call (None: not read); with it, Try again can tell whether the call landed."""
         with self.lock:
             grams = job.sending.pop(slot, 0)
             if not applied:
                 entry = {**_unconfirmed(job, slot, grams, error), "attempt": True, "used_before": used_before,
-                         "maybe_applied": bool(maybe_applied), "tried_at": time.time()}
+                         "maybe_applied": bool(maybe_applied), "tried_at": time.time(),
+                         **({"no_answer": True} if unanswered else {})}
                 self.unconfirmed = (self.unconfirmed + [entry])[-MAX_UNCONFIRMED:]
             self._save()
 
@@ -522,12 +525,21 @@ class Ledger:
             return done
 
 
+def no_answer(error):
+    """The send got no answer (timed out, connection dropped after sending): Spoolman may still record it and nothing
+    can tell, so it is never sent again; only "I checked it in Spoolman" (owner decision, 2026-12-10). A refusal, an
+    error answer or Spoolman unreachable before sending keep Try again."""
+    if isinstance(error, sm.SpoolmanError):
+        return error.kind == "unreachable" and bool(error.maybe_applied)
+    return isinstance(error, OSError)
+
+
 def retryable(entry):
     """Try again is offered for a Spoolman call that failed (not a print whose end wasn't seen) with a spool and an
     address, when the spool's used weight before it is known: without that mark a use added by hand since can't be
     seen (cmd_usage_retry). Spoolman down before anything was sent is retried by itself (retry_later), not here."""
     return bool(entry.get("attempt") and entry.get("spool") and entry.get("spoolman")
-                and entry.get("used_before") is not None)
+                and entry.get("used_before") is not None and not entry.get("no_answer"))
 
 
 def _used(client, sid):
@@ -768,10 +780,16 @@ class UsageMixin:
             except (sm.SpoolmanError, OSError, ValueError) as e:
                 self.log("kobracontrol: Spoolman use of spool %d for %s failed: %r" % (sid, job.path, e))
                 why = sm.user_reason(e)
-                self.ledger.end_use(job, slot, False, why, before, getattr(e, "maybe_applied", True))
-                self._job_notice(job, tr("Spoolman may not have recorded %s g from S%d: %s. Kobra Control won't send it again "
-                             "by itself: use Try again under Filament use, which checks Spoolman first, or check the "
-                             "spool in Spoolman.") % (round(grams, 2), slot + 1, why))
+                silent = no_answer(e)
+                self.ledger.end_use(job, slot, False, why, before, getattr(e, "maybe_applied", True), silent)
+                if silent:
+                    self._job_notice(job, tr("Spoolman did not answer about %s g from S%d: %s. Kobra Control can't tell "
+                                             "whether it was recorded and won't send it again: check the spool in Spoolman, "
+                                             "then mark it as checked under Filament use.") % (round(grams, 2), slot + 1, why))
+                else:
+                    self._job_notice(job, tr("Spoolman may not have recorded %s g from S%d: %s. Kobra Control won't send it again "
+                                 "by itself: use Try again under Filament use, which checks Spoolman first, or check the "
+                                 "spool in Spoolman.") % (round(grams, 2), slot + 1, why))
                 if job.per_slot:
                     self.ledger.retry_later(job)
                 return
@@ -849,9 +867,9 @@ class UsageMixin:
         try:
             client.use_weight(sid, grams)
         except (sm.SpoolmanError, OSError, ValueError) as e:
-            maybe = getattr(e, "maybe_applied", True)
-            self.ledger.replace(entry_id, error=sm.user_reason(e), maybe_applied=maybe)
-            raise ValueError(tr(STILL_UNSURE if maybe else NOT_SENT) % sm.user_reason(e)) from None
+            maybe, silent = getattr(e, "maybe_applied", True), no_answer(e)
+            self.ledger.replace(entry_id, error=sm.user_reason(e), maybe_applied=maybe, **({"no_answer": True} if silent else {}))
+            raise ValueError(tr(NO_ANSWER if silent else STILL_UNSURE if maybe else NOT_SENT) % sm.user_reason(e)) from None
         return self._settled(entry, now, retried_at=time.time())
 
     def _settled(self, entry, before, **note):

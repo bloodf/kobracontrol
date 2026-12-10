@@ -143,6 +143,7 @@ export const es: Record<MessageKey, string> = {
   'usage.checkedAt': "revisado: {when}",
   'usage.retry': "Registrar de nuevo en Spoolman",
   'usage.retryLabel': "Reintentar registrar en Spoolman el consumo en {slot} de {file}",
+  'usage.noAnswer': "Spoolman nunca respondió a este registro, así que Reintentar podría registrarlo dos veces. Revisa la bobina en Spoolman y márcala como revisada.",
   'usage.retried': "Registrado en Spoolman.",
   'usage.found': "Ya estaba en Spoolman; no se envió nada de nuevo.",
   'usage.retriedAt': "registrado con Reintentar {when}",
