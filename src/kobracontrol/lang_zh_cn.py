@@ -444,4 +444,6 @@ TEXT = {
     "The spool's used weight changed in Spoolman since this use was sent, so Kobra Control can't tell whether it arrived and won't send it again. Check the spool in Spoolman, then mark it as checked.": '自发送此次用量以来，该料卷在 Spoolman 中的已用重量发生了变化，因此 Kobra Control 无法判断是否已记入，不会再次发送。请在 Spoolman 中核对该料卷，然后标记为已核对。',
     'Another OrcaSlicer window is working on this filament use; nothing was sent.': '另一个 OrcaSlicer 窗口正在处理此耗材丝用量；未发送任何内容。',
     'Spoolman may still be recording the earlier attempt. Wait two minutes, then try again; nothing was sent.': 'Spoolman 可能仍在记录上一次尝试。请等待两分钟后再试；未发送任何内容。',
+    "Spoolman did not answer (%s), so Kobra Control can't tell whether it recorded this use and won't send it again. Check the spool in Spoolman, then mark it as checked.": 'Spoolman 没有响应（%s），Kobra Control 无法确定这次用量是否已记录，因此不会再次发送。请在 Spoolman 中检查料盘，然后将其标记为已检查。',
+    "Spoolman did not answer about %s g from S%d: %s. Kobra Control can't tell whether it was recorded and won't send it again: check the spool in Spoolman, then mark it as checked under Filament use.": 'Spoolman 没有就 %s g（S%d）作出响应：%s。Kobra Control 无法确定是否已记录，因此不会再次发送：请在 Spoolman 中检查料盘，然后在“耗材用量”中将其标记为已检查。',
 }

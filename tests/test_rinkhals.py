@@ -322,6 +322,29 @@ class Commands(unittest.TestCase):
         self.ok("file_print", name="cube.gcode")
         self.assertEqual([c["query"] for c in self.fake.calls("POST", "/printer/print/start")], [{"filename": "cube.gcode"}])
 
+    def test_files_in_folders_are_listed_printed_and_deleted(self):
+        """Review r4 (Codex), owner decision 2026-12-10: Moonraker's files in subfolders were dropped from Files."""
+        self.fake.warnings = []
+        self.fake.files = [{"path": "parts/example.gcode", "modified": 1764600000.5, "size": 2048},
+                           {"path": ".thumbs/example.png", "modified": 1764600000.5, "size": 9},
+                           {"path": "cube.gcode", "modified": 1700000000.0, "size": 1}]
+        self.assertEqual([f["name"] for f in self.ok("files")["result"]["files"]], ["parts/example.gcode", "cube.gcode"])
+        self.conn.printer.request("info", "query")
+        wait(lambda: self.svc._data(self.conn)["can"]["print"])
+        self.ok("file_print", name="parts/example.gcode")
+        self.assertEqual([c["query"] for c in self.fake.calls("POST", "/printer/print/start")],
+                         [{"filename": "parts/example.gcode"}])
+        self.ok("file_delete", names=["parts/example.gcode"])
+        self.assertEqual(len(self.fake.calls("DELETE", "/server/files/gcodes/parts/example.gcode")), 1)
+
+    def test_folder_paths_are_checked_strictly(self):
+        self.fake.files = [{"path": p, "modified": 1.0, "size": 1} for p in ("../etc/passwd", "/abs.gcode")]
+        for bad in ("../etc/passwd", "/abs.gcode", "a//b.gcode", "a/./b.gcode", "a/../b.gcode", "a\\b.gcode",
+                    "a/b.gcode/", "", "a/\x01.gcode"):
+            self.assertIn("error", self.run_cmd("file_delete", names=[bad]), bad)
+        self.assertEqual(self.ok("files")["result"]["files"], [])
+        self.assertEqual(self.fake.calls("DELETE", "/server/files/gcodes/../etc/passwd"), [])
+
     def test_pause_resume_stop(self):
         self.printing()
         self.ok("pause")

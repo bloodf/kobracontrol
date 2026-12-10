@@ -136,6 +136,7 @@ export const de: Record<MessageKey, string> = {
   'usage.checkedAt': "geprüft {when}",
   'usage.retry': "Erneut in Spoolman buchen",
   'usage.retryLabel': "Verbrauch auf {slot} von {file} erneut in Spoolman buchen",
+  'usage.noAnswer': "Spoolman hat auf diese Buchung nie geantwortet; ein erneuter Versuch könnte sie doppelt buchen. Prüfe die Spule in Spoolman und markiere den Eintrag dann als geprüft.",
   'usage.retried': "In Spoolman gebucht.",
   'usage.found': "Bereits in Spoolman; nichts wurde erneut gesendet.",
   'usage.retriedAt': "mit Erneut versuchen gebucht {when}",

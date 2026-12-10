@@ -149,6 +149,7 @@ export const pl: Record<PolishKey, string> = {
   'usage.checkedAt': 'sprawdzono {when}',
   'usage.retry': "Zaksięguj ponownie w Spoolmanie",
   'usage.retryLabel': "Spróbuj ponownie zaksięgować w Spoolmanie zużycie z {slot} dla {file}",
+  'usage.noAnswer': "Spoolman nie odpowiedział na to księgowanie, więc ponowna próba mogłaby zaksięgować je dwa razy. Sprawdź szpulę w Spoolmanie, a potem oznacz wpis jako sprawdzony.",
   'usage.retried': "Zaksięgowano w Spoolmanie.",
   'usage.found': "Już jest w Spoolmanie; nic nie zostało wysłane ponownie.",
   'usage.retriedAt': "zaksięgowano przez Spróbuj ponownie {when}",

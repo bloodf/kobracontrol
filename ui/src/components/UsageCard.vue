@@ -96,7 +96,7 @@ async function ack(e: UsageEntry) {
               <td class="oui-num">{{ fmt.number(e.grams ?? 0, 1) }} g</td>
               <td :class="{ 'oui-muted': e.spool == null }">{{ spoolName(e) }}</td>
               <td>{{ when(e) }}</td>
-              <td class="oui-meta uc-why" data-row>{{ e.error }}</td>
+              <td class="oui-meta uc-why" data-row>{{ e.error }}<div v-if="e.no_answer" data-test="usage-no-answer">{{ t('usage.noAnswer') }}</div></td>
               <td class="oui-end uc-actions"><Button v-if="e.retry" size="small" severity="secondary" :label="t('common.retry')" :loading="tracker.isBusy(`retry:${e.id}`)" :disabled="entryBusy(e)"
                           :aria-label="t('usage.retryLabel', { slot: slotName(e.slot), file: fileName(e.file) })" :data-retry="e.id" @click="retry(e)">
                 <template #icon><OuiIcon :icon="refresh" :size="14" /></template></Button>

@@ -149,6 +149,7 @@ export const ru: Record<RussianKey, string> = {
   'usage.checkedAt': 'проверено {when}',
   'usage.retry': 'Записать в Spoolman снова',
   'usage.retryLabel': 'Снова попробовать записать расход в Spoolman ({slot}, {file})',
+  'usage.noAnswer': "Spoolman так и не ответил на эту запись, и повтор мог бы записать её дважды. Проверьте катушку в Spoolman, затем отметьте запись как проверенную.",
   'usage.retried': 'Записано в Spoolman.',
   'usage.found': 'Уже есть в Spoolman; повторно ничего не отправлено.',
   'usage.retriedAt': 'записано через «Повторить» {when}',

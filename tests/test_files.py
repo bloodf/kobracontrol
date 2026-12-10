@@ -230,6 +230,18 @@ class MixinTests(unittest.TestCase):
         self.assertEqual([r["name"] for r in h.cmd_file_delete(["a.gcode"])["files"]], ["b.gcode"])
         self.assertEqual(h.printer.deleted, ["a.gcode"])
 
+    def test_folder_paths_only_for_moonraker(self):
+        """Owner decision 2026-12-10: Rinkhals (Moonraker) files in folders; the Anycubic LAN rules stay."""
+        self.assertEqual(files.valid_path("parts/a b.gcode"), "parts/a b.gcode")
+        for bad in ("/a.gcode", "../a.gcode", ".thumbs/a.png", "a/../b.gcode", "a/./b", "a//b", "a/", "a\\b", "", "a/\x7f", None,
+                    "x/" * 600 + "a"):
+            with self.assertRaises(ValueError, msg=repr(bad)):
+                files.valid_path(bad)
+        h = Host()
+        with self.assertRaises(ValueError):
+            h.cmd_file_delete(["parts/a.gcode"])   # a LAN printer: no path separators, as before
+        self.assertIs(files.checker(h.printer), files.valid_name)
+
     def test_delete_forgets_details_under_the_lock(self):
         """Review r4 (Gemini): cmd_files iterates the details on another command thread while delete popped them."""
         h = Host()
