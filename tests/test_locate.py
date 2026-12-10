@@ -179,6 +179,11 @@ class Probe(unittest.TestCase):
             with self.assertRaises(kobra.KobraError):
                 locate.probe(fake.host, fake.http_port)
 
+    def test_refused_in_any_language_reads_as_refused(self):
+        """Review r4 (Gemini): "[Errno 111]" was matched lowercase only, and WinError 10061 not at all."""
+        for reason in ("[Errno 111] Verbindung verweigert", "[WinError 10061] Es konnte keine Verbindung hergestellt werden"):
+            self.assertIn("18910", locate._nothing("10.0.0.2", False, {"10.0.0.2": reason}))
+
     def test_refused_port_is_not_a_printer(self):
         closed = socket.create_server(("127.0.0.1", 0))
         port = closed.getsockname()[1]

@@ -1212,6 +1212,21 @@ class StateTests(unittest.TestCase):
         s.connected = False
         self.assertEqual(s.view()["state"], "offline")
 
+    def test_view_reads_the_job_flags_with_the_state_they_go_with(self):
+        """Review r4 (Gemini): _in_job was read after the lock was let go; a change in between tore the view."""
+        s, real = kobra.State(), threading.Lock()
+        s.connected = True
+
+        class Changing:
+            def __enter__(self):
+                real.acquire()
+
+            def __exit__(self, *a):
+                real.release()
+                s._in_job = True   # what another thread's apply() does right after
+        s._lock = Changing()
+        self.assertEqual(s.view()["state"], "busy")
+
     def test_initial_view_is_offline_and_json(self):
         v = kobra.State().view()
         self.assertEqual(v["state"], "offline")

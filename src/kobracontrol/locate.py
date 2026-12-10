@@ -337,7 +337,8 @@ def _nothing(preset_host, own_agent, errors):
     searched = (tr("The network search could not run (%s)") % why) if why else tr("No Anycubic printer answered the network search")
     if preset_host:
         reason = errors.get(preset_host)
-        refused = "refused" in str(reason).lower() or "errno 61" in str(reason).lower() or "errno 111" in str(reason)
+        low = str(reason).lower()
+        refused = any(k in low for k in ("refused", "errno 61", "errno 111", "winerror 10061"))
         what = (tr("something answers at %s but it is not an Anycubic printer in LAN mode (port 18910 refused)") % preset_host
                 if refused else tr("no Anycubic printer answers at %s (%s)") % (preset_host, reason))
         where = tr("the printer preset") if not own_agent else tr("the printer preset (Printer Agent kobracontrol)")
