@@ -107,3 +107,14 @@ export function heaterPhase(temp: number | null | undefined, target: number | nu
   const d = temp - target;
   return Math.abs(d) <= 2 ? 'target' : d < 0 ? 'heating' : 'cooling';
 }
+
+/** Over Anycubic Cloud with no Rinkhals on the LAN: no moves (a Cloud + Rinkhals printer moves over Rinkhals). */
+export const cloudOnly = (st: { transport?: string; rinkhals_host?: string } | null | undefined): boolean =>
+  st?.transport === 'cloud' && !st.rinkhals_host;
+
+/** A config from the plugin over a form being edited: what the user changed since `before` (the config the form was
+ *  filled from) stays, every other field follows `next` (another printer's address and name after a switch). */
+export function keepEdits<T extends Record<string, unknown>>(form: T, before: T | null, next: T): T {
+  if (!before) return { ...next };
+  return Object.fromEntries(Object.keys(next).map(k => [k, form[k] !== before[k] ? form[k] : next[k]])) as T;
+}

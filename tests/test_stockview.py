@@ -73,6 +73,8 @@ class StockViewTests(unittest.TestCase):
         self.assertEqual([(r["id"], r["bound_slot"]) for r in own["rows"]], [(7, None), (11, 4)])
         self.host.own_stock(self.target)
         self.assertEqual(self.host.reads, 1)   # the spools already read are used
+        self.host.own_stock(self.target, refresh=True)
+        self.assertEqual(self.host.reads, 2)   # review r4: Refresh reads Spoolman again
         self.assertEqual(self.host.cmd_stock_assign(2, 7, own["key"])["bindings"], {"2": 7, "4": 11})
         with self.assertRaises(ValueError):   # another Spoolman address than the list's
             self.host.cmd_stock_assign(2, 7, "spoolman:http://other:7912")

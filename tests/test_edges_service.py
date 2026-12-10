@@ -407,6 +407,12 @@ class CameraUrl(unittest.TestCase):
         view = {"connected": True, "camera_url": "http://PRINTER.local:8080/flv"}
         self.assertEqual(connection.camera_url_for(view, "printer.LOCAL"), "http://PRINTER.local:8080/flv")
 
+    def test_only_stream_schemes_are_returned(self):
+        """Review r4 (Gemini): file:// or smb:// on the printer's own address went to OrcaSlicer's player."""
+        for url in ("file://%s/etc/passwd" % HOST, "smb://%s/share" % HOST):
+            self.assertEqual(connection.camera_url_for({"connected": True, "camera_url": url}, HOST), "")
+        self.assertTrue(connection.camera_url_for({"connected": True, "camera_url": "rtsp://%s/s" % HOST}, HOST))
+
     def test_offline_view_has_no_stream(self):
         self.assertEqual(connection.camera_url_for({"connected": False, "camera_url": "http://h/x"}, "h"), "")
 
@@ -612,6 +618,18 @@ class Locating(unittest.TestCase):
         h.target.host, h.target.source = "10.0.0.5", "preset"
         self.assertEqual(h.cmd_search_printer(), {"address": "10.0.0.5", "source": "preset"})
         self.assertIsNone(h.locate_error)
+
+    def test_search_again_finding_the_printer_moved_answers_its_new_address(self):
+        """Review r4 (Gemini): the move counted a new generation and the answer was address ""."""
+        h = LocHost()
+        h.target = service.Target("", preset_host="10.0.0.5")
+        h.target.host, h.target.source = "10.0.0.5", "preset"
+
+        def moved(gen, search_only=False):
+            h.generation += 1
+            h.target.host = "10.0.0.6"
+        h._locate = moved
+        self.assertEqual(h.cmd_search_printer()["address"], "10.0.0.6")
 
     def test_choosing_an_offered_printer_that_does_not_answer_raises(self):
         h = LocHost(probe=lambda ip: (_ for _ in ()).throw(kobra.KobraError("gone")))

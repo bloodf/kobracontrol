@@ -230,6 +230,21 @@ class MixinTests(unittest.TestCase):
         self.assertEqual([r["name"] for r in h.cmd_file_delete(["a.gcode"])["files"]], ["b.gcode"])
         self.assertEqual(h.printer.deleted, ["a.gcode"])
 
+    def test_delete_forgets_details_under_the_lock(self):
+        """Review r4 (Gemini): cmd_files iterates the details on another command thread while delete popped them."""
+        h = Host()
+        h.cmd_file_details("a.gcode")
+        held = []
+
+        class Watched(dict):
+            def pop(self, *a):
+                held.append(h._details_lock.locked())
+                return super().pop(*a)
+        key, cache = next(iter(h._details.items()))
+        h._details[key] = Watched(cache)
+        h.cmd_file_delete(["a.gcode"])
+        self.assertEqual(held, [True])
+
     def test_thumbnails_are_per_printer_and_forgotten_when_the_file_is_gone(self):
         first = FakePrinter("10.0.0.1")
         h = Host(first)

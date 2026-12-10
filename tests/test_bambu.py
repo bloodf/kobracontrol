@@ -325,6 +325,11 @@ class ParseCommand(unittest.TestCase):
         for unsupported in ("M83 \nG0 E10.0 F300\n", "G29 \n", "M112\n", "G1 X10\n", "M104 S20 T1\n", "", "M104\n"):
             self.assertEqual(g(unsupported)["kind"], "unsupported", unsupported)
 
+    def test_a_fan_speed_that_is_not_a_number_is_never_full(self):
+        """Review r4 (Gemini): "nan"/"inf" clamped to 100 %."""
+        for speed in ("nan", "inf", float("nan"), float("inf")):
+            self.assertNotEqual(cmd({"print": {"command": "set_fan", "fan_index": 1, "speed": speed}}).get("pct"), 100)
+
     def test_fan_speed_light(self):
         self.assertEqual(cmd({"print": {"command": "set_fan", "fan_index": 1, "speed": 40}})["pct"], 40)
         self.assertEqual(cmd({"print": {"command": "set_fan", "fan_index": 3, "speed": 40}})["kind"], "unsupported")

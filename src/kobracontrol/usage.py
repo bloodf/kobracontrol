@@ -488,6 +488,19 @@ class Ledger:
                 raise ValueError(tr(GONE))
             return new
 
+    def count_landed(self, entry, before):
+        """A booking of `entry` landed on top of `before` (the spool's used weight): other entries for the same spool
+        marked at that weight would read the same rise as their own, so their mark moves up by its grams (review r4)."""
+        with self.lock:
+            def same(u):
+                return (u.get("id") != entry["id"] and u.get("spool") == entry["spool"]
+                        and u.get("spoolman") == entry["spoolman"] and u.get("used_before") is not None
+                        and abs(u["used_before"] - before) <= LANDED)
+            if any(same(u) for u in self.unconfirmed):
+                self.unconfirmed = [{**u, "used_before": round(u["used_before"] + float(entry["grams"]), 2),
+                                     "rev": u.get("rev", 0) + 1} if same(u) else u for u in self.unconfirmed]
+                self._save()
+
     def sync(self):
         """Read what other windows saved (a save merges with the file); False when the file can't be written."""
         with self.lock:
@@ -826,7 +839,7 @@ class UsageMixin:
             raise ValueError(tr(NOT_SENT) % sm.user_reason(e)) from None
         rise = now - entry["used_before"]
         if rise > 0 and abs(rise - grams) <= LANDED:   # a booking of LANDED g or less: nothing risen is not "landed"
-            return self._settled(entry, found=True)
+            return self._settled(entry, entry["used_before"], found=True)
         if abs(rise) > LANDED:
             raise ValueError(tr(CHANGED))
         last = entry.get("tried_at") or entry.get("at") or 0
@@ -839,10 +852,11 @@ class UsageMixin:
             maybe = getattr(e, "maybe_applied", True)
             self.ledger.replace(entry_id, error=sm.user_reason(e), maybe_applied=maybe)
             raise ValueError(tr(STILL_UNSURE if maybe else NOT_SENT) % sm.user_reason(e)) from None
-        return self._settled(entry, retried_at=time.time())
+        return self._settled(entry, now, retried_at=time.time())
 
-    def _settled(self, entry, **note):
+    def _settled(self, entry, before, **note):
         self.ledger.settle(entry["id"], **note)
+        self.ledger.count_landed(entry, before)
         return self.cmd_usage()
 
     def cmd_usage_ack(self, id):

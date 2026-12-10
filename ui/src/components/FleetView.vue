@@ -59,7 +59,10 @@ watch(shown, (on, was) => {
   if (on) void load();
   else if (was) bridge.request({ type: 'fleet', hidden: true }).catch(() => {});
 }, { immediate: true });
-onBeforeUnmount(() => window.clearInterval(timer));
+onBeforeUnmount(() => {
+  window.clearInterval(timer);
+  if (shown.value) bridge.request({ type: 'fleet', hidden: true }).catch(() => {});   // unmounted while shown (a printer removed)
+});
 
 const CHIP: Record<string, OuiState> = { printing: 'busy', busy: 'busy', paused: 'pending', error: 'error', finished: 'idle', cancelled: 'idle' };
 const degrees = (h: Heater | null) => (h?.temp == null ? null
@@ -82,7 +85,8 @@ const labels = computed(() => ({ open: t('fleet.open'), inUse: t('fleet.inUse'),
 // Pause, Resume and Stop on any saved printer: the Dashboard's tracker rules (one at a time per printer and action, an
 // unanswered one is said, never retried); the plugin refuses a printer that is not saved and checks the state itself.
 type Act = 'pause' | 'resume' | 'stop';
-const actions = new Tracker((action, args) => ask20({ type: 'fleet', printer: args.id, action }), (key, params) => t(key, params), toast);
+// bridge.request as is: the Tracker owns the wait and says a late answer (ask20 inside it turned its own timeout into a late error)
+const actions = new Tracker((action, args) => bridge.request({ type: 'fleet', printer: args.id, action }), (key, params) => t(key, params), toast);
 /** The printer's own state ("printing", "paused"): the card's chip is coarser. */
 const raw = (p: OuiFleetPrinter) => { const c = byId.value.get(p.id); return c?.online ? c.state : 'offline'; };
 const busy = (p: OuiFleetPrinter, a: Act) => actions.isBusy(a + ' ' + p.id);

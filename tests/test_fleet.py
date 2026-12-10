@@ -346,6 +346,26 @@ class Review(unittest.TestCase):
         self.assertIsNone(self.fleet.summary(self.rows)[2]["image"])
         self.assertEqual(self.fleet._thumbs, {})
 
+    def test_a_malformed_picture_address_is_no_picture(self):
+        """Review r4 (Gemini): urlsplit's ValueError failed the whole summary."""
+        self.fleet.https = lambda *a, **k: self.fail("fetched")
+        self.account._projects["7"]["img"] = "https://[::1/bad.png"
+        self.assertIsNone(self.fleet.summary(self.rows)[2]["image"])
+
+    def test_an_unexpected_fetch_error_is_asked_again(self):
+        """Review r4 (Gemini): anything but KobraError/OSError left the entry fetching for good."""
+        calls = []
+
+        def https(*a, **k):
+            calls.append(1)
+            raise RuntimeError("boom")
+        self.fleet.https = https
+        self.account._projects["7"]["img"] = "https://cloud-slice-prod.s3.us-east-2.amazonaws.com/p/x.png"
+        self.fleet.summary(self.rows)
+        self.assertTrue(wait_for(lambda: calls and not any(e["fetching"] for e in self.fleet._thumbs.values())))
+        self.fleet.summary(self.rows)
+        self.assertTrue(wait_for(lambda: len(calls) >= 2))
+
     # 3 (medium): a slow cloud never holds the LAN cards back, and one read runs at a time
     def test_a_slow_cloud_is_read_once_in_the_background(self):
         self.fleet.summary(self.rows, camera_on=False)

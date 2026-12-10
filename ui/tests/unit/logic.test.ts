@@ -134,3 +134,20 @@ test('a link being written shows on its slot over a status that predates it; oth
   assert.deepEqual(st.slots.map(x => x.spool_id), [null, 4]);   // the input is not changed
   assert.equal(withPendingLinks({ state: 'x' }, new Map([[0, 1]])).state, 'x');
 });
+
+test('review r4: a Cloud + Rinkhals printer is not "cloud only" (its moves go over Rinkhals)', async () => {
+  const { cloudOnly } = await import('../../src/core/logic.ts');
+  assert.equal(cloudOnly({ transport: 'cloud' }), true);
+  assert.equal(cloudOnly({ transport: 'cloud', rinkhals_host: '192.0.2.5' }), false);
+  assert.equal(cloudOnly({ transport: 'lan' }), false);
+  assert.equal(cloudOnly(null), false);
+});
+
+test('review r4: a config over an edited form keeps only the edits; a switched printer brings its own address', async () => {
+  const { keepEdits } = await import('../../src/core/logic.ts');
+  const before = { host: '', name: 'Cloud K2', spoolman: 'http://a:7912' };
+  const form = { ...before, spoolman: 'http://b:7912' };   // typed, not saved
+  const next = { host: '192.0.2.50', name: 'S1', spoolman: 'http://a:7912' };   // the other printer's config
+  assert.deepEqual(keepEdits(form, before, next), { host: '192.0.2.50', name: 'S1', spoolman: 'http://b:7912' });
+  assert.deepEqual(keepEdits(form, null, next), next);
+});

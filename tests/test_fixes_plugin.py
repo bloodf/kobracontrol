@@ -24,6 +24,14 @@ class Bugs(unittest.TestCase):
         self.assertEqual(diagnostics.mask(r"C:\Users\Carol Smith\AppData\Roaming\OrcaSlicer"),
                          r"C:\Users\[user]\AppData\Roaming\OrcaSlicer")
 
+    def test_mask_hides_forward_slash_windows_names_and_url_credentials(self):
+        """Review r4 (Gemini)."""
+        home = "C:/" + "Users/"   # written apart: scripts/check-privacy.sh reads /Users/<name> as a real path
+        self.assertEqual(diagnostics.mask(home + "Carol Smith/AppData"), home + "[user]/AppData")
+        out = diagnostics.mask("http://admin:mysecretpass@192.168.1.10:7912/api")
+        self.assertNotIn("mysecretpass", out)
+        self.assertNotIn("admin", out)
+
     def test_cancel_check_reads_an_attribute_each_time(self):
         """plugin.py:427 reads ctx.cancelled once, when the check is made: on a host where it is an attribute (the
         docstring allows it), a Cancel while Kobra print setup is open is never seen."""

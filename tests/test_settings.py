@@ -53,9 +53,13 @@ class StoreTests(unittest.TestCase):
                 raise PermissionError("in use")
             return real(p)
         os.utime(path, ns=(1, 1))   # changed on disk: the next update reads it again
+        settings.i18n.set_language("ru")   # review r4 (Gemini): the message was English in every language
+        self.addCleanup(settings.i18n.set_language, "en")
         with mock.patch.object(settings.Store, "_parse", staticmethod(locked)):
-            with self.assertRaises(OSError):
+            with self.assertRaises(OSError) as e:
                 st.update({"camera_enabled": True})
+        self.assertIn("ничего не сохранено", str(e.exception))
+        settings.i18n.set_language("en")
         with open(path, encoding="utf-8") as f:
             self.assertEqual(json.load(f)["host"], "192.0.2.10")
         self.assertFalse(os.path.exists(path + ".bak"))

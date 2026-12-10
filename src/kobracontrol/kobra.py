@@ -1029,20 +1029,21 @@ class State:
                 self._v["model"] = model
 
     def view(self):
-        with self._lock:
-            out = copy.deepcopy(self._v)
+        with self._lock:   # apply() changes all three together
+            out, in_job, error_end = copy.deepcopy(self._v), self._in_job, self._error_end
         out["connected"] = bool(self.connected)
         state = normalise(out["kobra_state"]) if out["kobra_state"] else "busy"  # unknown until a first report
-        if state == "busy" and self._in_job:
+        if state == "busy" and in_job:
             state = "printing"
-        elif state == "cancelled" and self._error_end:
+        elif state == "cancelled" and error_end:
             state = "error"
         out["state"] = state if self.connected else "offline"
-        out["preparing"] = out["state"] == "printing" and self._preparing(out["kobra_state"])
+        out["preparing"] = out["state"] == "printing" and self._preparing(out["kobra_state"], in_job)
         return out
 
-    def _preparing(self, kobra_state):
-        return kobra_state in PRE_PRINT or (self._in_job and normalise(kobra_state) == "busy")
+    def _preparing(self, kobra_state, in_job=None):
+        in_job = self._in_job if in_job is None else in_job
+        return kobra_state in PRE_PRINT or (in_job and normalise(kobra_state) == "busy")
 
     def _set_state(self, st, in_job):
         """Record a job state; in_job: whether a job is known to run (start report, info project)."""

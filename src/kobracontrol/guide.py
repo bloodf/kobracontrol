@@ -171,13 +171,17 @@ def actions(store, search=None, check=None, on_saved=None, account=None, current
                 for p in account.cmd_cloud_printers()]
 
     def find_printers(args):
-        items = [{"id": ip, "label": headers.get("SERVER") or tr("Anycubic printer"), "detail": ip}
-                 for ip, headers in search()]
+        try:
+            items = [{"id": ip, "label": headers.get("SERVER") or tr("Anycubic printer"), "detail": ip}
+                     for ip, headers in search()]
+            lan_error = ""
+        except OSError as e:   # no multicast here (firewall, VPN): the account's cloud printers still show
+            items, lan_error = [], str(e)
         try:
             items += cloud_items()
         except Exception as e:   # the network's printers still show
             return _ok(str(e), items=items)
-        return _ok("" if items else tr("No printer answered. Check that LAN mode is on, or type its address."),
+        return _ok("" if items else lan_error or tr("No printer answered. Check that LAN mode is on, or type its address."),
                    items=items)
 
     def use_printer(args):

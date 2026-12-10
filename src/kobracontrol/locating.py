@@ -274,7 +274,8 @@ class LocatingMixin:
         self._locate(gen, search_only=not target.host)
         with self.lock:
             error = self.locate_error if gen == self.generation else None
-            current = self.target.host if self.target is not None and gen == self.generation else ""
+            # the same target, even when it moved (_use_address counts a new generation for a new address)
+            current = target.host if self.target is target else ""
             if error is not None and current and not error.candidates:
                 self.locate_error = error = None   # nothing else answered: the printer in use stays
         if error is not None:

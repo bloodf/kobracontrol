@@ -7,6 +7,7 @@ import { dashboard, refresh, settings, play, shieldCheck, upload } from '@orca-p
 import { s, openSettings, tracker, hello, link, printerName, run, statusAge, busy, unconfirmedWhy, STALE_STATUS_S } from '../app/store';
 import { t, fmt } from '../core/i18n';
 import KcAlert from './KcAlert.vue';
+import { cloudOnly } from '../core/logic';
 import { current } from '../app/printers';
 
 // What the whole page has to say, once, under the page header of the open tab: why the printer's controls are off.
@@ -40,7 +41,7 @@ const busyWhy = computed(() => {
   // until it is confirmed on a real printer says so first (Rinkhals gives heating and drying one reason: said once)
   const heat = b.heat && (unconfirmedWhy('heat') || t(cloud ? 'reason.cloudHeat' : 'reason.noHeat'));
   const dry = b.dry && unconfirmedWhy('dry');
-  const own = cloud ? [b.feed && t('reason.noFeed'), b.move && t('reason.cloud'), heat, dry] : [b.feed && t('reason.noFeed'), b.move && t('reason.noMove'), heat, dry !== heat && dry];
+  const own = cloud ? [b.feed && t('reason.noFeed'), b.move && t(cloudOnly(st) ? 'reason.cloud' : 'reason.noMove'), heat, dry] : [b.feed && t('reason.noFeed'), b.move && t('reason.noMove'), heat, dry !== heat && dry];
   const list = s.tab === 'dash' ? [...own, b.print && t('reason.noDeviceChange'),
     st?.state === 'printing' && st.preparing && !st.can.pause && fmt.pair(t('act.pause'), t('reason.preparing'))]
     : s.tab === 'files' ? [b.print && !needsLan.value && t('reason.noPrintNow')] : [];

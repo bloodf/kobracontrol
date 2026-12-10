@@ -2047,6 +2047,20 @@ class AgentAttach(AgentCase):
         self.svc.links_for.assert_not_called()
         self.agent._links_busy.release()
 
+    def test_a_read_for_the_previous_printer_is_dropped_and_the_new_one_read(self):
+        """Review r4 (Codex): A's slow read landed after attaching to B, whose own read had been skipped."""
+        def links_for(target):
+            if target == "A":
+                self.agent._links_gen += 1           # attach() to B while A's read runs
+                self.agent._links = ([], {})
+                self.agent._load_links("B")          # busy: done right after A's
+                return (["a"], {0: 1})
+            return (["b"], {0: 2})
+        self.svc.links_for.side_effect = links_for
+        self.agent._load_links("A")
+        self.assertEqual(self.agent._links, (["b"], {0: 2}))
+        self.assertEqual([c.args[0] for c in self.svc.links_for.call_args_list], ["A", "B"])
+
     def test_bound_spools(self):
         self.agent.host = "10.0.0.2"
         self.agent._links = ([{"id": 1, "material": "PLA"}], {0: 1, 1: 99})

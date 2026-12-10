@@ -24,6 +24,7 @@ G-code commands carry "gcode": True: the agent answers them with gcode_reply(), 
 """
 
 import json
+import math
 import re
 import time
 
@@ -253,11 +254,12 @@ def _num(value):
     if isinstance(value, bool):
         return None
     if isinstance(value, (int, float)):
-        return value
+        return value if math.isfinite(value) else None
     try:
-        return float(value)
+        value = float(value)
     except (TypeError, ValueError):
         return None
+    return value if math.isfinite(value) else None   # "nan"/"inf" never clamp to 100 % (review r4)
 
 
 def _print_command(p, name):

@@ -930,7 +930,7 @@ class Stock(Base):
         return self.run_cmd("stock")["result"]
 
     def test_reasons(self):
-        self.svc.own_stock = lambda target: None   # no Spoolman of Kobra Control's own to list instead
+        self.svc.own_stock = lambda target, refresh=False: None   # no Spoolman of Kobra Control's own to list instead
         self.assertEqual((self.stock()["available"], self.stock()["reason"]), (False, "absent"))   # no Spooler link
         self.svc.peers = FakePeers("active", "missing")
         self.assertEqual(self.stock()["reason"], "waiting")
@@ -947,7 +947,7 @@ class StockWithoutSpooler(Base):
     Stock tab gets Kobra Control's own Spoolman list at once."""
 
     def test_own_list_instead_of_waiting(self):
-        self.svc.own_stock = lambda target: {"state": "ok", "code": "own", "rows": [{"id": 3}], "key": "spoolman:x",
+        self.svc.own_stock = lambda target, refresh=False: {"state": "ok", "code": "own", "rows": [{"id": 3}], "key": "spoolman:x",
                                              "source": "spoolman"}
         self.svc.peers = FakePeers("active", "missing")
         out = self.run_cmd("stock")["result"]

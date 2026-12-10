@@ -788,6 +788,11 @@ class Service(LocatingMixin, FilesMixin, JobsMixin, StockMixin, UsageMixin, Clou
         if printer is None or not conn.connected:
             return
         view = conn.view()
+        if view.get("transport") == "cloud" and not view.get("rinkhals_host"):   # its camera is the page's (Agora)
+            self._capture = None
+            self.camera.stop()
+            self.relay.stop()
+            return
         key = (target.host, view["camera_url_rev"], id(printer))
         if key != self._capture:
             self._capture = key
@@ -1364,7 +1369,7 @@ class Service(LocatingMixin, FilesMixin, JobsMixin, StockMixin, UsageMixin, Clou
             reason = "unsupported" if waited >= STOCK_UNSUPPORTED_S else "waiting"
         else:
             reason = stock if stock == "stale" else out["stock"].get("code") or stock
-        own = self.own_stock(self._snapshot()[-1]) if reason is not None else None
+        own = self.own_stock(self._snapshot()[-1], refresh) if reason is not None else None
         if own is not None:   # Spooler shares no list: Kobra Control's own Spoolman read, never an endless wait
             return {**out, "stock": own, "same_spoolman": None, "available": True, "reason": None, "spooler_reason": reason}
         return {**out, "available": reason is None, "reason": reason}

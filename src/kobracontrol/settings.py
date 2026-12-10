@@ -402,7 +402,7 @@ class Store:
         with self.lock, filelock.locked(self.path) if self.path else _nothing():
             self._refresh()
             if self._unread is not None:   # a file that can't be read now is never replaced by the defaults or .bak
-                raise OSError("settings.json can't be read now (%s); nothing was saved" % self._unread)
+                raise OSError(tr("settings.json can't be read now (%s); nothing was saved") % self._unread)
             data = dict(self.data)
             for key, value in (changes if isinstance(changes, dict) else {}).items():
                 clean = _clean(key, value) if key in DEFAULTS else None

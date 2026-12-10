@@ -4,7 +4,7 @@ import Button from 'primevue/button';
 import { OuiDisclosure, OuiIcon, OuiPanel } from '@orca-plugins/ui-foundation/src/components';
 import KcAlert from './KcAlert.vue';
 import { check, eye, refresh, warning } from '@orca-plugins/ui-foundation/src/icons';
-import { s, run, tracker } from '../app/store';
+import { s, run, takeUsage, tracker } from '../app/store';
 import { printers } from '../app/printers';
 import { ask } from '../core/dialog';
 import { t, tn, fmt } from '../core/i18n';
@@ -44,10 +44,12 @@ const first = computed(() => {
 async function retry(e: UsageEntry) {
   const r = await run({ key: `retry:${e.id}`, label: t('usage.retry'), cmd: 'usage_retry', args: { id: e.id }, timeoutMs: 60000 });   // the cross-window lock waits up to 30 s
   if (!r.ok) return;
-  s.usage = r.result;
+  takeUsage(r.result);
   const done = r.result?.acknowledged?.find((x: UsageEntry) => x.id === e.id);
   tracker.notify('success', t(done?.found ? 'usage.found' : 'usage.retried'));
 }
+/** Try again and "I checked it" on one entry: one at a time. */
+const entryBusy = (e: UsageEntry) => tracker.isBusy(`retry:${e.id}`) || tracker.isBusy(`ack:${e.id}`);
 // What happened to a checked entry: booked by Try again, found already in Spoolman, or checked by hand.
 const doneText = (e: UsageEntry) => t(e.found ? 'usage.foundAt' : e.retried_at ? 'usage.retriedAt' : 'usage.checkedAt',
   { when: e.acknowledged_at ? fmt.dateTime(e.acknowledged_at) : t('usage.unknownTime') });
@@ -57,7 +59,7 @@ async function ack(e: UsageEntry) {
   if (!await ask({ title: t('confirm.ack.title'), text: t('confirm.ack.text', { grams: fmt.number(e.grams ?? 0, 1), slot, file: fileName(e.file) }),
     yes: t('confirm.ack.yes'), no: t('common.cancel') })) return;
   const r = await run({ key: `ack:${e.id}`, label: t('act.usageAck'), cmd: 'usage_ack', args: { id: e.id }, timeoutMs: 60000 });   // the same cross-window lock as Try again
-  if (r.ok) s.usage = r.result;
+  if (r.ok) takeUsage(r.result);
 }
 </script>
 
@@ -95,10 +97,10 @@ async function ack(e: UsageEntry) {
               <td :class="{ 'oui-muted': e.spool == null }">{{ spoolName(e) }}</td>
               <td>{{ when(e) }}</td>
               <td class="oui-meta uc-why" data-row>{{ e.error }}</td>
-              <td class="oui-end uc-actions"><Button v-if="e.retry" size="small" severity="secondary" :label="t('common.retry')" :loading="tracker.isBusy(`retry:${e.id}`)"
+              <td class="oui-end uc-actions"><Button v-if="e.retry" size="small" severity="secondary" :label="t('common.retry')" :loading="tracker.isBusy(`retry:${e.id}`)" :disabled="entryBusy(e)"
                           :aria-label="t('usage.retryLabel', { slot: slotName(e.slot), file: fileName(e.file) })" :data-retry="e.id" @click="retry(e)">
                 <template #icon><OuiIcon :icon="refresh" :size="14" /></template></Button>
-                <Button size="small" severity="secondary" :label="t('usage.ack')" :loading="tracker.isBusy(`ack:${e.id}`)"
+                <Button size="small" severity="secondary" :label="t('usage.ack')" :loading="tracker.isBusy(`ack:${e.id}`)" :disabled="entryBusy(e)"
                           :aria-label="t('usage.ackLabel', { slot: slotName(e.slot), file: fileName(e.file) })" :data-focus-key="`ack:${e.id}`" :data-ack="e.id" @click="ack(e)">
                 <template #icon><OuiIcon :icon="check" :size="14" /></template></Button></td>
             </tr>

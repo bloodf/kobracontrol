@@ -301,7 +301,7 @@ class NoOpensslTests(Tmp):
             pins.check("a", "1")
             pins.check("b", "2")
         self.assertEqual(len(set(names)), 2)
-        self.assertEqual(os.listdir(os.path.dirname(pins.path)), ["printers.json"])
+        self.assertEqual(sorted(os.listdir(os.path.dirname(pins.path))), ["printers.json", "printers.json.lock"])   # no temp left
 
     @unittest.skipUnless(hasattr(os, "symlink") and os.name != "nt", "symlinks")
     def test_save_replaces_a_symlinked_key_file_without_following_it(self):
@@ -376,6 +376,31 @@ class PinTests(unittest.TestCase):
         self.assertEqual(certs.Pins(self.path).check("10.0.0.5", "bb"), "aa")   # survives a restart
         self.assertEqual(certs.Pins(self.path).check("10.0.0.5", "bb"), None)    # the new one is remembered
         self.assertEqual(pins.check("10.0.0.6", "aa"), None)                   # per address
+
+    def test_other_windows_are_kept_out_and_a_refused_replace_is_retried(self):
+        """Review r4 (Gemini): two OrcaSlicer windows overwrote each other's pins (an in-process lock only), and on
+        Windows a replace refused while another window reads the file failed at once."""
+        import contextlib
+        import locate
+        held = []
+
+        @contextlib.contextmanager
+        def locked(path, wait=None):
+            held.append(os.path.basename(path))
+            yield True
+        real, refused = os.replace, []
+
+        def replace(src, dst):
+            if not refused:
+                refused.append(dst)
+                raise PermissionError(13, "in use")
+            return real(src, dst)
+        with mock.patch.object(certs.filelock, "locked", locked), mock.patch.object(os, "replace", replace), \
+                mock.patch.object(os, "name", "nt"):
+            certs.Pins(self.path).check("10.0.0.5", "aa")
+            locate.Addresses(os.path.join(os.path.dirname(self.path), "addresses.json")).put("p", "10.0.0.5")
+        self.assertEqual(held, ["printers.json", "addresses.json"])
+        self.assertEqual(certs.Pins(self.path).get("10.0.0.5"), "aa")
 
     def test_unreadable_file_starts_over(self):
         with open(self.path, "w") as f:

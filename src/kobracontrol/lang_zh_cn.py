@@ -308,6 +308,7 @@ TEXT = {
     'waiting for the previous bridge to close': '正在等待上一个桥接关闭',
     'Spool holder': '料盘架',
     "That preset can't be used for this slot.": '该预设不适用于此槽位。',
+    "settings.json can't be read now (%s); nothing was saved": '现在无法读取 settings.json（%s）；未保存任何内容',
     'not a valid setting: %s; nothing was saved': '无效的设置：%s；未保存任何内容',
     'another saved printer has this address or cloud printer; nothing was saved': '另一台已保存的打印机已使用此地址或此云打印机；未保存任何内容',
     'The %s at %s takes one app at a time over the LAN, and another app holds it now (Anycubic Slicer Next, Home Assistant, Kobralink or another OrcaSlicer). Close that app, then press Retry. Kobra Control does not keep retrying on its own.': '%s（%s）通过局域网一次只接受一个应用，目前被另一个应用占用（Anycubic Slicer Next、Home Assistant、Kobralink 或另一个 OrcaSlicer）。请关闭该应用，然后点击“重试”。Kobra Control 不会自行反复重试。',

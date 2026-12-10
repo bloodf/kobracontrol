@@ -34,7 +34,8 @@ _BEARER = re.compile(r"(?i)\b((?:bearer|basic|digest)\s+)[^\s\"',;&}]+")
 _URL_SECRET = re.compile(r"([?&](?:s|code|state)=|/live/)[^\s\"',;&}/?#]+")
 _LONG_ID = re.compile(r"\b(?=[A-Za-z0-9]*\d)(?=[A-Za-z0-9]*[A-Za-z])[A-Za-z0-9]{12,}\b")   # keys, serials, device ids
 _VERSION_LABEL = re.compile(r"(?i)(firmware|version)\"?\s*[:=]?\s*\"?$")
-_HOME = re.compile(r"(?i)([A-Z]:\\Users\\)[^\\/\r\n\"']+|(/Users/|/home/)[^\\/\s]+")   # Windows names may hold spaces
+_HOME = re.compile(r"(?i)([A-Z]:[\\/]Users[\\/])[^\\/\r\n\"']+|(/Users/|/home/)[^\\/\s]+")   # Windows names may hold spaces
+_USERINFO = re.compile(r"(?i)\b([a-z][a-z0-9+.-]*://)[^/\s@\"']+@")   # http://name:password@host
 
 
 def mask(text):
@@ -42,6 +43,7 @@ def mask(text):
     is a version (2.6.9.6), not an address, and stays."""
     ips = {}
     text = _JWT.sub("[token]", str(text))
+    text = _USERINFO.sub(lambda m: m.group(1) + "[hidden]@", text)
     text = _EMAIL.sub("[email]", text)
     text = _MAC.sub("[mac]", text)
     text = _CLOUD_ID.sub("cloud:[id]", text)

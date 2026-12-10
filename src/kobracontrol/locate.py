@@ -27,6 +27,7 @@ import socket
 import time
 
 import certs
+import filelock
 import kobra
 from i18n import lazy, tr
 
@@ -215,7 +216,7 @@ class Addresses:
     def put(self, key, ip, ident="", fp="", preset_host=None):
         """Remember ip for preset `key`. ValueError when another preset already has that address for a printer
         with another identity (two presets never end up pointing at one printer by accident)."""
-        with self._lock:
+        with self._lock, filelock.locked(self.path):   # another OrcaSlicer window may remember its printer meanwhile
             known = self._read()
             for other, rec in known.items():
                 if other != key and rec["ip"] == ip and rec["id"] and ident and rec["id"] != ident:
@@ -337,7 +338,8 @@ def _nothing(preset_host, own_agent, errors):
     searched = (tr("The network search could not run (%s)") % why) if why else tr("No Anycubic printer answered the network search")
     if preset_host:
         reason = errors.get(preset_host)
-        refused = "refused" in str(reason).lower() or "errno 61" in str(reason).lower() or "errno 111" in str(reason)
+        low = str(reason).lower()
+        refused = any(k in low for k in ("refused", "errno 61", "errno 111", "winerror 10061"))
         what = (tr("something answers at %s but it is not an Anycubic printer in LAN mode (port 18910 refused)") % preset_host
                 if refused else tr("no Anycubic printer answers at %s (%s)") % (preset_host, reason))
         where = tr("the printer preset") if not own_agent else tr("the printer preset (Printer Agent kobracontrol)")
