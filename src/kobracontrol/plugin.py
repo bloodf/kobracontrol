@@ -2483,6 +2483,7 @@ class KobraAgent(pa.PrinterAgentBase):
         self._catalog_at = 0.0
         self._links = ([], {})               # (spools, {slot: spool id}) the agent read from Spoolman itself
         self._links_busy = threading.Lock()
+        self._links_gen, self._links_want = 0, None   # attach() count; (gen, target) of the latest read asked for
         self._user_presets = None            # user_presets(), once read on the UI thread
         self._file_ids = {}                  # (preset file, mtime) -> spooler_bridge.standalone_id
         self._was_connected = False
@@ -2599,6 +2600,7 @@ class KobraAgent(pa.PrinterAgentBase):
         _live_agents.add(self)
         self._catalog_at = 0.0   # the first push re-reads Spooler's profiles.json
         self._links = ([], {})   # another printer's links never reach this one's trays
+        self._links_gen += 1     # nor a read still running for the previous one (_load_links)
         _storage()               # plugin.storage() answers only inside a callback: cache it for the push thread
         self._refresh_catalog()
         self._was_connected = False
@@ -2660,17 +2662,27 @@ class KobraAgent(pa.PrinterAgentBase):
         self._catalog = (presets, label)
         self._ofd_presets = _own_ofd_presets()
         self._user_presets = users
-        threading.Thread(target=self._load_links, args=(target,), name="kobracontrol-links", daemon=True).start()
+        threading.Thread(target=self._load_links, args=(target, self._links_gen), name="kobracontrol-links",
+                         daemon=True).start()
 
-    def _load_links(self, target):
-        if not self._links_busy.acquire(blocking=False):
-            return   # the last read is still running
-        try:
-            self._links = service().links_for(target)
-        except Exception as e:   # Spoolman down: keep the last links
-            log("Spoolman links for the Device tab not read (%s)" % e)
-        finally:
-            self._links_busy.release()
+    def _load_links(self, target, gen=None):
+        """One read at a time; a read asked for while one runs is done right after it. A read started before the
+        agent attached to another printer is dropped (review r4: it filled the new printer's trays)."""
+        self._links_want = (self._links_gen if gen is None else gen, target)
+        while self._links_busy.acquire(blocking=False):
+            try:
+                want = self._links_want
+                try:
+                    links = service().links_for(want[1])
+                except Exception as e:   # Spoolman down: keep the last links
+                    log("Spoolman links for the Device tab not read (%s)" % e)
+                    links = None
+                if links is not None and want[0] == self._links_gen:
+                    self._links = links
+            finally:
+                self._links_busy.release()
+            if self._links_want is want:
+                return
 
     def _bound_spools(self):
         """{slot global_index: Spoolman spool} for this printer's slots linked to spools: the tab's (up to date
