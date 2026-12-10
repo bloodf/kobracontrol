@@ -41,6 +41,8 @@ import tempfile
 import threading
 from collections import namedtuple
 
+import filelock
+from filmatch import _replace   # os.replace retried while Windows refuses it to a reader
 from i18n import lazy, tr
 
 CERT_FILE, KEY_FILE = "anycubic_slicer.pem", "anycubic_slicer_key.pem"
@@ -293,7 +295,7 @@ def _write_private(path, text):
     of following it)."""
     tmp = _write_temp(path, text)
     try:
-        os.replace(tmp, path)
+        _replace(tmp, path)
     except BaseException:
         _remove_quietly(tmp)
         raise
@@ -365,7 +367,7 @@ class Pins:
 
     def check(self, key, fingerprint):
         """None when `fingerprint` is the one remembered for `key` or the first one seen; else the old one."""
-        with self._lock:
+        with self._lock, filelock.locked(self.path):   # another OrcaSlicer window pins its printers in the same file
             known = self._read()
             previous = known.get(key)
             if previous == fingerprint:

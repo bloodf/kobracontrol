@@ -42,6 +42,7 @@ import time
 import urllib.parse
 
 import filelock
+from filmatch import _replace   # os.replace retried while Windows refuses it to a reader
 from i18n import lazy, tr
 
 SCHEMA = "orca-plugin-presence"
@@ -111,7 +112,7 @@ def write_json(path, value):
     try:
         with open(tmp, "w", encoding="utf-8") as f:
             json.dump(value, f, separators=(",", ":"))
-        os.replace(tmp, path)   # no fsync: a presence is rewritten every few seconds and only lives that long
+        _replace(tmp, path)   # no fsync: a presence is rewritten every few seconds and only lives that long
     except OSError:
         try:
             os.remove(tmp)

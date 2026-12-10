@@ -27,6 +27,7 @@ import socket
 import time
 
 import certs
+import filelock
 import kobra
 from i18n import lazy, tr
 
@@ -215,7 +216,7 @@ class Addresses:
     def put(self, key, ip, ident="", fp="", preset_host=None):
         """Remember ip for preset `key`. ValueError when another preset already has that address for a printer
         with another identity (two presets never end up pointing at one printer by accident)."""
-        with self._lock:
+        with self._lock, filelock.locked(self.path):   # another OrcaSlicer window may remember its printer meanwhile
             known = self._read()
             for other, rec in known.items():
                 if other != key and rec["ip"] == ip and rec["id"] and ident and rec["id"] != ident:
