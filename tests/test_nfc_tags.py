@@ -228,6 +228,20 @@ class FollowByTag(unittest.TestCase):
         self.follow()
         self.assertEqual(FakeSm.calls, [(1, "Anycubic Kobra X S1")])
 
+    def test_initial_connect_syncs_matching_tag_without_colour_fallback(self):
+        svc, _, _ = bare_service(self)
+        conn = FakeConn()
+        attach(svc, conn, spoolman_url="http://sm.invalid", spoolman_tag_field="kobra_tag")
+        target = svc.target
+        FakeSm.spools_data = [raw_spool(1, colour="0000FF"),
+                              {**raw_spool(2, colour="00FF00"), "extra": {"kobra_tag": '"KC-0042"'}}]
+        s0 = slot(sku="KC-0042", edit_status=0, color=[0, 0, 255])
+        s1 = ace._to_slot({"index": 1, "status": 5, "type": "PLA", "color": [0, 0, 255],
+                           "sku": "UNKNOWN", "edit_status": 0}, 1, 0, 1)
+        svc._data = lambda c: {"slots": [s0, s1]}
+        svc._follow_one(svc.generation, conn, target, True)
+        self.assertEqual(FakeSm.calls, [(2, "Anycubic Kobra X S1")])
+
 
 class ChangedTags(unittest.TestCase):
     def test_only_a_slot_whose_tag_changed_is_a_new_tag(self):

@@ -965,7 +965,13 @@ class Service(LocatingMixin, FilesMixin, JobsMixin, StockMixin, UsageMixin, Clou
         }
 
     def _follow_one(self, gen, conn, target, selected):
+        with self.lock:
+            first_seen = conn.host not in self._last_slots
         slots, changed, new_tags = self._changed_slots(conn)
+        initial = not changed and first_seen and bool(target.spoolman_tag_field)
+        if initial:
+            changed = [g for g, s in slots.items() if s["status"] == 5 and s.get("tag")]
+            new_tags = set(changed)
         if not changed:
             return
         if selected:
@@ -1000,6 +1006,8 @@ class Service(LocatingMixin, FilesMixin, JobsMixin, StockMixin, UsageMixin, Clou
                         bindings = {**{k: v for k, v in bindings.items() if v != tagged["id"] and k != g}, g: tagged["id"]}
                         text = tr("S%d now uses the Spoolman spool %s %s") % (g + 1, tagged["vendor"], tagged["name"])
                         self._notice(prefix + (tr("%s (moved from %s)") % (text, was) if was else text), gen)
+                    continue
+                if initial:
                     continue
                 bound = next((s for s in spools if s["id"] == bindings.get(g)), None)
                 taken = set(bindings.values()) | {s["id"] for s in spools if sm.on_other_printer(s.get("location"), others)}
