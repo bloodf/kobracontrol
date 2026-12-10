@@ -312,7 +312,7 @@ def save(folder, cert_pem, key_pem):
         for path, text in zip(out, (cert_pem, key_pem)):
             temps.append(_write_temp(path, text))
         for tmp, path in zip(temps, out):
-            os.replace(tmp, path)
+            _replace(tmp, path)
     except OSError as e:
         for tmp in temps:
             _remove_quietly(tmp)

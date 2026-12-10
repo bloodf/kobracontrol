@@ -11,6 +11,7 @@ import time
 import uuid
 
 import filelock
+from filmatch import _replace   # os.replace retried while Windows refuses it to a reader
 import i18n
 from i18n import tr
 import printsetup
@@ -334,7 +335,7 @@ class Store:
         if damaged and WRITES_ALLOWED:   # kept for a look, never overwritten by the next save
             aside = "%s.bad-%d" % (self.path, int(time.time()))
             try:
-                os.replace(self.path, aside)
+                _replace(self.path, aside)
             except OSError:
                 aside = ""
         self._stamp = None   # read again: a damaged file set aside once writes are allowed
@@ -360,7 +361,7 @@ class Store:
                 try:
                     with open(tmp, "w", encoding="utf-8") as f:
                         f.write(text)
-                    os.replace(tmp, path)
+                    _replace(tmp, path)
                 except OSError:
                     try:
                         os.remove(tmp)
