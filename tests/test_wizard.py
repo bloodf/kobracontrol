@@ -241,6 +241,28 @@ class Guide(Base):
             before["check_printer"]({})
         self.assertEqual([c.args[0] for c in svc._ask_orcaslicer.call_args_list], ["192.0.2.21", "192.0.2.22", "192.0.2.23"])
 
+    def test_the_cloud_sign_in_page_opens_on_the_ui_thread(self):
+        """Review r5 (Gemini): sign_in opened the browser on the wizard's action thread, where OrcaSlicer refuses to
+        start it; the before hook opens it on the UI thread and the action only says so."""
+        self.register()
+        plugin.get_store().update({"cloud_enabled": True})
+        svc = mock.Mock()
+        svc.cmd_cloud_state.return_value = {"signed_in": False, "slicer_log": False}
+        svc.cmd_cloud_open_sign_in.return_value = {"opened": True, "url": "https://login.example/x"}
+        with mock.patch.object(plugin, "service", return_value=svc):
+            before = plugin.make_guide().before
+            args = {"values": {"token": ""}}
+            before["sign_in"](args)
+            self.assertEqual(args["sign_in_page"], {"opened": True, "url": "https://login.example/x"})
+            for skip in ({"values": {"token": "eyJ.x.y"}},):   # a pasted token signs in: no page
+                before["sign_in"](skip)
+                self.assertNotIn("sign_in_page", skip)
+            svc.cmd_cloud_state.return_value = {"signed_in": False, "slicer_log": True}   # Slicer Next's first
+            later = {"values": {"token": ""}}
+            before["sign_in"](later)
+            self.assertNotIn("sign_in_page", later)
+        svc.cmd_cloud_open_sign_in.assert_called_once_with()
+
     def test_nothing_found_says_so(self):
         self.register()
         with mock.patch.object(plugin.locate, "search", return_value=[]):

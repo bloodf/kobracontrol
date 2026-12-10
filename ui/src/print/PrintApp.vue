@@ -140,6 +140,7 @@ onMounted(() => {
     refreshing.value = false;
     if (typeof m.state === 'string') state.value = m.state;
     if (typeof m.can_print === 'boolean') canPrintNow.value = m.can_print;
+    if (Array.isArray(m.colour_far)) D.colour_far = m.colour_far;
   });
   document.addEventListener('keydown', onKey, true);
   bridge.post({ ready: true });
