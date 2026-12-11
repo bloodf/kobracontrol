@@ -322,6 +322,7 @@ TEXT = {
     'Anycubic Cloud gave no upload address': 'Anycubic Cloud 没有提供上传地址',
     'Anycubic Cloud is off: turn it on under Settings > Anycubic Cloud': 'Anycubic Cloud 已关闭：请在“设置 > Anycubic Cloud”中开启',
     'Anycubic Cloud not reachable (%s)': '无法连接 Anycubic Cloud（%s）',
+    "Anycubic Cloud did not accept this sign-in for the printer's live status (code %s). Sign in again under Settings > Anycubic Cloud.": 'Anycubic Cloud 未接受此登录用于打印机实时状态（代码 %s）。请在“设置 > Anycubic Cloud”中重新登录。',
     'Anycubic Cloud ended this session (the account signed in somewhere else) and Kobra Control could not renew it. Sign in again under Settings > Anycubic Cloud.': 'Anycubic Cloud 结束了此会话（该账号已在其他地方登录），Kobra Control 无法续期。请在“设置 > Anycubic Cloud”中重新登录。',
     'Anycubic Cloud refused it (code %s): %s': 'Anycubic Cloud 拒绝了该请求（代码 %s）：%s',
     'Anycubic Cloud returned no file id for the upload': 'Anycubic Cloud 没有为此次上传返回文件 ID',

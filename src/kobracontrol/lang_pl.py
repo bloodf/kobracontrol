@@ -322,6 +322,7 @@ TEXT = {
     'Anycubic Cloud gave no upload address': 'Anycubic Cloud nie podał adresu wysyłania',
     'Anycubic Cloud is off: turn it on under Settings > Anycubic Cloud': 'Anycubic Cloud jest wyłączony: włącz go w Ustawienia > Anycubic Cloud',
     'Anycubic Cloud not reachable (%s)': 'Anycubic Cloud jest nieosiągalny (%s)',
+    "Anycubic Cloud did not accept this sign-in for the printer's live status (code %s). Sign in again under Settings > Anycubic Cloud.": 'Anycubic Cloud nie przyjął tego logowania dla bieżącego stanu drukarki (kod %s). Zaloguj się ponownie w Ustawienia > Anycubic Cloud.',
     'Anycubic Cloud ended this session (the account signed in somewhere else) and Kobra Control could not renew it. Sign in again under Settings > Anycubic Cloud.': 'Anycubic Cloud zakończył tę sesję (konto zalogowało się gdzie indziej), a Kobra Control nie zdołał jej odnowić. Zaloguj się ponownie w Ustawienia > Anycubic Cloud.',
     'Anycubic Cloud refused it (code %s): %s': 'Anycubic Cloud odrzucił to (kod %s): %s',
     'Anycubic Cloud returned no file id for the upload': 'Anycubic Cloud nie zwrócił identyfikatora pliku dla wysyłania',

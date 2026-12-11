@@ -67,9 +67,6 @@ IMAGE_HOSTS = ("cloud-slice-prod.s3.us-east-2.amazonaws.com",)
 # OrcaCubic, Bob-41 and hass-anycubic_cloud). Anycubic can change them, and then every third-party client stops.
 APP_ID, APP_SECRET = "f9b3528877c94d5c9c5af32245db46ef", "0cf75926606049a3937f56b0373b99fb"
 APP_VERSION, DEVICE_TYPE = "2.0.0.3", "pcf"
-# Makes the account session's MQTT client id Kobra Control's own: not Anycubic Slicer Next's (the token alone), which
-# the broker would drop each time one of the two connects (cloudlink.py: one session per account).
-MQTT_KEY = "kobracontrol"
 # The broker's public key: the MQTT password is the token encrypted with it (both references carry the same bytes).
 BROKER_KEY = ("MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEAn2Kpx1AzT2Df1kf1MImTdqCgq5JDGdFTMw/Mx4TN6+oYUQyVUcSs8j+EPFla"
               "Cja7t9nXoNLrfS26PwdDzJEt+wVDCdoWvNxuie+0w2Zk8lpRHn76z+waTONO3OLaneWe0xINNMtAqmuV0w2HSoNmvrLqJ7iO8moNeUO92fHU"
@@ -89,6 +86,8 @@ OAUTH_STATE = re.compile(r"(?:^|[?&#\s])state=([^&#\s]*)")
 TOKEN_FILE = "cloud.json"
 SESSION_ENDED = lazy("Anycubic Cloud ended this session (the account signed in somewhere else) and Kobra Control "
                      "could not renew it. Sign in again under Settings > Anycubic Cloud.")
+BROKER_REFUSED = lazy("Anycubic Cloud did not accept this sign-in for the printer's live status (code %s). Sign in again "
+                      "under Settings > Anycubic Cloud.")
 SIGN_IN_ENDED = lazy("Your Anycubic sign-in has ended. Sign in again under Settings > Anycubic Cloud.")
 INVALID_TOKEN = 10001           # the workbench token was rotated (a sign-in elsewhere): Account.call renews it once
 # At most RENEW_LIMIT automatic renewals in RENEW_WINDOW s. Each renewal is a sign-in that rotates the session of any
@@ -370,12 +369,13 @@ def rsa_encrypt(message, key=None, random=os.urandom):
     return pow(int.from_bytes(em, "big"), e, n).to_bytes(k, "big")
 
 
-def mqtt_login(token, email, key="", encrypt=rsa_encrypt):
-    """(client_id, username, password) for the broker, from the workbench token (Bob-41 mqtt_auth_protocol.md §2).
-    key (MQTT_KEY) makes the client id this app's own: the broker drops a session when another connects with the
-    same id. Same shape as Slicer Next's ("pcf_" + 32 hex); the username's check is signed with it.
-    UNVERIFIED on the live broker that it takes any such id (hass-anycubic_cloud signs another one the same way)."""
-    digest = hashlib.md5((token + ("/" + key if key else "")).encode()).hexdigest()
+def mqtt_login(token, email, encrypt=rsa_encrypt):
+    """(client_id, username, password) for the broker, from the workbench token: exactly Bob-41's formula
+    (mqtt_auth_protocol.md §2, verified on the wire and accepted live), client id "pcf_" + md5(token). The broker
+    decrypts the password and checks the token against that id: any other id (0.29.2-0.30.0 signed md5(token + "/" +
+    printer id)) is refused with CONNACK 5. One session per account (cloudlink.py) needs one id; the token is this
+    app's own (its own loginWithAccessToken), so the id is not Anycubic Slicer Next's."""
+    digest = hashlib.md5(token.encode()).hexdigest()
     password = base64.b64encode(encrypt(token.encode())).decode("ascii")
     client_id = "pcf_" + digest
     check = hashlib.md5((client_id + password + client_id).encode()).hexdigest()
@@ -855,7 +855,7 @@ class Account:
         token = self._data.get("token")
         if not token:
             raise CloudError(tr(NOT_SIGNED_IN), code="signed_out")
-        return mqtt_login(token, self.email, MQTT_KEY)
+        return mqtt_login(token, self.email)
 
     def mqtt_credentials(self, entry):
         """(kobra.Credentials for the broker, MQTT client id) of one printer entry: the account session's login."""
@@ -1144,6 +1144,7 @@ class CloudConnection(connection.Connection):
         self.account, self.printer_id, self.mqtt_host = account, printer_id(host), mqtt_host
         self.cloud_files, self.cloud_uploads = {}, {}   # CloudPrinter._files and _uploads, across reconnects
         self._rest_at = 0.0
+        self._renewed = None   # the token a broker refusal renewed to: refused too, renewing again does not help
         self.camera_report = None   # the printer's last video/report, for the page's cloud camera (cloud_camera.py)
         # Rinkhals' Moonraker at the printer's LAN address (rinkhals.MoonrakerPrinter) while it answers: CloudPrinter
         # sends moves and the fan there, and the view gives its MJPEG camera. lan_for (the service sets it): () -> that
@@ -1276,7 +1277,8 @@ class CloudConnection(connection.Connection):
         for the user when only a new sign-in helps (a broker refusal renews the session once first)."""
         code = getattr(error, "code", None)
         broker = not self.http_failed   # the REST side answered: the printer is online, the broker step failed
-        if broker and code in (4, 5) and self.account._renew_after(token):
+        if broker and code in (4, 5) and token != self._renewed and self.account._renew_after(token):
+            self._renewed = self.account._data.get("token")
             self.log("kobracontrol: Anycubic Cloud session renewed; connecting again")
             self._fresh = True
             self._retry.set()   # at once, with the new session
@@ -1285,7 +1287,7 @@ class CloudConnection(connection.Connection):
         if code in (INVALID_TOKEN, "signed_out") or broker and code in (4, 5):
             self.held = True   # connection._backoff: no timer, a sign-in (service._signed_in) or Retry tries again
             ended = 0 < self.account.expires < time.time()
-            self._fail(tr(SIGN_IN_ENDED if ended else SESSION_ENDED) if code in (4, 5) else str(error), False)
+            self._fail((tr(SIGN_IN_ENDED) if ended else tr(BROKER_REFUSED) % code) if code in (4, 5) else str(error), False)
             return
         # an offline printer or the cloud out of reach is a state; the broker out of reach while the cloud says the
         # printer is online (a firewall on port 8883, say) is said

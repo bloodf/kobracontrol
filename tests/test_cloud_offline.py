@@ -246,6 +246,24 @@ class CloudOffline(unittest.TestCase):
         self.svc.cmd_cloud_sign_in(ACCESS)   # a new sign-in tries again at once
         wait(lambda: conn.connected)
 
+    def test_a_broker_that_refuses_even_a_renewed_sign_in_asks_for_a_new_one_once(self):
+        # Orca Cloud report (Kobra 4 Combo, 0.30.0): CONNACK 5 on every try. One renewal, then a held state that
+        # says "sign in again" once: no retry loop, no repeating message.
+        logs = []
+        self.svc.cloud_connection = lambda host: cloud.CloudConnection(host, self.account, logs.append, tls=lambda: None,
+                                                                       mqtt_host=self.fake.host, mqtt_port=self.fake.mqtt_port)
+        self.fake.connack_code = 5
+        with mock.patch.object(cloud, "mqtt_login", lambda token, email: ("pcf_" + token, self.fake.username, "pw")):
+            conn = self.start()
+            wait(lambda: conn.held)
+            time.sleep(0.5)
+        self.assertLessEqual(len(self.fake.client_ids), 2, "the first token and one renewal, nothing on a timer")
+        self.assertIn("did not accept this sign-in for the printer's live status (code 5). Sign in again", conn.error)
+        self.assertFalse(conn.offline)
+        self.assertEqual(sum("Sign in again" in line for line in logs), 1, "said once")
+        self.assertFalse([m for m in self.published if m.get("type") == "offline" and not m.get("quiet")][1:],
+                         "no repeating alert")
+
     def test_signing_out_ends_the_account_session_cleanly(self):
         conn = self.start()
         wait(lambda: conn.connected)

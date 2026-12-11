@@ -7,7 +7,7 @@ All notable changes are listed here, in the [Keep a Changelog](https://keepachan
 ### Changed
 
 - **A printer that is switched off is no longer an error.** When a printer is off, asleep or out of reach (on the LAN or on Anycubic Cloud), the page says so in one calm line with when it was last seen, and the badge says Offline. No red alert, no countdown, no toast, and nothing comes back after you close it. Kobra Control keeps trying quietly and picks the printer up again when it answers. Things you have to act on (an ended cloud sign-in, another app holding the printer, something else answering at the address) are still said. The Printers tab shows an offline printer as Offline without an error line.
-- **One Anycubic Cloud connection for the whole account.** All your cloud printers now share one MQTT session instead of one each, with its own client id so it no longer knocks Anycubic Slicer Next's off (or the other way round). If Anycubic refuses the login, Kobra Control stops asking until you sign in again or press Retry, and says so once. Network drops are retried with a growing, slightly random delay, so several printers and windows don't all retry at the same moment. When Anycubic's broker reports a printer offline, it shows as offline at once.
+- **One Anycubic Cloud connection for the whole account.** All your cloud printers now share one MQTT session instead of one each. If Anycubic refuses the login, Kobra Control stops asking until you sign in again or press Retry, and says so once. Network drops are retried with a growing, slightly random delay, so several printers and windows don't all retry at the same moment. When Anycubic's broker reports a printer offline, it shows as offline at once.
 
 ### Fixed
 
@@ -16,6 +16,7 @@ All notable changes are listed here, in the [Keep a Changelog](https://keepachan
 - **Cloud camera:** when the printer refuses to start its camera, the page says so at once instead of after 30 seconds, and stopping the camera while it is still joining no longer leaves the video session open.
 - **Cloud session renewal:** a renewal that fails after you signed in again no longer eats into the new sign-in's renewals, and a broker refusal right after a renewal renews the right session.
 - **Settings > Anycubic Cloud:** Add is off when 16 printers are already saved, as in Settings > Printers.
+- **Anycubic Cloud live status refused with MQTT code 5.** Since 0.29.2 Kobra Control logged in to Anycubic's MQTT broker with a client id of its own making (the session token plus the printer id), which the broker can refuse as "not authorized" (CONNACK 5) even though the sign-in itself worked. It now uses the client id Anycubic's own slicer uses, the one confirmed against the live broker. If the broker still refuses a freshly renewed session, the page says once that the sign-in was not accepted and asks you to sign in again, instead of renewing again and again.
 
 ## [0.30.0] - 2026-12-10
 

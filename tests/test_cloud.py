@@ -98,17 +98,17 @@ class Basics(unittest.TestCase):
         self.assertEqual(password, base64.b64encode(b"E" * 256).decode())
         self.assertEqual(username, "user|pcf|a@b.c|" + md5((client_id + password + client_id).encode()).hexdigest())
 
-    def test_the_account_has_one_mqtt_client_id_of_its_own(self):
-        # one session per account (cloudlink.py), with an id that is not Anycubic Slicer Next's (the token alone): the
-        # broker drops a session when another connects with the same id
+    def test_the_mqtt_client_id_is_the_verified_one(self):
+        # Orca Cloud report (Kobra 4 Combo, 0.30.0): CONNACK 5 after the browser sign-in. The broker checks the client
+        # id against the token in the password: "pcf_" + md5(token), Bob-41's formula verified live. 0.29.2-0.30.0
+        # signed md5(token + "/" + printer id) instead. One session per account (cloudlink.py) needs only the one id.
         account = cloud.Account(os.path.join(tempfile.mkdtemp(), "cloud.json"), http=FakeApi())
         self.addCleanup(shutil.rmtree, os.path.dirname(account.store.path))
         account.sign_in(ACCESS)
         with mock.patch.object(cloud, "rsa_encrypt", lambda m: b"E" * 256):
             (a, ida), (_, idb) = (account.mqtt_credentials({"id": i, "key": "k"}) for i in (1, 2))
-            slicer, _, _ = cloud.mqtt_login(account._data["token"], account.email)
         self.assertEqual(ida, idb, "every printer of the account on one session")
-        self.assertNotEqual(ida, slicer, "not Anycubic Slicer Next's id")
+        self.assertEqual(ida, "pcf_" + __import__("hashlib").md5(account._data["token"].encode()).hexdigest())
         self.assertRegex(ida, r"^pcf_[0-9a-f]{32}$", "the shape Anycubic Slicer Next's id has")
         md5 = __import__("hashlib").md5
         self.assertEqual(a.username.rsplit("|", 1)[1], md5((ida + a.password + ida).encode()).hexdigest(), "signed with that id")
@@ -566,8 +566,10 @@ class CloudOpen(unittest.TestCase):
                 mock.patch.object(cloud, "rsa_encrypt", lambda m: b"E" * 256):
             for _ in range(cloud.RENEW_LIMIT + 3):
                 self.assertFalse(conn._open())
-        self.assertEqual(api.paths().count("/v3/public/loginWithAccessToken"), 1 + cloud.RENEW_LIMIT)
-        self.assertTrue(account.expired)
+        # one renewal: the broker refusing the fresh session too (Kobra 4 Combo report, CONNACK 5 every time) is not a
+        # stale token, so renewing again only burns the cap and blames another app; the connection waits for the user
+        self.assertEqual(api.paths().count("/v3/public/loginWithAccessToken"), 1 + 1)
+        self.assertTrue(conn.held)
 
     def test_a_good_first_poll_connects(self):
         conn, inner, opened = self.open_with(lambda inner: None)
