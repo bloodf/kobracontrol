@@ -47,6 +47,8 @@ NOT_SENT = lazy("Nothing was sent: %s")
 CHANGED = lazy("The spool's used weight changed in Spoolman since this use was sent, so Kobra Control can't tell whether "
                "it arrived and won't send it again. Check the spool in Spoolman, then mark it as checked.")
 BUSY = lazy("Another OrcaSlicer window is working on this filament use; nothing was sent.")
+MAX_MOVES = 8      # landing tokens an entry keeps (_shift): more than one save can fail in a row
+BOOK_WAIT = 1.0    # s a booking waits for another window's Try again on the spool; then it is retried later
 RETRY_WAIT = 30.0   # s another window's Try again may take (a Spoolman read and write)
 # s after a call that may have landed before Try again sends it again: Spoolman may still apply a request whose answer
 # was lost (a timeout), and with no idempotency key a resend before then could book it twice.
@@ -245,6 +247,7 @@ class Ledger:
         self.unconfirmed = []     # [{"id", "at", "spool", "grams", "slot", "file", "error", "job", "printer", "spoolman"}]
         self.acknowledged = []    # the same entries plus "acknowledged_at", once the user checked them in Spoolman
         self.seen = {}            # host -> time.monotonic() of the last observation
+        self._landings = []       # [(booking, used weight before it, token)] landed in Spoolman, not saved yet (_shift)
         self.save_error = ""
         self.restore_notice = ""
         self._lost = set()
@@ -281,11 +284,14 @@ class Ledger:
         stays in memory, and is reported). Jobs another window removed or is booking are dropped here too, their
         ids left in self._lost. landed: (booking, used weight before it), a booking that is in Spoolman now: in the
         same write, the marks of other entries for its spool move up (_shift): this Ledger's at once, so they stay
-        moved when the write fails (the booking is in Spoolman), and another window's ones in the merge."""
+        moved when the write fails (the booking is in Spoolman), and another window's ones in the merge, with their rev
+        raised there (_stamped). A landing is applied again on every save until one is written."""
         self._lost = set()
-        self._landed, self._moved = landed, set()
-        self.unconfirmed = self._shift(self.unconfirmed)
+        if landed is not None:   # kept until a save writes it (review r6): a failed one is applied again next time
+            self._landings = self._landings + [(*landed, uuid.uuid4().hex)]
+        self.unconfirmed = self._shift(self.unconfirmed)   # this Ledger's at once; the merge moves the file's copies
         if self.store is None:
+            self._landings = []
             return True
         self._written = self._base
         try:
@@ -293,6 +299,7 @@ class Ledger:
         except OSError as e:
             self.save_error = tr("can't save the print ledger (%s); pending prints won't survive a restart") % e
             return False
+        self._landings = []
         self._base = self._written
         self.save_error = ""
         return True
@@ -331,31 +338,35 @@ class Ledger:
         foreign = [j for j in foreign if id(j) in keep]
         mine = list(self.jobs.values())
         jobs = foreign[max(0, len(foreign) + len(mine) - MAX_JOBS):] + mine
-        self.unconfirmed, unconfirmed = map(self._shift, self._merged(old, "unconfirmed", self.unconfirmed,
-                                                                      disk_unconfirmed, MAX_UNCONFIRMED))
+        self.unconfirmed, unconfirmed = (self._stamped(e, disk_unconfirmed) for e in self._merged(
+            old, "unconfirmed", self.unconfirmed, disk_unconfirmed, MAX_UNCONFIRMED))
         self.acknowledged, acknowledged = self._merged(old, "acknowledged", self.acknowledged, disk_acknowledged,
                                                        MAX_ACKNOWLEDGED)
         self._written = self._ids(jobs, unconfirmed, acknowledged)
         return jobs, unconfirmed, acknowledged
 
     def _shift(self, entries):
-        """`entries` with the marks moved for the booking that landed in this save (review r4 C3, r5): another
-        entry for the same spool marked at the weight that booking started from would read its rise as its own
-        landing, so its mark moves up by the booking's grams. Each entry once per landing (self._moved: those moved)."""
-        if self._landed is None:
-            return entries
-        booking, before = self._landed
+        """`entries` with the marks moved for the bookings that landed and are not saved yet (review r4 C3, r5, r6):
+        another entry for the same spool marked at the weight a booking started from would read its rise as its own
+        landing, so its mark moves up by the booking's grams. Each entry once per landing, whichever copy (this
+        Ledger's or the file's): the landing's token is kept in the entry ("moves")."""
+        for booking, before, token in self._landings:
+            def same(u):
+                return (token not in (u.get("moves") or ()) and u.get("id") != booking["id"]
+                        and u.get("spool") == booking["spool"] and u.get("spoolman") == booking["spoolman"]
+                        and u.get("used_before") is not None and abs(u["used_before"] - before) <= LANDED)
+            entries = [{**u, "used_before": round(u["used_before"] + float(booking["grams"]), 2),
+                        "moves": ((u.get("moves") or [])[-(MAX_MOVES - 1):]) + [token]} if same(u) else u
+                       for u in entries]
+        return entries
 
-        def same(u):
-            return (id(u) not in self._moved and u.get("id") != booking["id"] and u.get("spool") == booking["spool"]
-                    and u.get("spoolman") == booking["spoolman"] and u.get("used_before") is not None
-                    and abs(u["used_before"] - before) <= LANDED)
-
-        def moved(u):
-            new = {**u, "used_before": round(u["used_before"] + float(booking["grams"]), 2), "rev": u.get("rev", 0) + 1}
-            self._moved.add(id(new))
-            return new
-        return [moved(u) if same(u) else u for u in entries]
+    def _stamped(self, entries, disk):
+        """`entries` moved (_shift), and those a landing not saved yet moved with a rev above the file's copy: another
+        window's older copy then never overwrites the move, and a newer one there (a Try again's mark) was taken and
+        moved instead of tied with (review r6)."""
+        tokens, revs = {t for *_, t in self._landings}, {u["id"]: u.get("rev", 0) for u in disk}
+        return [{**u, "rev": max(u.get("rev", 0), revs.get(u.get("id"), 0)) + 1}
+                if tokens.intersection(u.get("moves") or ()) else u for u in self._shift(entries)]
 
     def _merged(self, old, kind, mine, disk, cap):
         """(this Ledger's entries still valid, entries to write) for the unconfirmed or acknowledged list."""
@@ -781,38 +792,60 @@ class UsageMixin:
                     job.per_slot.pop(slot)
                 unlinked.append("S%d" % (slot + 1))
                 continue
-            if not self.ledger.begin_use(job, slot, grams):
-                if not job.unsaved:   # saved, but another window removed or took the job: it books the rest
-                    self.log("kobracontrol: %s is booked by another OrcaSlicer window" % job.path)
-                    break
-                self.ledger.retry_later(job)   # nothing sent for this slot; try again once the file can be saved
-                self._job_notice(job, tr("Spoolman usage for %s waits: %s.") % (job.path, job.unsaved))
+            # review r6: a Try again never reads the spool's weight between this read, send and save (else it takes this
+            # booking's rise for its own landing)
+            held = contextlib.ExitStack()
+            try:   # short: this is the status thread; a booking that can't have it now is simply retried later
+                held.enter_context(self._spool_lock(BOOK_WAIT))
+            except filelock.Busy as e:   # another window's Try again kept it (or no lock file): nothing sent
+                self.log("kobracontrol: booking %s waits: %s" % (job.path, e))
+                self.ledger.retry_later(job)
+                if not getattr(job, "retry_noted", False):
+                    job.retry_noted = True
+                    self._job_notice(job, tr("Spoolman usage for %s waits for a retry: %s") % (job.path, tr(BUSY)))
+                break
+            with held:
+                step = self._book_slot(job, client, slot, grams, sid)
+            if step == "stop":
                 return
-            before = _used(client, sid)   # the mark a Try again compares with (cmd_usage_retry)
-            try:
-                client.use_weight(sid, grams)
-            except (sm.SpoolmanError, OSError, ValueError) as e:
-                self.log("kobracontrol: Spoolman use of spool %d for %s failed: %r" % (sid, job.path, e))
-                why = sm.user_reason(e)
-                silent = no_answer(e)
-                self.ledger.end_use(job, slot, False, why, before, getattr(e, "maybe_applied", True), silent)
-                if silent:
-                    self._job_notice(job, tr("Spoolman did not answer about %s g from S%d: %s. Kobra Control can't tell "
-                                             "whether it was recorded and won't send it again: check the spool in Spoolman, "
-                                             "then mark it as checked under Filament use.") % (round(grams, 2), slot + 1, why))
-                else:
-                    self._job_notice(job, tr("Spoolman may not have recorded %s g from S%d: %s. Kobra Control won't send it again "
-                                 "by itself: use Try again under Filament use, which checks Spoolman first, or check the "
-                                 "spool in Spoolman.") % (round(grams, 2), slot + 1, why))
-                if job.per_slot:
-                    self.ledger.retry_later(job)
-                return
-            self.ledger.end_use(job, slot, True, used_before=before)
+            if step == "rest":
+                break
             booked.append(slot)
         if booked:
             self._job_notice(job, tr("Spoolman updated with this print's filament use"))
         if unlinked:
             self._job_notice(job, tr("No Spoolman spool was linked to %s; that filament use was not recorded.") % ", ".join(unlinked))
+
+    def _book_slot(self, job, client, slot, grams, sid):
+        """One slot of _book, under _spool_lock: None booked, "rest" another window books the rest, "stop" stopped."""
+        if not self.ledger.begin_use(job, slot, grams):
+            if not job.unsaved:   # saved, but another window removed or took the job: it books the rest
+                self.log("kobracontrol: %s is booked by another OrcaSlicer window" % job.path)
+                return "rest"
+            self.ledger.retry_later(job)   # nothing sent for this slot; try again once the file can be saved
+            self._job_notice(job, tr("Spoolman usage for %s waits: %s.") % (job.path, job.unsaved))
+            return "stop"
+        before = _used(client, sid)   # the mark a Try again compares with (cmd_usage_retry)
+        try:
+            client.use_weight(sid, grams)
+        except (sm.SpoolmanError, OSError, ValueError) as e:
+            self.log("kobracontrol: Spoolman use of spool %d for %s failed: %r" % (sid, job.path, e))
+            why = sm.user_reason(e)
+            silent = no_answer(e)
+            self.ledger.end_use(job, slot, False, why, before, getattr(e, "maybe_applied", True), silent)
+            if silent:
+                self._job_notice(job, tr("Spoolman did not answer about %s g from S%d: %s. Kobra Control can't tell "
+                                         "whether it was recorded and won't send it again: check the spool in Spoolman, "
+                                         "then mark it as checked under Filament use.") % (round(grams, 2), slot + 1, why))
+            else:
+                self._job_notice(job, tr("Spoolman may not have recorded %s g from S%d: %s. Kobra Control won't send it again "
+                             "by itself: use Try again under Filament use, which checks Spoolman first, or check the "
+                             "spool in Spoolman.") % (round(grams, 2), slot + 1, why))
+            if job.per_slot:
+                self.ledger.retry_later(job)
+            return "stop"
+        self.ledger.end_use(job, slot, True, used_before=before)
+        return None
 
     def _share_print(self, job, bindings):
         """Hand the finished print to Spooler's print history (peers.SpoolerLink.note_print). Called on the first
@@ -845,12 +878,17 @@ class UsageMixin:
         with self._one_at_a_time():
             return self._retry(str(id))
 
+    def _spool_lock(self, wait=None):
+        """Try again, "I checked it" and each booked slot: one at a time across OrcaSlicer windows. Raises filelock.Busy.
+        ponytail: one lock for every spool; per server/spool lock files if bookings ever queue behind it."""
+        store = self.ledger.store
+        return filelock.locked(store.path + ".retry", wait=RETRY_WAIT if wait is None else wait) if store \
+            else contextlib.nullcontext()
+
     @contextlib.contextmanager
     def _one_at_a_time(self):
-        """Try again and "I checked it" on the ledger's entries: one at a time across OrcaSlicer windows."""
-        store = self.ledger.store
         try:
-            with filelock.locked(store.path + ".retry", wait=RETRY_WAIT) if store else contextlib.nullcontext():
+            with self._spool_lock():
                 yield
         except filelock.Busy:
             raise ValueError(tr(BUSY)) from None

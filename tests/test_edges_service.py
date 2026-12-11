@@ -1110,6 +1110,42 @@ class ServiceSpoolman(unittest.TestCase):
                 self.assertEqual(self.svc.spools, b_list)
                 self.assertNotEqual((self.svc._spool_cache or {}).get("spools"), b_list)
 
+    def test_a_bind_or_unbind_begun_before_a_server_change_sends_nothing(self):
+        """Review r6 (AGY): Settings saved server B (same printer, same generation) while a bind on server A connected,
+        or before an unbind took the lock; it then read B's links, wrote A's spool id into them and unlinked B's spool
+        id on server A."""
+        new = service.Target(self.conn.host, spoolman_url="http://b.invalid")
+        new.spooler_origin, new.spooler_books = self.svc._spooler_origin, self.svc._spooler_books
+        b_list = [sm.spool_view(raw_spool(99, location="Anycubic Kobra X S1", name="B"))]
+
+        def switch():
+            with self.svc.lock:   # Settings > Spoolman saved meanwhile, and B's list read
+                self.svc.target, self.svc.spools, self.svc.bindings = new, list(b_list), {0: 99}
+        real_sm, real_ctx = self.svc._spoolman, self.svc._ctx
+
+        def spoolman(target):
+            out = real_sm(target)
+            switch()
+            return out
+
+        def ctx():
+            out = real_ctx()
+            switch()
+            return out
+        for name, hook, call in (("bind", ("_spoolman", spoolman), lambda: self.svc.cmd_bind(0, 5)),
+                                 ("unbind", ("_ctx", ctx), lambda: self.svc.cmd_unbind(0))):
+            with self.subTest(name):
+                self.target = attach(self.svc, self.conn, spoolman_url="http://a.invalid")
+                FakeSm.calls = []
+                self.svc.spools = [sm.spool_view(raw_spool(5)), sm.spool_view(raw_spool(7, location="Anycubic Kobra X S1"))]
+                self.svc.bindings = {0: 7}
+                with mock.patch.object(self.svc, hook[0], hook[1]), self.bound():
+                    with self.assertRaises(kobra.KobraError):
+                        call()
+                self.assertEqual(FakeSm.calls, [])
+                self.assertEqual(self.svc.bindings, {0: 99})
+                self.assertEqual(self.svc._binds, 0)
+
     def test_list_read_during_a_bind_keeps_the_binds_links(self):
         FakeSm.spools_data = [raw_spool(1, location="Anycubic Kobra X S3")]
         self.svc.bindings = {0: 9}
@@ -1167,8 +1203,16 @@ class ServiceSpoolman(unittest.TestCase):
         with self.bound():
             self.svc.cmd_spools()
         self.svc.bindings = {3: 7}
-        FakeSm.fail = "set_location"
-        with self.bound(gen=self.svc.generation - 1):
+        with self.bound(gen=self.svc.generation - 1):   # review r6: begun for an older selection, nothing is sent
+            with self.assertRaises(kobra.KobraError):
+                self.svc.cmd_bind(0, 2)
+        self.assertEqual((FakeSm.calls, self.svc.bindings, self.svc._binds), ([], {3: 7}, 0))
+
+        def set_location(this, sid, loc):   # the selection changes while Spoolman answers, then it refuses
+            self.svc.generation += 1
+            self.svc.bindings = {3: 7}
+            raise sm.SpoolmanError("Spoolman said HTTP 500", "rejected")
+        with mock.patch.object(FakeSm, "set_location", set_location), self.bound():
             with self.assertRaises(sm.SpoolmanError):
                 self.svc.cmd_bind(0, 2)
         self.assertEqual(self.svc.bindings, {3: 7})
@@ -1189,11 +1233,19 @@ class ServiceSpoolman(unittest.TestCase):
 
     def test_failed_unbind_for_an_older_selection_does_not_restore(self):
         self.svc.bindings = {0: 5}
-        FakeSm.fail = "set_location"
-        with self.bound(gen=self.svc.generation - 1):
+        with self.bound(gen=self.svc.generation - 1):   # review r6: begun for an older selection, nothing is sent
+            with self.assertRaises(kobra.KobraError):
+                self.svc.cmd_unbind(0)
+        self.assertEqual((FakeSm.calls, self.svc.bindings, self.svc._binds), ([], {0: 5}, 0))
+
+        def set_location(this, sid, loc):   # the selection changes while Spoolman answers, then it refuses
+            self.svc.generation += 1
+            self.svc.bindings = {1: 8}
+            raise sm.SpoolmanError("Spoolman said HTTP 500", "rejected")
+        with mock.patch.object(FakeSm, "set_location", set_location), self.bound():
             with self.assertRaises(sm.SpoolmanError):
                 self.svc.cmd_unbind(0)
-        self.assertEqual(self.svc.bindings, {0: 5})   # never taken away optimistically either
+        self.assertEqual(self.svc.bindings, {1: 8})   # the new selection's links, the old one's not put back
         self.assertEqual(self.svc._binds, 0)
 
 

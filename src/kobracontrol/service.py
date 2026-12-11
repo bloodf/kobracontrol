@@ -1754,12 +1754,13 @@ class Service(LocatingMixin, FilesMixin, JobsMixin, StockMixin, UsageMixin, Clou
             raise ValueError(tr("the spool was not found in Spoolman"))
         smc = self._spoolman(target)
         with self.lock:   # every other spool on this slot, the model-name form Spooler may have written included
+            if not self._same_list(gen, target):   # review r6: another server's list and links since; nothing is sent
+                raise kobra.KobraError(tr(STALE))
             previous = {s["id"] for s in self.spools if not s.get("archived") and sm.location_score(s.get("location"), target.name, slot,
                                                                                                    target.others)}
             previous.add(self.bindings.get(slot))
-            was, current = dict(self.bindings), gen is None or gen == self.generation
-            if current:   # optimistic: the page's next status already shows the link; undone below when Spoolman refuses
-                self.bindings = {**{g: s for g, s in self.bindings.items() if s != spool_id and g != slot}, slot: spool_id}
+            was = dict(self.bindings)   # optimistic: the page's next status already shows the link; undone when refused
+            self.bindings = {**{g: s for g, s in self.bindings.items() if s != spool_id and g != slot}, slot: spool_id}
             self._binds += 1
         others = sorted(p for p in previous if p and p != spool_id)
         try:
@@ -1768,7 +1769,7 @@ class Service(LocatingMixin, FilesMixin, JobsMixin, StockMixin, UsageMixin, Clou
                 smc.set_location(other, "")
         except BaseException:
             with self.lock:
-                if current and self._same_list(gen, target):
+                if self._same_list(gen, target):
                     self.bindings = _undo_bind(self.bindings, was, slot, spool_id)
             raise
         finally:
@@ -1790,9 +1791,10 @@ class Service(LocatingMixin, FilesMixin, JobsMixin, StockMixin, UsageMixin, Clou
     def cmd_unbind(self, slot):
         gen, _, target = self._ctx()
         with self.lock:
+            if not self._same_list(gen, target):   # as in cmd_bind: never another server's spool id
+                raise kobra.KobraError(tr(STALE))
             sid = self.bindings.get(slot)
-            current = gen is None or gen == self.generation
-            if sid and current:   # optimistic, as in cmd_bind
+            if sid:   # optimistic, as in cmd_bind
                 self.bindings = {g: s for g, s in self.bindings.items() if g != slot}
             self._binds += 1
         try:
@@ -1800,7 +1802,7 @@ class Service(LocatingMixin, FilesMixin, JobsMixin, StockMixin, UsageMixin, Clou
                 self._spoolman(target).set_location(sid, "")
         except BaseException:
             with self.lock:
-                if sid and current and self._same_list(gen, target):
+                if sid and self._same_list(gen, target):
                     self.bindings = {**self.bindings, slot: sid}
             raise
         finally:
