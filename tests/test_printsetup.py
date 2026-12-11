@@ -194,6 +194,24 @@ class Plate(unittest.TestCase):
         told = ps.job_filaments([5, -1], [{"colour": "#FF0000FF", "type": "PLA+"}], plate)
         self.assertEqual(told, [{"index": 0, "colour": "#FF0000", "type": "PLA+", "family": "PLA", "material": "PLA+", "grams": 2.5}])
 
+    def test_a_file_on_the_printer(self):
+        """Kobra print setup for a file already on the printer: its filaments from the printer's file details, else
+        (Anycubic Cloud has none) one per tool the loaded slots print, each starting on its own slot."""
+        details = {"info": {"estimated_s": 600, "filament_g": 4.5},
+                   "materials": [{"paint_index": 0, "material": "PLA", "colour": "#00FF00", "grams": 1.5},
+                                 {"paint_index": 1, "material": "PETG", "colour": "#0000FF", "grams": 3.0}]}
+        plate = ps.printer_file_plate(details, SLOTS, MODE)
+        self.assertEqual((plate["seconds"], plate["grams"]), (600, 4.5))
+        self.assertEqual(plate["filaments"], {0: {"type": "PLA", "colour": "#00FF00", "grams": 1.5},
+                                              1: {"type": "PETG", "colour": "#0000FF", "grams": 3.0}})
+        fils = ps.job_filaments([], [], plate)
+        self.assertEqual(ps.auto_match(fils, SLOTS, MODE), {0: T[3], 1: T[1]})
+        cloud = ps.printer_file_plate({}, SLOTS, MODE)
+        self.assertEqual({i: f["colour"] for i, f in cloud["filaments"].items()},
+                         {0: "#FF0000", 1: "#0000FF", 2: "#00FF00", 3: "#00FF00"})   # tool 2: no slot 2, the top one
+        fils = ps.job_filaments([], [], cloud)
+        self.assertEqual(ps.auto_match(fils, SLOTS, MODE), {0: T[0], 1: T[1], 2: T[3], 3: T[3]})
+
     def test_unreadable_or_plain_gcode(self):
         path = os.path.join(tempfile.mkdtemp(), "a.gcode")
         with open(path, "w") as f:

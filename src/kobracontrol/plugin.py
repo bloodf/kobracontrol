@@ -17,6 +17,7 @@ import orca
 import ace
 import bambu
 import bridge
+import carryover
 import certs
 import cloud
 import diagnostics
@@ -2227,7 +2228,9 @@ def _parse_json(text, default):
 def job_filaments(params):
     """(tray ids, [{"colour", "type"}]) from PrintParams.ams_mapping / ams_mapping_info (SelectMachine.cpp
     get_ams_mapping_result: one entry per project filament). A filament on the external spool is -1 in ams_mapping
-    and {"ams_id": 255} in ams_mapping2: it comes back as bambu.VIRTUAL_TRAY (KobraAgent._external_trays)."""
+    and {"ams_id": 255} in ams_mapping2: it comes back as bambu.VIRTUAL_TRAY (KobraAgent._external_trays). Several
+    filaments on it are no choice (-1 each): OrcaSlicer's dialog offers only "Ext" when it can't map the printer's
+    slots, and one spool can't print them all (Kobra print setup then starts from its own colour match)."""
     trays = [int(t) if isinstance(t, (int, float)) and not isinstance(t, bool) else -1
              for t in _parse_json(getattr(params, "ams_mapping", ""), [])]
     v1 = _parse_json(getattr(params, "ams_mapping2", ""), [])
@@ -2235,6 +2238,8 @@ def job_filaments(params):
         item = v1[i] if i < len(v1) and isinstance(v1[i], dict) else {}
         if t < 0 and item.get("ams_id") == bambu.VIRTUAL_TRAY:
             trays[i] = bambu.VIRTUAL_TRAY
+    if trays.count(bambu.VIRTUAL_TRAY) > 1:   # one external spool can't print several filaments: no choice made
+        trays = [-1 if t == bambu.VIRTUAL_TRAY else t for t in trays]
     info = _parse_json(getattr(params, "ams_mapping_info", ""), [])
     filaments = []
     for i in range(len(trays)):
@@ -2985,15 +2990,50 @@ class KobraAgent(pa.PrinterAgentBase):
         return bambu.UNSUPPORTED   # cloud printing: Kobra Control drives the printer over the LAN only
 
     def start_sdcard_print(self, params, update_fn, cancel_fn):
+        """A file already on the printer (OrcaSlicer's file manager). With "Show print setup before sending" on, Kobra
+        print setup asks which slot each filament prints from, as for Print; else the loaded slots, as before."""
         sync_language()
         name = os.path.basename(clean(getattr(params, "dst_file", "")) or clean(params.filename))
+        host = self._job_host(params)
+        trays, filaments = job_filaments(params)
+        trays = self._external_trays(host, trays)
+        task = job_task(params, get_store().effective())
+        choice = None
+        if get_store().effective()["print_dialog"]:
+            try:
+                if update_fn:
+                    update_fn(STAGE_CREATE, 0, tr("Choose the slots and options in the Kobra Control window..."))
+                choice = ask_print(name, getattr(params, "plate_index", 1), self._file_plate(host, name), host, trays,
+                                   filaments, task, cancel_fn)
+            except printsetup.Cancelled:
+                return ERR_CANCELED
+            except Exception as e:
+                return self._fail(update_fn, ERR_LP_PUBLISH, e)
+            trays, filaments, task, host = choice["trays"], choice["filaments"], choice["task"], choice["host"]
+        chosen = {"trays": trays, "filaments": filaments} if choice else {}   # without it, the loaded slots as before
         try:
-            service().call(self._job_host(params), "file_print", name=name, **job_task(params, get_store().effective()))
+            service().call(host, "file_print", name=name, **chosen, **task)
         except Exception as e:
             return self._fail(update_fn, ERR_LP_PUBLISH, e)
+        if choice:
+            try:
+                choice["remember"]()
+            except Exception as e:   # the print runs; only the remembered options are lost
+                log("print setup: options not remembered (%s)" % e)
         if update_fn:
             update_fn(STAGE_FINISHED, 100, tr("Print started"))
         return OK
+
+    @staticmethod
+    def _file_plate(host, name):
+        """printsetup.printer_file_plate for a file on the printer: its file details when the printer has them."""
+        try:
+            details = service().call(host, "file_details", name=name)
+        except Exception as e:   # no details (a file only listed, a refused read): the slots' tools are offered
+            log("file details of %s not read (%s)" % (name, e))
+            details = {}
+        data, _ = service().print_snapshot(host)
+        return printsetup.printer_file_plate(details, data["slots"], data["mode"])
 
     # no binding or certificates on this printer -------------------------------------------------------------
     def check_cert(self): return OK
@@ -3134,7 +3174,13 @@ class KobraControl(orca.base):
         except TypeError:   # OrcaSlicer 2.5: no such permission; Sync to project sets the presets only
             orca.request_permissions(**grants)
         # From here on the mesh and the guide may write: joined with this window's LAN printers, the guide opened once
-        # after a new install (needs_setup).
+        # after a new install (needs_setup). A new storage folder first takes an earlier install's saved printers
+        # (written only now; their addresses were not in the load-time request, so OrcaSlicer asks on first contact).
+        if _fresh:
+            try:
+                _fresh = not carryover.recover(folder, log)
+            except OSError as e:
+                log("settings of an earlier install not carried over (%s)" % e)
         _mesh.ready()
         _mesh.join(caps={"printers": {"v": 1, "family": "kobra-lan"}}, page={"kind": "tab"},
                    wizard={"done": bool(_guide and _guide.state().get("done")), "version": guide.VERSION})

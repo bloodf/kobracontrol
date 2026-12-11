@@ -224,12 +224,7 @@ class JobsMixin:
             loaded, _ = ace.select_loaded_slots_for_print(data["slots"], data["mode"])
             mapping = ace.build_auto_ams_box_mapping(loaded, data["mode"])
             return mapping, ace.auto_mapping_slots(loaded)
-        printsetup.refuse_other_material(trays, list(filaments or []), data["slots"], data["mode"])
-        mapping, problems = ace.mapping_from_trays(trays, list(filaments or []), data["slots"], data["mode"])
-        if problems:
-            raise kobra.KobraError("; ".join(problems) + tr("; nothing was sent"))
-        used = {i: ace.slot_for_tray(t, data["slots"])["global_index"] for i, t in enumerate(trays) if t >= 0}
-        return mapping, used
+        return printsetup.chosen_mapping(trays, list(filaments or []), data["slots"], data["mode"])
 
     def _remember(self, host, filename, used, weights, options=None):
         filaments = [{"index": i, "weight": g} for i, g in weights.items() if g]

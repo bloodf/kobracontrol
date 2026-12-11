@@ -1789,6 +1789,14 @@ class Features(Base):
         task = wait(lambda: self.sent("print", "start"))[0]["data"]["task_settings"]
         self.assertEqual((task["auto_leveling"], task["vibration_compensation"]), (0, 1))
 
+    def test_file_print_uses_the_chosen_slots(self):
+        """Orca Cloud comment 5726fb87: a file already on the printer printed from the loaded slots in order, with no
+        say in which slot each filament takes. The slots chosen in Kobra print setup now go with it."""
+        self.fake.reply("file", "listLocal", {"records": [{"filename": "a.gcode", "size": 1, "timestamp": 1}]}, code=200)
+        self.run_cmd("file_print", name="a.gcode", trays=[3, 0], filaments=[{"colour": "#00FF00", "type": ""},
+                                                                          {"colour": "#FF0000", "type": ""}])
+        self.assertEqual(start_mapping(self), [3, 0])
+
     def test_file_print_flow_calibration_and_timelapse(self):
         self.fake.reply("file", "listLocal", {"records": [{"filename": "a.gcode", "size": 1, "timestamp": 1}]}, code=200)
         self.conn.state._v["features"] = {"flow_calibration_support": True, "camera_timelapse_support": False}

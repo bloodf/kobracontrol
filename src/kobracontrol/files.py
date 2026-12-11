@@ -12,6 +12,7 @@ import threading
 
 import ace
 import kobra
+import printsetup
 import profiles
 from i18n import tr
 
@@ -232,7 +233,7 @@ class FilesMixin:
                 **plan(details, view["slots"], view["mode"], view.get("model") or "", view.get("mode_id") or "20030")}
 
     def cmd_file_print(self, name, auto_leveling=False, vibration_compensation=False, flow_calibration=False,
-                       timelapse=False, place="", pending=False):
+                       timelapse=False, place="", pending=False, trays=None, filaments=None):
         """pending: the bridge's pending print (cmd_bridge_start), whose Anycubic Cloud upload is temporary; any other
         print starts the file listed under that name, never a temporary upload left from a cancelled print."""
         self._require_idle()
@@ -241,6 +242,10 @@ class FilesMixin:
         view = self._view()
         loaded, _ = ace.select_loaded_slots_for_print(view["slots"], view["mode"])
         mapping = ace.build_auto_ams_box_mapping(loaded, view["mode"])   # as Kobralink and KX-Bridge do
+        # Kobra print setup's choice (start_sdcard_print), when one was made; anything but a tray id is no choice
+        chosen = [t if isinstance(t, int) and not isinstance(t, bool) else -1 for t in trays or []]
+        if any(t >= 0 for t in chosen):
+            mapping, _ = printsetup.chosen_mapping(chosen, list(filaments or []), view["slots"], view["mode"])
         uploaded = getattr(printer, "uploaded", None)   # Anycubic Cloud's temporary upload: not in the storage list
         cloud = uploaded is not None and where.get("place", "cloud") == "cloud"
         listed = [{"filename": name}] if pending and cloud and uploaded(name) else printer.list_files(**where)

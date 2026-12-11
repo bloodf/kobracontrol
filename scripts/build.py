@@ -20,7 +20,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 SRC = ROOT / "src" / "kobracontrol"
-MODULES = ("filmatch", "projectsync", "pagehost", "mesh", "wizard", "lang_pt_br", "lang_es", "lang_de", "lang_zh_cn", "lang_pl", "lang_ru", "i18n", "filelock", "profiles", "aes", "mqtt", "certs", "kobra", "cloudlink", "locate", "guide", "modelid", "ace", "bambu", "fmp4", "camera", "spoolman", "copies", "requirements", "printsetup", "settings", "spooler_bridge", "peers", "usage", "files", "holder", "stockview", "rinkhals", "connection", "gcode_check", "bridge", "jobs", "locating", "cloud", "cloud_camera", "checkup", "diagnostics", "gconsole", "service", "fleet")  # dependency order
+MODULES = ("filmatch", "projectsync", "pagehost", "mesh", "wizard", "lang_pt_br", "lang_es", "lang_de", "lang_zh_cn", "lang_pl", "lang_ru", "i18n", "filelock", "profiles", "aes", "mqtt", "certs", "kobra", "cloudlink", "locate", "guide", "modelid", "ace", "bambu", "fmp4", "camera", "spoolman", "copies", "requirements", "printsetup", "settings", "carryover", "spooler_bridge", "peers", "usage", "files", "holder", "stockview", "rinkhals", "connection", "gcode_check", "bridge", "jobs", "locating", "cloud", "cloud_camera", "checkup", "diagnostics", "gconsole", "service", "fleet")  # dependency order
 
 # WebView2 (OrcaSlicer on Windows) takes at most 2 MiB of base64 = 1,572,864 bytes of page; keep 10% for the boot data
 PAGE_MAX = int(1_572_864 * 0.9)
