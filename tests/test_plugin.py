@@ -512,6 +512,23 @@ class StorageRefusedAtRegister(unittest.TestCase):
         self.assertEqual(plugin._mesh.root, self.data)
         self.assertFalse(os.path.exists(os.path.join(folder, "settings.json")))   # nothing written before a save
 
+    def test_a_new_install_key_keeps_the_saved_printers(self):
+        """Orca Cloud comment 56708fd0: printers re-added after every update. A wheel saved under another file name
+        gets a new storage folder; it takes the earlier install's settings at load, and is no new install."""
+        self._install(["kobracontrol_any.whl"], ["kobracontrol_any"])   # saved a printer and the bridge
+        old = os.path.join(self.data, "orca_plugins", "plugin_data", "kobracontrol_any")
+        open(os.path.join(old, "kobracontrol-icon.png"), "wb").close()
+        package = os.path.join(self.data, "orca_plugins", "kobracontrol_any (1).whl", "__whl_extracted__",
+                               "kobracontrol", "kobracontrol", "plugin.py")
+        folder = os.path.join(self.data, "orca_plugins", "plugin_data", "kobracontrol_any (1)")
+        saved = (plugin._fresh, plugin._mesh)
+        self.addCleanup(lambda: (setattr(plugin, "_fresh", saved[0]), setattr(plugin, "_mesh", saved[1])))
+        self.addCleanup(plugin.leave_mesh)
+        self._register(package)
+        self.assertFalse(plugin._fresh)
+        self.assertTrue(os.path.exists(os.path.join(folder, "settings.json")))
+        self.assertTrue(plugin.get_store().effective()["bridge_enabled"])
+
     def test_no_folder_known_still_loads(self):
         network = self._register(os.path.join(self.data, "elsewhere", "kobracontrol", "plugin.py"))
         self.assertEqual(network, ["http://239.255.255.250"])

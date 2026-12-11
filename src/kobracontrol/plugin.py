@@ -17,6 +17,7 @@ import orca
 import ace
 import bambu
 import bridge
+import carryover
 import certs
 import cloud
 import diagnostics
@@ -3134,7 +3135,12 @@ class KobraControl(orca.base):
         except TypeError:   # OrcaSlicer 2.5: no such permission; Sync to project sets the presets only
             orca.request_permissions(**grants)
         # From here on the mesh and the guide may write: joined with this window's LAN printers, the guide opened once
-        # after a new install (needs_setup).
+        # after a new install (needs_setup). A new storage folder first takes an earlier install's saved printers.
+        if _fresh:
+            try:
+                _fresh = not carryover.recover(folder, log)
+            except OSError as e:
+                log("settings of an earlier install not carried over (%s)" % e)
         _mesh.ready()
         _mesh.join(caps={"printers": {"v": 1, "family": "kobra-lan"}}, page={"kind": "tab"},
                    wizard={"done": bool(_guide and _guide.state().get("done")), "version": guide.VERSION})
