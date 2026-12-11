@@ -183,6 +183,10 @@ class _Session:
             self.fake.subscriptions.append(topic.decode())
             self.subscribed = True
             self.send(_packet(0x90, body[:2] + bytes([self.fake.suback_code])))
+        elif ptype == 10:  # UNSUBSCRIBE
+            topic, _ = _take_str(body, 2)
+            self.fake.unsubscriptions.append(topic.decode())
+            self.send(_packet(0xB0, body[:2]))
         elif ptype == 3:
             topic, i = _take_str(body, 0)
             if (flags >> 1) & 3:
@@ -213,6 +217,7 @@ class FakeKobra:
         self.send_ack, self.ack_only, self.echo_msgid = True, False, False
         self.replies, self.requests, self.uploads, self.ctrl_calls = {}, [], [], []
         self.client_ids, self.subscriptions, self.disconnects, self.pings = [], [], 0, 0
+        self.unsubscriptions = []
         self._sessions, self._cond = [], threading.Condition()
 
     # lifecycle -----------------------------------------------------------------------------

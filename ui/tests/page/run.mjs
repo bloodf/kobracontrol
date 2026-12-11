@@ -1552,6 +1552,36 @@ test('cannot connect: statuses of a disconnected printer keep one steady error a
   eq(last('hello').retry, false, 'not a Retry');
 `);
 
+test('offline: a printer that is switched off is a calm state, no alert or toast, and comes back silently', `
+  await until(() => last('hello'));
+  const seen = Date.now() / 1000 - 300;
+  await fail(last('hello'), 'Bench Kobra is offline on Anycubic Cloud', {offline: true, last_seen: seen});
+  eq(text(byTest('link')), 'Offline', 'the badge says it');
+  const line = () => text(byTest('asleep'));
+  assert(line().includes('is offline') && line().includes('Last seen 5 min ago'), 'one calm line with when it was last seen: ' + line());
+  eq(alerts(), '', 'no alert');
+  eq(toasts(), '', 'no toast');
+  assert(!byTest('retry-in'), 'no countdown');
+  assert(btn('Try now', byTest('asleep')) && btn('Connection settings', byTest('asleep')), 'trying now and the settings stay one click away');
+  for (let i = 0; i < 5; i++) {   // the plugin publishes a status and an offline message every second while it is off
+    await post({type: 'status', data: VIEW({connected: false, state: 'offline'})});
+    await post({type: 'offline', error: 'Bench Kobra is offline on Anycubic Cloud', quiet: true, last_seen: seen, retry_at: Date.now() / 1000 + 30});
+  }
+  eq(alerts(), '', 'still no alert');
+  eq(toasts(), '', 'still no toast');
+  assert(text(q('#kc-why')).includes('is offline'), 'the controls still point at the reason');
+  await post({type: 'status', data: VIEW()});
+  await until(() => sent().filter(m => m.type === 'hello').length === 2, 'back: says hello');
+  await reply(last('hello'), {address: 'x', printer: 'Bench Kobra', generation: 2});
+  await post({type: 'status', data: VIEW()});
+  await until(() => !byTest('asleep'), 'the line goes');
+  eq(toasts(), '', 'coming back says nothing either');
+  await post({type: 'offline', error: 'connection to the printer lost (closed); reconnecting', quiet: true});
+  eq(alerts(), '', 'a drop after a long session is the same calm state');
+  await post({type: 'offline', error: 'Anycubic Cloud ended this session', quiet: false});
+  assert(text(byTest('target-banner')).includes('ended this session'), 'what the user must act on is still said: ' + text(byTest('target-banner')));
+`);
+
 test('offline: badge, banner, Status card, camera and every control agree, and the next try is shown', `
   await connect();
   await post(CONFIG());
@@ -2824,6 +2854,40 @@ test('anycubic cloud: the account printers are saved printers; Use and Add pick 
   await tab('dash');
   const pick = byTest('printer-pick');
   assert(text(pick).includes('Garage K2') || text(pick).includes('Bench Kobra'), 'the header select: ' + text(pick));
+`);
+test('anycubic cloud: Add is off at the printer limit (review r4 A25)', CLOUD_JS + `
+  const SAVED = Array.from({length: 16}, (_, i) => ({id: 'p' + i, name: 'Printer ' + i, host: '192.168.1.' + (10 + i), cloud: ''}));
+  await ready(VIEW());
+  await post(CLOUD_ON({printers: SAVED, active_printer: 'p0'}));
+  await tab('settings');
+  await until(() => last('cmd', 'cloud_state'), 'state asked');
+  await reply(last('cmd', 'cloud_state'), {enabled: true, signed_in: true, email: 'me@example.org', slicer_log: false});
+  await until(() => last('cmd', 'cloud_printers'), 'printers asked');
+  await reply(last('cmd', 'cloud_printers'), CLOUD_PRINTERS);
+  await until(() => last('config'), 'saved printers read again');
+  await reply(last('config'), {});
+  await until(() => q('[data-printer="77"] [data-test="cloud-add"]'), 'Add shown');
+  assert(q('[data-printer="77"] [data-test="cloud-add"]').disabled, 'sixteen saved: Add is off');
+`);
+test('anycubic cloud: Settings read the sign-in again when opened, so an ended one is never shown as signed in (review r4 A1)', CLOUD_JS + `
+  await ready(VIEW());
+  await post(CLOUD_ON());
+  await tab('settings');
+  await until(() => last('cmd', 'cloud_state'), 'state asked');
+  await reply(last('cmd', 'cloud_state'), {enabled: true, signed_in: true, email: 'me@example.org', slicer_log: false,
+    login_url: 'https://uc.makeronline.com/login/oauth/authorize?state=x', expires: 4102444800});
+  await until(() => last('cmd', 'cloud_printers'), 'printers asked');
+  await reply(last('cmd', 'cloud_printers'), []);
+  await until(() => text(byTest('cloud-chip')) === 'Signed in', 'signed in');
+  const asked = cmds('cloud_state').length;
+  await tab('dash');
+  await post({type: 'offline', error: 'Anycubic Cloud ended this session', quiet: false});   // the session ended meanwhile
+  await tab('settings');
+  await until(() => cmds('cloud_state').length > asked, 'read again on opening Settings');
+  await reply(last('cmd', 'cloud_state'), {enabled: true, signed_in: false, expired: true, email: '', slicer_log: false,
+    login_url: 'https://uc.makeronline.com/login/oauth/authorize?state=y', expires: 4102444800});
+  await until(() => byTest('cloud-browser'), 'the sign-in is offered');
+  assert(text(byTest('cloud-chip')) !== 'Signed in', 'not shown as signed in: ' + text(byTest('cloud-chip')));
 `);
 test('printers: none saved is one printer as before; the first add keeps it; header select switches and is remembered', `
   await ready(VIEW());

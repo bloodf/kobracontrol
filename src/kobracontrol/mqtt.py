@@ -22,7 +22,7 @@ from i18n import lazy, tr
 
 log = logging.getLogger(__name__)
 
-CONNECT, CONNACK, PUBLISH, SUBSCRIBE, SUBACK, PINGREQ, PINGRESP, DISCONNECT = 1, 2, 3, 8, 9, 12, 13, 14
+CONNECT, CONNACK, PUBLISH, SUBSCRIBE, SUBACK, UNSUBSCRIBE, PINGREQ, PINGRESP, DISCONNECT = 1, 2, 3, 8, 9, 10, 12, 13, 14
 MAX_LENGTH = 268435455
 MAX_PACKET = 4 * 1024 * 1024  # printer packets are a few KB; refuse more before buffering it
 POLL = 0.25
@@ -155,7 +155,8 @@ class Client:
         try:
             raw = socket.create_connection((self.host, self.port), timeout=self.timeout)
         except OSError as e:
-            raise MqttError(tr("no answer on the printer's MQTT port %s:%s (%s)") % (self.host, self.port, e)) from None
+            raise MqttError(tr("no answer on the printer's MQTT port %s:%s (%s)") % (self.host, self.port, e),
+                            "unreachable") from None
         enable_tcp_keepalive(raw)
         try:
             # a context that checks the name (the cloud broker's) gets the host name; the printer's self-signed one does not
@@ -238,6 +239,13 @@ class Client:
             self._acks.pop(pid, None)
         if waiter[1] is None or waiter[1] & 0x80:
             raise MqttError(tr("subscription to %s refused") % topic)
+
+    def unsubscribe(self, topic):
+        """UNSUBSCRIBE without waiting for the UNSUBACK (ignored by _dispatch): nothing waits on it."""
+        with self._state:
+            self._next_id = self._next_id % 65535 + 1
+            pid = self._next_id
+        self._send(packet(UNSUBSCRIBE << 4 | 2, pid.to_bytes(2, "big") + _s(topic)))
 
     def publish(self, topic, payload):
         data = payload.encode("utf-8") if isinstance(payload, str) else bytes(payload)

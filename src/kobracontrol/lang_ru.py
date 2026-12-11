@@ -323,6 +323,8 @@ TEXT = {
     'Anycubic Cloud gave no upload address': 'Anycubic Cloud не дал адрес для загрузки',
     'Anycubic Cloud is off: turn it on under Settings > Anycubic Cloud': 'Anycubic Cloud выключен: включите его в «Настройки > Anycubic Cloud»',
     'Anycubic Cloud not reachable (%s)': 'Anycubic Cloud недоступен (%s)',
+    "Anycubic Cloud did not accept this sign-in for the printer's live status (code %s). Sign in again under Settings > Anycubic Cloud.": 'Anycubic Cloud не принял этот вход для статуса принтера в реальном времени (код %s). Войдите снова в «Настройки > Anycubic Cloud».',
+    "Anycubic Cloud gave no email address for this account, and the printer's live status needs one. Save the diagnostics under Settings > General and send them with a report.": 'Anycubic Cloud не сообщил адрес электронной почты для этого аккаунта, а статусу принтера в реальном времени он нужен. Сохраните диагностику в «Настройки > Общие» и отправьте её с отчётом.',
     'Anycubic Cloud ended this session (the account signed in somewhere else) and Kobra Control could not renew it. Sign in again under Settings > Anycubic Cloud.': 'Anycubic Cloud завершил этот сеанс (в аккаунт вошли в другом месте), и Kobra Control не удалось его продлить. Войдите снова в «Настройки > Anycubic Cloud».',
     'Anycubic Cloud refused it (code %s): %s': 'Anycubic Cloud отклонил запрос (код %s): %s',
     'Anycubic Cloud returned no file id for the upload': 'Anycubic Cloud не вернул идентификатор файла для загрузки',

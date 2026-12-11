@@ -82,8 +82,7 @@ def cloud_card(row, entry, project, error="", read=True):
     if entry is None:
         card["error"] = error or tr(cloud.NOT_ON_ACCOUNT) % cloud.printer_id(row["host"])
         return card
-    if cloud._int(entry.get("device_status")) != 1:
-        card["error"] = tr(cloud.OFFLINE) % (entry.get("name") or row["name"])
+    if cloud._int(entry.get("device_status")) != 1:   # switched off or asleep: the card says Offline, nothing more
         return card
     temps = cloud._obj(entry.get("parameter"))
     card.update(online=True, error="", state="idle", nozzle=_heater(temps.get("curr_nozzle_temp"), temps.get("target_nozzle_temp")),
@@ -94,6 +93,8 @@ def cloud_card(row, entry, project, error="", read=True):
         card.update(state="paused" if cloud._int(project.get("pause")) else "printing" if printing else "busy",
                     filename=str(project.get("gcode_name") or project.get("name") or ""),
                     progress=cloud._int(project.get("progress")), left=remain * 60 if remain is not None else None)
+    elif cloud.busy(entry):   # its job is not among the account's newest: busy all the same
+        card["state"] = "busy"
     return card
 
 
@@ -145,7 +146,9 @@ class Fleet:
             else:
                 with self.lock:
                     conn = self._held.get(r["host"])
-                card = lan_card(r, conn.view() if conn else None, (conn.error if conn else "") or tr("the printer is not connected"))
+                # an asleep printer is a state (Offline on the card), not an error to read out
+                why = "" if conn and getattr(conn, "offline", False) else (conn.error if conn else "") or tr("the printer is not connected")
+                card = lan_card(r, conn.view() if conn else None, why)
                 picture = self._picture(r["host"], conn) if camera_on and card["online"] else None
             rev, image = picture or (0, None)
             card["image_rev"] = rev

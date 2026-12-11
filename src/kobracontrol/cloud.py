@@ -49,6 +49,7 @@ import urllib.parse
 import uuid
 
 import certs
+import cloudlink
 import connection
 import kobra
 import profiles
@@ -85,6 +86,10 @@ OAUTH_STATE = re.compile(r"(?:^|[?&#\s])state=([^&#\s]*)")
 TOKEN_FILE = "cloud.json"
 SESSION_ENDED = lazy("Anycubic Cloud ended this session (the account signed in somewhere else) and Kobra Control "
                      "could not renew it. Sign in again under Settings > Anycubic Cloud.")
+BROKER_REFUSED = lazy("Anycubic Cloud did not accept this sign-in for the printer's live status (code %s). Sign in again "
+                      "under Settings > Anycubic Cloud.")
+NO_EMAIL = lazy("Anycubic Cloud gave no email address for this account, and the printer's live status needs one. Save "
+                "the diagnostics under Settings > General and send them with a report.")
 SIGN_IN_ENDED = lazy("Your Anycubic sign-in has ended. Sign in again under Settings > Anycubic Cloud.")
 INVALID_TOKEN = 10001           # the workbench token was rotated (a sign-in elsewhere): Account.call renews it once
 # At most RENEW_LIMIT automatic renewals in RENEW_WINDOW s. Each renewal is a sign-in that rotates the session of any
@@ -97,9 +102,15 @@ RENEW_LIMIT, RENEW_WINDOW = 3, 3600.0
 # offline or gone. A timeout, a 5xx page or any other refusal keeps it; the next poll reads again.
 UPLOAD_TTL = 900.0   # s an upload is what a print of its name starts (jobs.PENDING_TTL is shorter)
 ENDS_SESSION = {INVALID_TOKEN, "signed_out", "offline", "gone"}
+# Errors that are a state, not a fault: the printer is off or asleep, or the cloud or the broker can't be reached for a
+# moment. The page shows the printer offline, calmly, and the loop keeps trying quietly (connection.Connection.offline).
+QUIET = {"offline", "unreachable"}
 ACTIVE = {1, 4, 5, 6, 7}        # project print_status of a job that has not ended (Bob-41: ACTIVE_PROJECT_STATES)
 PROJECTS = 100                  # newest account jobs read for the active ones (hass-anycubic_cloud reads up to 2000)
 PRINTING = 1                    # ... the only one pause and resume apply to; paused = pause != 0
+# getPrinters is_printing: 2 while the printer runs a job (hass-anycubic_cloud AnycubicPrinter.is_busy)
+BUSY = 2
+MISS_AGAIN = 300.0              # s before a busy printer's job that was not found is looked for again
 ORDERS = {"print": 1, "pause": 2, "resume": 3, "stop": 4}
 # ACE orders (hass-anycubic_cloud const/enums.py AnycubicOrderID)
 DRY_ORDER, FEED_ORDER, SLOT_ORDER, AUTO_FEED_ORDER = 1207, 1208, 1211, 1212
@@ -133,7 +144,7 @@ NOT_SIGNED_IN = lazy("not signed in to Anycubic Cloud: sign in under Settings > 
 NOT_ON_CLOUD = lazy("this is not available over Anycubic Cloud; nothing was sent")
 OFFLINE = lazy("%s is offline on Anycubic Cloud")
 NOT_ON_ACCOUNT = lazy("printer %s is not on this Anycubic account any more")
-BUSY = lazy("%s is already printing; nothing was sent")
+IS_BUSY = lazy("%s is already printing; nothing was sent")
 NO_JOB = lazy("there is no print running on %s; nothing was sent")
 ONLY_PRINTING = lazy("over Anycubic Cloud, temperatures, the fan and the speed change only during a print; nothing was sent")
 SETTINGS_OFF = lazy("over Anycubic Cloud, temperature, fan and speed changes are off until they are confirmed on a real printer; "
@@ -360,12 +371,14 @@ def rsa_encrypt(message, key=None, random=os.urandom):
     return pow(int.from_bytes(em, "big"), e, n).to_bytes(k, "big")
 
 
-def mqtt_login(token, email, key="", encrypt=rsa_encrypt):
-    """(client_id, username, password) for the broker, from the workbench token (Bob-41 mqtt_auth_protocol.md §2).
-    key (a printer id) makes the client id one of that printer's: the broker drops a session when another connects
-    with the same id. Same shape as Slicer Next's ("pcf_" + 32 hex); the username's check is signed with it.
-    UNVERIFIED on the live broker that it takes any such id (hass-anycubic_cloud signs another one the same way)."""
-    digest = hashlib.md5((token + ("/" + key if key else "")).encode()).hexdigest()
+def mqtt_login(token, email, encrypt=rsa_encrypt):
+    """(client_id, username, password) for the broker, from the workbench token: exactly Bob-41's formula
+    (mqtt_auth_protocol.md §2, verified on the wire and accepted live), client id "pcf_" + md5(token). The broker
+    decrypts the password and checks the token. 0.29.2-0.30.0 signed md5(token + "/" + printer id) instead, and a
+    Kobra 4 Combo report got CONNACK 5 with it: UNVERIFIED that the broker refuses other ids (hass-anycubic_cloud
+    connects with md5(email + "pcf")), but this is the one seen accepted. One session per account (cloudlink.py) needs
+    one id; the token is this app's own (its own loginWithAccessToken), so the id is not Anycubic Slicer Next's."""
+    digest = hashlib.md5(token.encode()).hexdigest()
     password = base64.b64encode(encrypt(token.encode())).decode("ascii")
     client_id = "pcf_" + digest
     check = hashlib.md5((client_id + password + client_id).encode()).hexdigest()
@@ -477,6 +490,11 @@ class Account:
         self._gen = 0   # a sign-in or sign-out: a renewal begun before it changes nothing
         self._data = self.store.load()
         self._expired = False
+        self.renew_error = None   # renew()'s last failure code: "unreachable"/"denied" is the network, not the sign-in
+        # the token a broker refusal renewed to (CloudConnection._refused): refused as well, renewing again won't help
+        self.broker_renewed = None
+        self._missed = {}   # printer id -> clock() before which its printing job is not looked for again (active_project)
+        self.links = {}   # (broker host, port) -> cloudlink.AccountLink: the account's one MQTT session (cloudlink.shared)
         self.login_state = uuid.uuid4().hex   # the browser sign-in's state: only its address is taken
 
     # sign-in
@@ -518,7 +536,9 @@ class Account:
             self._gen += 1
             gen = self._gen
         email = self._exchange(extract_token(text) or self._from_code(text), gen)
-        self._renewals = ()
+        with self._lock:
+            if gen == self._gen:
+                self._renewals = ()
         self.login_state = uuid.uuid4().hex   # that address is used up
         return email
 
@@ -566,6 +586,9 @@ class Account:
             self._data = {"access_token": token, "token": data["token"], "email": str(email), "pc_id": pc_id}
             self.store.save(self._data)
             self._expired = False
+            links = list(self.links.values())
+        for link in links:   # a new session: its login is tried at once
+            link.reset()
         return self.email
 
     def sign_out(self):
@@ -583,20 +606,25 @@ class Account:
         if not access:
             return False
         now = self.clock()
-        recent = tuple(t for t in self._renewals if now - t < RENEW_WINDOW)
+        with self._lock:
+            recent = tuple(t for t in self._renewals if now - t < RENEW_WINDOW)
+            self._renewals = recent if len(recent) >= RENEW_LIMIT else recent + (now,)
         if len(recent) >= RENEW_LIMIT:
-            self._renewals = recent
             if not self._expired:   # once, not on every poll after
                 self.log("kobracontrol: Anycubic Cloud session renewed %d times within %d min: another Anycubic app keeps "
                          "signing in to this account; not renewing again" % (len(recent), RENEW_WINDOW // 60))
             return False
-        self._renewals = recent + (now,)
+        self.renew_error = None
         try:
             self._exchange(access, gen)
             return True
         except kobra.KobraError as e:
-            if getattr(e, "code", None) in ("unreachable", "denied", "signed_out"):   # rotated nothing of this sign-in
-                self._renewals = recent
+            self.renew_error = getattr(e, "code", None)
+            # rotated nothing of this sign-in; a sign-in meanwhile ("signed_out", another gen) started its own count
+            if getattr(e, "code", None) in ("unreachable", "denied"):
+                with self._lock:
+                    if gen == self._gen:
+                        self._renewals = recent
             self.log("kobracontrol: Anycubic Cloud sign-in not renewed (%s)" % e)
             return False
 
@@ -623,6 +651,8 @@ class Account:
             gen = self._gen
             if self.renew():
                 return True
+            if self.renew_error in ("unreachable", "denied"):   # the network, not the sign-in: not ended
+                return False
             with self._lock:
                 if gen != self._gen:   # a sign-in or sign-out came meanwhile: its session (if any) is the one to use
                     return bool(self._data.get("token"))
@@ -674,9 +704,22 @@ class Account:
                 out.setdefault(str(p.get("printer_id")), p)
         return out
 
-    def active_project(self, pid):
-        """The newest job on this printer that has not ended, None when there is none."""
-        return self.active_projects().get(str(pid))
+    def active_project(self, pid, entry=None):
+        """The newest job on this printer that has not ended, None when there is none. A printer whose list entry says
+        it is busy while its job is not among the account's newest PROJECTS (many newer jobs on other printers) is
+        looked up among the jobs that are printing (getProjects print_status=1, hass-anycubic_cloud list_all_projects)."""
+        project = self.active_projects().get(str(pid))
+        if project is None and busy(entry) and self.clock() >= self._missed.get(str(pid), 0.0):
+            try:
+                data = self.call("GET", "/work/project/getProjects?page=1&limit=%d&print_status=%d" % (PROJECTS, PRINTING)).get("data")
+            except kobra.KobraError as e:   # the status already read stays; busy() keeps prints refused
+                self.log("kobracontrol: Anycubic Cloud printing jobs not read (%s)" % e)
+                data = None
+            project = next((p for p in data if isinstance(p, dict) and str(p.get("printer_id")) == str(pid)), None) \
+                if isinstance(data, list) else None
+            if project is None:   # a print from the printer's own files has no account job: not asked on every poll
+                self._missed[str(pid)] = self.clock() + MISS_AGAIN
+        return project
 
     def upload(self, name, source, size, progress=None, cancelled=None, keep=False):
         """The G-code into the account's cloud storage, unchanged -> its file id. Lock, PUT to the presigned URL,
@@ -744,30 +787,43 @@ class Account:
         """Delete files from the account's cloud storage (POST /work/index/delFiles)."""
         return self.call("POST", "/work/index/delFiles", {"idArr": [int(i) for i in ids]})
 
-    def start_print(self, pid, file_id, ams=None, data=None):
+    def start_print(self, pid, file_id, ams=None, data=None, task=None):
         """Order 1 for an uploaded file, after a fresh look: the printer is online and runs no job (one that started
         while the file uploaded is never interrupted). Only "No file found" is retried. ams: the print/start
         ams_settings ({"use_ams", "ams_box_mapping"}): the cloud order takes the same entries as `ams_info`
         (hass-anycubic_cloud AnycubicProjectCtrlOrderRequest); none for a printer without an ACE. data: the order's
-        data instead of the cloud file's (a file on the printer: local_print_data)."""
+        data instead of the cloud file's (a file on the printer: local_print_data). task: the print window's options as
+        the LAN print/start's task_settings (kobra.print_file_payload): see task_settings()."""
         with self._order:
             entry = self._fresh(pid)
-            if self.active_project(pid) is not None:
-                raise CloudError(tr(BUSY) % (entry.get("name") or pid))
+            if busy(entry) or self.active_project(pid, entry) is not None:
+                raise CloudError(tr(IS_BUSY) % (entry.get("name") or pid))
             mapping = list((ams or {}).get("ams_box_mapping") or [])
             ams_info = {"use_ams": True, "ams_box_mapping": mapping} if mapping and (ams or {}).get("use_ams") else None
             body = {"order_id": ORDERS["print"], "printer_id": int(pid), "project_id": 0, "ams_info": ams_info, "settings": None,
                     "data": {"filetype": 0, "file_key": "", "file_name": "", "file_id": int(file_id), "hollow_param": None,
-                             "task_settings": {"ai_detect": 0, "camera_timelapse": 0}, "is_delete_file": 0, "matrix": "",
+                             "task_settings": task_settings(task), "is_delete_file": 0, "matrix": "",
                              "project_type": 1, "punching_param": None, "slice_param": None, "slice_size": None,
                              "template_id": 0}}
             if data is not None:
                 body["data"] = data
-            for attempt in range(NO_FILE_TRIES):
+            attempt = 0
+            while True:
                 try:
                     return self.call("POST", "/work/operation/sendOrder", body)
                 except CloudError as e:
-                    if "No file found" not in str(e) or attempt == NO_FILE_TRIES - 1:
+                    sent = _obj(body["data"].get("task_settings"))
+                    extra = sorted(set(sent) - VERIFIED_TASK)
+                    # only an answer that refused the order (never a timeout: the order may have gone through) sends
+                    # it again, as the verified order without the unverified options (task_settings())
+                    refused = getattr(e, "answer", None) is not None and e.code != INVALID_TOKEN
+                    if extra and refused and "No file found" not in str(e):
+                        self.log("kobracontrol: Anycubic Cloud refused the print with %s (%s); sending it without them"
+                                 % (", ".join(extra), e))
+                        body = {**body, "data": {**body["data"], "task_settings": {k: sent[k] for k in VERIFIED_TASK}}}
+                        continue
+                    attempt += 1
+                    if "No file found" not in str(e) or attempt == NO_FILE_TRIES:
                         raise
                 self.sleep(NO_FILE_WAIT)
 
@@ -777,7 +833,7 @@ class Account:
         with self._order:
             entry = self._fresh(pid)
             name = entry.get("name") or pid
-            project = self.active_project(pid)
+            project = self.active_project(pid, entry)
             if project is None or _int(project.get("id")) is None:
                 raise CloudError(tr(NO_JOB) % name)
             paused = _int(project.get("pause")) not in (None, 0)
@@ -795,9 +851,9 @@ class Account:
         as hass-anycubic_cloud sends these. -> True."""
         with self._order:
             entry = self._fresh(pid)
-            project = None if during_job else self.active_project(pid)
+            project = None if during_job else self.active_project(pid, entry)
             if project is not None and (idle or not _int(project.get("pause"))):
-                raise CloudError(tr(BUSY) % (entry.get("name") or pid))
+                raise CloudError(tr(IS_BUSY) % (entry.get("name") or pid))
             self.call("POST", "/work/operation/sendOrder", {"order_id": order_id, "printer_id": int(pid), "project_id": 0,
                                                             "data": data, "ams_info": None, "settings": None})
         return True
@@ -808,8 +864,7 @@ class Account:
         the light (1233) names it when there is one, else project 0 (hass sends the printer's latest project). One
         order at a time. -> True."""
         with self._order:
-            self._fresh(pid)
-            project = self.active_project(pid)
+            project = self.active_project(pid, self._fresh(pid))
             job = _int(project.get("id")) if project else None
             if need_job and job is None:
                 raise CloudError(tr(ONLY_PRINTING))
@@ -817,11 +872,19 @@ class Account:
                                                             "data": data, "ams_info": None, "settings": None})
         return True
 
-    def mqtt_credentials(self, entry):
-        """(kobra.Credentials for the broker, MQTT client id) of one printer entry."""
-        if not self.signed_in:
+    def mqtt_login(self):
+        """(client id, username, password) of the account's MQTT session (cloudlink.AccountLink), from the current
+        workbench token: a renewed token logs in with its own."""
+        token = self._data.get("token")
+        if not token:
             raise CloudError(tr(NOT_SIGNED_IN), code="signed_out")
-        client_id, username, password = mqtt_login(self._data["token"], self.email, str(entry.get("id") or ""))
+        if not self.email:   # the broker's username carries it: without one it can only refuse (CONNACK 4/5)
+            raise CloudError(tr(NO_EMAIL), code="signed_out")
+        return mqtt_login(token, self.email)
+
+    def mqtt_credentials(self, entry):
+        """(kobra.Credentials for the broker, MQTT client id) of one printer entry: the account session's login."""
+        client_id, username, password = self.mqtt_login()
         return kobra.Credentials(MQTT_HOST, username, password, str(entry.get("key") or ""),
                                  str(entry.get("machine_type") or ""), str(entry.get("name") or "")), client_id
 
@@ -836,10 +899,34 @@ def _without_unknown_amounts(box):
                              if isinstance(sl, dict) else sl for sl in slots]}
 
 
-def local_print_data(filename, filetype):
+def busy(entry):
+    """The printers list says this printer runs a job (is_printing BUSY), whether or not its job was found."""
+    return isinstance(entry, dict) and _int(entry.get("is_printing")) == BUSY
+
+
+VERIFIED_TASK = {"ai_detect", "camera_timelapse"}   # order 1 task_settings seen accepted live (Bob-41)
+
+
+def task_settings(lan=None):
+    """Order 1's task_settings from the LAN print/start's (kobra.print_file_payload), so a cloud print carries the
+    print window's options. ai_detect and camera_timelapse are the cloud's own names (Bob-41's live order,
+    hass-anycubic_cloud AnycubicBaseStartPrintRequest); timelapse maps onto camera_timelapse. auto_leveling,
+    vibration_compensation and flow_calibration: UNVERIFIED over the cloud, no reference sends them; they go under
+    the LAN's names (the printer's PrintStart reads those) and only when on, so a print without them is the verified
+    order byte for byte. Drying (dry_mode, drying_settings) is never forwarded: it stays behind DRYING_ENABLED."""
+    lan = lan if isinstance(lan, dict) else {}
+    timelapse = lan.get("timelapse")
+    out = {"ai_detect": 0, "camera_timelapse": 1 if isinstance(timelapse, dict) and timelapse.get("status") else 0}
+    for key in ("auto_leveling", "vibration_compensation", "flow_calibration"):
+        if lan.get(key):
+            out[key] = 1
+    return out
+
+
+def local_print_data(filename, filetype, task=None):
     """Order 1's data for a file already on the printer (filetype 1) or its USB stick (2): hass-anycubic_cloud
     data_models/orders.py AnycubicStartPrintRequestLocal / Udisk, the file in the root folder."""
-    return {"filetype": filetype, "file_key": "", "file_name": "", "task_settings": {"ai_detect": 0, "camera_timelapse": 0},
+    return {"filetype": filetype, "file_key": "", "file_name": "", "task_settings": task_settings(task),
             "filename": filename, "filepath": "/"}
 
 
@@ -865,9 +952,12 @@ def info_report(entry, project):
     data = {"printerName": str(entry.get("name") or ""), "version": str(_obj(entry.get("version")).get("firmware_version") or ""),
             "temp": {k: temps[k] for k in ("curr_nozzle_temp", "curr_hotbed_temp", "target_nozzle_temp", "target_hotbed_temp")
                      if isinstance(temps.get(k), (int, float))},
-            "state": "busy" if project else "free", "project": None}
+            "state": "busy" if project or busy(entry) else "free", "project": None}
     if project:
-        data["project"] = {"state": "paused" if _int(project.get("pause")) else "printing",
+        # print_status 4-7: not ended, not printing yet (Bob-41 ACTIVE): "busy" in a job folds as preparing, so Stop
+        # stays and Pause waits for printing (control() refuses it anyway)
+        printing = _int(project.get("print_status")) == PRINTING
+        data["project"] = {"state": "paused" if _int(project.get("pause")) else "printing" if printing else "busy",
                            "taskid": str(project.get("id") or ""), "progress": _int(project.get("progress")) or 0,
                            "remain_time": _int(project.get("remain_time")) or 0,
                            "filename": str(project.get("gcode_name") or project.get("name") or "")}
@@ -971,8 +1061,9 @@ class CloudPrinter:
 
     def start_print(self, payload, timeout=15, place="cloud"):
         if place in PLACES:
+            task = payload.get("task_settings")
             self.conn.account.start_print(self.conn.printer_id, 0, payload.get("ams_settings"),
-                                          local_print_data(payload.get("filename"), PLACES[place][3]))
+                                          local_print_data(payload.get("filename"), PLACES[place][3], task), task=task)
             self.conn.poll_now()
             return {"state": "done", "code": 200, "action": "start"}
         name = payload.get("filename")
@@ -980,7 +1071,8 @@ class CloudPrinter:
         file_id = upload or self._files.get(name)   # temporary upload; else the file just sent wins over a namesake
         if not file_id:
             raise CloudError(tr("%s was not uploaded to Anycubic Cloud in this session; nothing was sent") % name)
-        self.conn.account.start_print(self.conn.printer_id, file_id, payload.get("ams_settings"))
+        self.conn.account.start_print(self.conn.printer_id, file_id, payload.get("ams_settings"),
+                                      task=payload.get("task_settings"))
         if upload:
             self._uploads.pop(name, None)
         self.conn.poll_now()
@@ -1122,6 +1214,12 @@ class CloudConnection(connection.Connection):
         self.side = None
         super().stop()
 
+    def retry(self):
+        link = self.account.links.get((self.mqtt_host, self.mqtt_port))
+        if link is not None and not self.connected:   # the user's Retry: the account session dials now too
+            link.reset()
+        super().retry()
+
     def _side_tick(self):
         """The connection loop only (never a command's poll_now): keep the Rinkhals session at the printer's LAN
         address, polled while it answers, dropped when it stops or the address changes, looked for again at most every
@@ -1160,6 +1258,11 @@ class CloudConnection(connection.Connection):
                  "through Anycubic Cloud" % (self.host, host))
 
     def _report(self, suffix, payload):
+        if isinstance(payload, dict) and payload.get("type") == "lastWill" and payload.get("action") == "onlineReport" \
+                and payload.get("state") == "offline" and self.state.connected:
+            # the broker's own word that the printer went away (hass-anycubic_cloud _process_mqtt_update_lastwill)
+            self._went_offline(tr(OFFLINE) % (self.state.view().get("printer_name") or self.printer_id))
+            return
         if suffix == "video/report" and isinstance(payload, dict):   # n: the page acts on each report once
             n = (self.camera_report or {}).get("n", 0) + 1
             self.camera_report = {"n": n, "action": str(payload.get("action") or ""), "state": str(payload.get("state") or ""),
@@ -1171,24 +1274,23 @@ class CloudConnection(connection.Connection):
         if old:
             old.close()
         self.http_failed = True
-        token = self.account._data.get("token")   # the session the broker may refuse
+        token = None
         try:
-            entry = self.account._fresh(self.printer_id)
-            creds, client_id = self.account.mqtt_credentials(entry)
+            entry = self.account._fresh(self.printer_id)   # may renew the session: the token is read after it
+            token = self.account._data.get("token")   # the session the broker may refuse
+            creds, _ = self.account.mqtt_credentials(entry)
             creds = dataclasses.replace(creds, ip=self.mqtt_host)
             profile = profiles.get(creds.mode_id)
             self.state.set_model(creds.mode_id, profile["name"] if profile else creds.model)
             self.http_failed = False
-            inner = kobra.Printer(creds, ssl_context=self.tls(), mqtt_port=self.mqtt_port, on_report=self._report,
-                                  on_disconnect=self._dropped)
-            inner.client_id = client_id
+            link = cloudlink.shared(self.account, self.mqtt_host, self.mqtt_port, self.tls, self.log)
+            inner = cloudlink.LinkedPrinter(creds, link, mqtt_port=self.mqtt_port, on_report=self._report,
+                                            on_disconnect=self._dropped)
             inner.connect()
         except (kobra.KobraError, OSError) as e:
             if inner:
                 inner.close()
-            if not self.http_failed and getattr(e, "code", None) in (4, 5) and self.account._renew_after(token):
-                self.log("kobracontrol: Anycubic Cloud session renewed; connecting again")
-            self._fail(str(e), False)
+            self._refused(e, token)
             return False
         if self._stop.is_set():
             inner.close()
@@ -1212,11 +1314,43 @@ class CloudConnection(connection.Connection):
             self.state.connected = False
             return False
         self._opened_at = time.monotonic()
-        self.error, self.no_certificate = "", False
+        self.error, self.no_certificate, self.offline = "", False, False
+        self.account.broker_renewed = None   # the session works: a later refusal may renew it again
         self._connected.set()
         self.log("kobracontrol: connected to %s over Anycubic Cloud" % self.host)
         self._notify()
         return True
+
+    def _refused(self, error, token):
+        """Say why the session did not open: quietly for an offline printer or a network blip, once and then waiting
+        for the user when only a new sign-in helps (a broker refusal renews the session once first)."""
+        code = getattr(error, "code", None)
+        broker = not self.http_failed   # the REST side answered: the printer is online, the broker step failed
+        fresh = token is not None and token == self.account.broker_renewed   # every printer of the account: one renewal
+        if broker and code in (4, 5) and not fresh and self.account._renew_after(token):
+            self.account.broker_renewed = self.account._data.get("token")
+            self.log("kobracontrol: Anycubic Cloud session renewed; connecting again")
+            self._fresh = True
+            self._retry.set()   # at once, with the new session
+            self._fail(str(error), False, offline=True)
+            return
+        if broker and code in (4, 5) and not fresh and self.account.renew_error in ("unreachable", "denied"):
+            self._fail(str(error), False)   # the renewal did not reach Anycubic: tried again with the backoff
+            return
+        if code in (INVALID_TOKEN, "signed_out") or broker and code in (4, 5):
+            self.held = True   # connection._backoff: no timer, a sign-in (service._signed_in) or Retry tries again
+            ended = 0 < self.account.expires < time.time()
+            why = tr(SIGN_IN_ENDED) if ended else tr(BROKER_REFUSED) % code if fresh else tr(SESSION_ENDED)
+            self._fail(why if code in (4, 5) else str(error), False)
+            return
+        # an offline printer or the cloud out of reach is a state; the broker out of reach while the cloud says the
+        # printer is online (a firewall on port 8883, say) is said
+        self._fail(str(error), False, offline=code in QUIET and not broker)
+
+    def _went_offline(self, error):
+        """The printer is offline now (REST poll or the broker's onlineReport): a state; the loop reconnects quietly."""
+        self._fail(error, False, offline=True)
+        self._wake.set()
 
     def poll_now(self):
         self._rest_at = 0.0
@@ -1230,15 +1364,21 @@ class CloudConnection(connection.Connection):
         self._rest_at = time.monotonic() + REST_EVERY
         try:
             entry = self.account._fresh(self.printer_id)
-            project = self.account.active_project(self.printer_id)
+            project = self.account.active_project(self.printer_id, entry)
         except kobra.KobraError as e:
             self.log("kobracontrol: %s: Anycubic Cloud status not read (%s)" % (self.host, e))
-            if getattr(e, "code", None) in ENDS_SESSION and self.printer and not initial:
+            code = getattr(e, "code", None)
+            if code in ENDS_SESSION and self.printer and not initial:
+                if code in QUIET:
+                    self._went_offline(str(e))
+                    self.printer.close()
+                    return
                 self._fail(str(e), False)   # shown as not connected now: closing the session tells nobody
-                self.printer.close()   # offline or gone: the loop reconnects with its backoff
+                self.printer.close()   # gone or signed out: the loop reconnects with its backoff
                 self._wake.set()
             return
         self.state.apply("info/report", info_report(entry, project))
+        self.last_seen = time.time()
         try:   # the ACE: the account's MQTT carries no multiColorBox report unless something asks the printer for one
             boxes = box_report(self.account.printer_info(self.printer_id))
         except kobra.KobraError as e:
