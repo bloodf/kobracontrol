@@ -4,6 +4,14 @@ All notable changes are listed here, in the [Keep a Changelog](https://keepachan
 
 ## [Unreleased]
 
+## [0.31.1] - 2026-12-11
+
+### Please test
+
+- **Updating keeps your printers**: after installing this version, your saved printers, settings and Anycubic Cloud sign-in should still be there, with no setup guide opening.
+- **Printing a file from OrcaSlicer's file manager**: with "Show print setup before sending" on, the Kobra print setup window should open and let you pick the slot for each colour.
+- **A multicolour print where OrcaSlicer's Send print job window shows only "Ext"**: the Kobra print setup window should start with each colour on its closest slot, and the print should use those slots.
+
 ### Fixed
 
 - **Your printers survive an update.** OrcaSlicer gives each install of a plugin its own data folder: a wheel saved under a new file name (a second download becomes "kobracontrol_any (1).whl"), or a move from a file install to Orca Cloud, started with an empty one, so every printer had to be added again. A new data folder now takes the saved printers, settings, cloud sign-in and upload bridge key of the newest earlier Kobra Control install, once, and the setup guide no longer opens as if it were a new install.
