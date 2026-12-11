@@ -4,6 +4,10 @@ All notable changes are listed here, in the [Keep a Changelog](https://keepachan
 
 ## [Unreleased]
 
+### Added
+
+- **Spools loaded while OrcaSlicer was closed are linked when it opens.** If a Spoolman tag field is set, each loaded slot whose NFC tag names one spool is linked to it on connect. Slots with no tag, an unknown tag or a tag two slots share are left alone, and a slot you linked by hand to an untagged spool of its colour keeps that link. By @Trentan (#190, #189).
+
 ### Changed
 
 - **A printer that is switched off is no longer an error.** When a printer is off, asleep or out of reach (on the LAN or on Anycubic Cloud), the page says so in one calm line with when it was last seen, and the badge says Offline. No red alert, no countdown, no toast, and nothing comes back after you close it. Kobra Control keeps trying quietly and picks the printer up again when it answers. Things you have to act on (an ended cloud sign-in, another app holding the printer, something else answering at the address) are still said. The Printers tab shows an offline printer as Offline without an error line.
@@ -20,6 +24,7 @@ All notable changes are listed here, in the [Keep a Changelog](https://keepachan
 - **A cloud job that is still getting ready is no longer offered Pause.** While Anycubic reports the job as not yet printing (heating, levelling and the like), Stop stays available and Pause waits until the print runs, as on the LAN.
 - **A printer that leaves a shared cloud session stops its traffic.** When one cloud printer disconnects while others stay, its topics are unsubscribed.
 - **Anycubic Cloud live status refused with MQTT code 5.** Since 0.29.2 Kobra Control logged in to Anycubic's MQTT broker with a client id of its own making (the session token plus the printer id), which the broker can refuse as "not authorized" (CONNACK 5) even though the sign-in itself worked. It now uses the client id Anycubic's own slicer uses, the one confirmed against the live broker. If the broker still refuses a freshly renewed session, the page says once that the sign-in was not accepted and asks you to sign in again, instead of renewing again and again. An account without an email address (the broker's login needs one) now gets a clear message instead of the same refusal.
+- **NFC tags link Spoolman spools on the Kobra X's own filament hub.** The Kobra X reports a tapped tag differently from the ACE Pro, so its tags were ignored, and unloading a spool, tapping its tag and loading it again didn't link it. Both work now. ACE Pro slots behave as before. Found, fixed and tested on a Kobra X by @Trentan (#188).
 
 ## [0.30.0] - 2026-12-10
 

@@ -165,6 +165,90 @@ class Retry(RetryCase):
         self.assertEqual(left["id"], twin["id"])
         self.assertEqual(left["used_before"], 102.0)
 
+    def test_a_booking_from_another_window_waits_for_a_try_again_on_the_spool(self):
+        """Review r6 (Codex): another window booked a print on the spool between Try again's weight read and its send;
+        Try again read that rise as its own landing and sent nothing (2 g lost). A booking waits for Try again."""
+        import threading
+        import time
+        a, entry = self.failed()
+        b = self.start()
+        b.bindings = {0: 7}
+        b.remember_job("b.gcode", {0: 0}, [{"index": 0, "weight": 2.0}])
+        self.feed(b, ("printing", "b.gcode"))
+        real, booking = Spoolman.used_weight, []
+
+        def used_weight(this, sid):
+            if not booking:   # Try again's read: the other window's print finishes now, and gives up on the lock
+                booking.append(threading.Thread(target=self.feed, args=(b, ("finished", ""))))
+                booking[0].start()
+                booking[0].join(10)
+            return real(this, sid)
+        with mock.patch.object(Spoolman, "used_weight", used_weight), mock.patch.object(usage, "BOOK_WAIT", 0.05):
+            result = a.cmd_usage_retry(entry["id"])
+        self.assertFalse(result["acknowledged"][-1].get("found"))
+        self.assertEqual(Spoolman.used[7], 102.0)
+        for job in b.ledger.due(now=time.time() + 3600):   # the booking's retry, a minute later
+            b._settle(job, "book")
+        self.assertEqual(Spoolman.used[7], 104.0)
+
+    def test_a_booking_while_a_try_again_holds_the_spool_sends_nothing_and_waits(self):
+        import filelock
+        host = self.start()
+        host.bindings = {0: 7}
+        host.remember_job("b.gcode", {0: 0}, [{"index": 0, "weight": 2.0}])
+        self.feed(host, ("printing", "b.gcode"))
+        with filelock.locked(host.ledger.store.path + ".retry"), mock.patch.object(usage, "BOOK_WAIT", 0.05):
+            self.feed(host, ("finished", ""))
+        self.assertEqual((Spoolman.used[7], self.uses7()), (100.0, []))
+        self.assertEqual([j.retry_at is not None for j in host.ledger.pending()], [True])
+
+    def test_a_landing_whose_write_failed_moves_another_windows_entry_on_the_next_save(self):
+        """Review r6 pass: the booking's save merged in an entry only another window had, moved it, then failed to write;
+        the move was lost and that entry read the booking as its own landing."""
+        a, entry = self.failed()
+        b = self.start()
+        a.bindings = {0: 7}
+        a.remember_job("b.gcode", {0: 0}, [{"index": 0, "weight": 2.0}])
+        self.feed(a, ("printing", "b.gcode"))
+        real_use, real_replace = Spoolman.use_weight, usage._replace
+        theirs = {**entry, "id": entry["id"] + "-b"}
+        theirs.pop("retry", None)
+
+        def use_weight(this, sid, grams):   # b lists a failed booking of its own on the spool meanwhile
+            b.ledger.unconfirmed_use(dict(theirs))
+            return real_use(this, sid, grams)
+
+        def replace(src, dst):
+            if Spoolman.used[7] == 102.0 and not getattr(replace, "failed", False):
+                replace.failed = True
+                raise OSError("disk full")
+            return real_replace(src, dst)
+        with mock.patch.object(Spoolman, "use_weight", use_weight), mock.patch.object(usage, "_replace", replace):
+            self.feed(a, ("finished", ""))
+        self.assertTrue(replace.failed)
+        self.assertTrue(a.ledger.sync())
+        marks = {u["id"]: u["used_before"] for u in self.saved()["unconfirmed"]}
+        self.assertEqual(marks, {entry["id"]: 102.0, theirs["id"]: 102.0})
+
+    def test_a_booking_never_overwrites_another_windows_newer_mark(self):
+        """Review r6 (AGY): a booking moved this window's stale copy of an entry up one rev before the merge, so it
+        tied with another window's Try again mark and overwrote it on disk."""
+        a, entry = self.failed()
+        b = self.start()
+        a.bindings = {0: 7}
+        a.remember_job("b.gcode", {0: 0}, [{"index": 0, "weight": 2.0}])
+        self.feed(a, ("printing", "b.gcode"))
+        real = Spoolman.use_weight
+
+        def use_weight(this, sid, grams):   # b's Try again saves its mark while a's booking is sent
+            b.ledger.replace(entry["id"], error="marked in b", tried_at=1.0)
+            return real(this, sid, grams)
+        with mock.patch.object(Spoolman, "use_weight", use_weight):
+            self.feed(a, ("finished", ""))
+        self.assertEqual(Spoolman.used[7], 102.0)
+        [left] = self.saved()["unconfirmed"]
+        self.assertEqual((left["error"], left["tried_at"], left["used_before"]), ("marked in b", 1.0, 102.0))
+
     def test_a_tiny_booking_that_did_not_land_is_sent(self):
         """Review r2 (Gemini): a booking of 0.05 g or less counted as landed when nothing had risen at all."""
         host, entry = self.failed()
