@@ -490,6 +490,7 @@ class Account:
         self._gen = 0   # a sign-in or sign-out: a renewal begun before it changes nothing
         self._data = self.store.load()
         self._expired = False
+        self.renew_error = None   # renew()'s last failure code: "unreachable"/"denied" is the network, not the sign-in
         # the token a broker refusal renewed to (CloudConnection._refused): refused as well, renewing again won't help
         self.broker_renewed = None
         self._missed = {}   # printer id -> clock() before which its printing job is not looked for again (active_project)
@@ -613,10 +614,12 @@ class Account:
                 self.log("kobracontrol: Anycubic Cloud session renewed %d times within %d min: another Anycubic app keeps "
                          "signing in to this account; not renewing again" % (len(recent), RENEW_WINDOW // 60))
             return False
+        self.renew_error = None
         try:
             self._exchange(access, gen)
             return True
         except kobra.KobraError as e:
+            self.renew_error = getattr(e, "code", None)
             # rotated nothing of this sign-in; a sign-in meanwhile ("signed_out", another gen) started its own count
             if getattr(e, "code", None) in ("unreachable", "denied"):
                 with self._lock:
@@ -648,6 +651,8 @@ class Account:
             gen = self._gen
             if self.renew():
                 return True
+            if self.renew_error in ("unreachable", "denied"):   # the network, not the sign-in: not ended
+                return False
             with self._lock:
                 if gen != self._gen:   # a sign-in or sign-out came meanwhile: its session (if any) is the one to use
                     return bool(self._data.get("token"))
@@ -802,18 +807,23 @@ class Account:
                              "template_id": 0}}
             if data is not None:
                 body["data"] = data
-            for attempt in range(NO_FILE_TRIES):
+            attempt = 0
+            while True:
                 try:
                     return self.call("POST", "/work/operation/sendOrder", body)
                 except CloudError as e:
                     sent = _obj(body["data"].get("task_settings"))
-                    if "No file found" not in str(e) and set(sent) - VERIFIED_TASK:
-                        # the unverified options refused (task_settings()): the print goes as the verified order
+                    extra = sorted(set(sent) - VERIFIED_TASK)
+                    # only an answer that refused the order (never a timeout: the order may have gone through) sends
+                    # it again, as the verified order without the unverified options (task_settings())
+                    refused = getattr(e, "answer", None) is not None and e.code != INVALID_TOKEN
+                    if extra and refused and "No file found" not in str(e):
                         self.log("kobracontrol: Anycubic Cloud refused the print with %s (%s); sending it without them"
-                                 % (", ".join(sorted(set(sent) - VERIFIED_TASK)), e))
+                                 % (", ".join(extra), e))
                         body = {**body, "data": {**body["data"], "task_settings": {k: sent[k] for k in VERIFIED_TASK}}}
                         continue
-                    if "No file found" not in str(e) or attempt == NO_FILE_TRIES - 1:
+                    attempt += 1
+                    if "No file found" not in str(e) or attempt == NO_FILE_TRIES:
                         raise
                 self.sleep(NO_FILE_WAIT)
 
@@ -1323,6 +1333,9 @@ class CloudConnection(connection.Connection):
             self._fresh = True
             self._retry.set()   # at once, with the new session
             self._fail(str(error), False, offline=True)
+            return
+        if broker and code in (4, 5) and not fresh and self.account.renew_error in ("unreachable", "denied"):
+            self._fail(str(error), False)   # the renewal did not reach Anycubic: tried again with the backoff
             return
         if code in (INVALID_TOKEN, "signed_out") or broker and code in (4, 5):
             self.held = True   # connection._backoff: no timer, a sign-in (service._signed_in) or Retry tries again

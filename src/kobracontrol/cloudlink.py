@@ -42,13 +42,9 @@ class Channel:
     def subscribe(self, topic, timeout=None):
         """Routed from before the SUBACK: a report the broker sends right after it is not lost. A printer that lets go
         while others keep the session unsubscribes its topics (AccountLink._detach)."""
-        prefixes, self.prefixes = self.prefixes, self.prefixes + (topic.rstrip("#"),)
-        try:
-            self.client.subscribe(topic, timeout)
-        except mqtt.MqttError:
-            self.prefixes = prefixes
-            raise
-        self.topics = self.topics + (topic,)
+        with self.link._lock:   # recorded before SUBSCRIBE goes out: AccountLink._detach sees it (UNSUBSCRIBE race)
+            self.prefixes, self.topics = self.prefixes + (topic.rstrip("#"),), self.topics + (topic,)
+        self.client.subscribe(topic, timeout)   # left recorded on failure: a late SUBACK's topic is unsubscribed on detach
 
     def publish(self, topic, payload):
         if not self._open:
@@ -166,11 +162,17 @@ class AccountLink:
         if last:
             channel.client.close()   # the account's last printer let go: DISCONNECT, reader joined
             return
-        for topic in gone if channel.client.connected else ():   # the others keep the session: stop this printer's traffic
-            try:
+        try:
+            for topic in gone if channel.client.connected else ():   # the others keep the session: stop this printer's traffic
                 channel.client.unsubscribe(topic)
-            except (mqtt.MqttError, OSError) as e:   # the session is ending anyway; its loss is handled there
-                self.log("kobracontrol: Anycubic Cloud unsubscribe not sent (%s)" % e)
+            # a printer that subscribed the same topic meanwhile: its SUBSCRIBE may have gone before the UNSUBSCRIBE
+            # (one that records the topic after this look sends it after); subscribe it again
+            with self._lock:
+                again = [t for t in gone if any(t in c.topics for c in self._channels if c.client is channel.client)]
+            for topic in again:
+                channel.client.subscribe(topic)
+        except (mqtt.MqttError, OSError) as e:   # the session is ending anyway; its loss is handled there
+            self.log("kobracontrol: Anycubic Cloud unsubscribe not sent (%s)" % e)
 
 
 class LinkedPrinter(kobra.Printer):

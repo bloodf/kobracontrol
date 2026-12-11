@@ -145,7 +145,7 @@ export class CloudCamera {
 
   /** The printer's video/report (the plugin passes it on in the status): act only while this page watches. */
   report(r: VideoReport): void {
-    if (r.n < this.lastN) this.lastN = this.startN = 0;   // the plugin's count started again (a reload)
+    if (r.n < this.lastN) this.lastN = this.startN = this.failedN = 0;   // the plugin's count started again (a reload)
     this.lastN = Math.max(this.lastN, r.n);
     // the start failing on the printer: only a report that came after this run asked (not one left from before)
     if (r.action === 'startCapture' && ['pushFailed', 'initFailed', 'connectError'].includes(r.state)) {

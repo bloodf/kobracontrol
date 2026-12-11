@@ -52,6 +52,23 @@ class CloudPrintOptions(unittest.TestCase):
         self.assertEqual([o["data"]["task_settings"] for o in self.orders][1], {"ai_detect": 0, "camera_timelapse": 1})
         self.assertEqual(len(self.orders), 2)
 
+    def test_a_timeout_never_sends_the_print_again(self):
+        # the order may have gone through before the answer was lost: a second one could start a second print
+        def timeout(b):
+            self.orders.append(b)
+            raise cloud.CloudError("Anycubic Cloud not reachable (timed out)", code="unreachable")
+        self.api.send_order = timeout
+        with self.assertRaises(cloud.CloudError):
+            self.account.start_print(52074, 5, task=self.lan_task(ALL_ON))
+        self.assertEqual(len(self.orders), 1)
+
+    def test_the_fallback_keeps_every_no_file_retry(self):
+        answers = [{"code": 0, "msg": "params error"}] + [{"code": 0, "msg": "No file found"}] * (cloud.NO_FILE_TRIES - 1) \
+            + [{"code": 1}]
+        self.api.send_order = lambda b: self.orders.append(b) or answers[len(self.orders) - 1]
+        self.account.start_print(52074, 5, task=self.lan_task(ALL_ON))
+        self.assertEqual(len(self.orders), cloud.NO_FILE_TRIES + 1)
+
     def test_a_file_on_the_printer_gets_them_too(self):
         data = cloud.local_print_data("a.gcode", 1, self.lan_task({"timelapse": True, "auto_leveling": True}))
         self.assertEqual(data["task_settings"], {"ai_detect": 0, "camera_timelapse": 1, "auto_leveling": 1})

@@ -76,6 +76,29 @@ class AccountLinkTests(unittest.TestCase):
         self.assertFalse(self.link.connected)
         wait(lambda: not [t for t in threading.enumerate() if t.name == "kobracontrol-mqtt"])
 
+    def test_a_topic_another_printer_still_holds_is_kept(self):
+        a, _, _ = self.printer("devA")
+        a2, ra2, _ = self.printer("devA")   # the same printer again (cloud switched off and on, the old one still closing)
+        a.close()
+        time.sleep(0.2)
+        self.assertEqual(self.fake.unsubscriptions, [])
+        self.assertTrue(a2.connected)
+
+    def test_a_subscribe_racing_the_unsubscribe_is_sent_again(self):
+        a, _, _ = self.printer("devA")
+        client = a._client.client
+        unsubscribe, late = client.unsubscribe, []
+
+        def racing(topic):   # the same printer subscribes again while A's UNSUBSCRIBE is on its way
+            if not late:
+                late.append(self.printer("devA")[0])
+            unsubscribe(topic)
+        client.unsubscribe = racing
+        self.printer("devB")
+        a.close()
+        topic = "anycubic/anycubicCloud/v1/printer/public/20021/devA/#"
+        wait(lambda: self.fake.unsubscriptions == [topic] and self.fake.subscriptions.count(topic) == 3)
+
     def test_a_broker_drop_reaches_every_printer_and_they_resubscribe_on_the_new_session(self):
         a, _, da = self.printer("devA")
         b, _, db = self.printer("devB")
@@ -265,6 +288,26 @@ class CloudOffline(unittest.TestCase):
         self.assertEqual(sum("Sign in again" in line for line in logs), 1, "said once")
         self.assertFalse([m for m in self.published if m.get("type") == "offline" and not m.get("quiet")][1:],
                          "no repeating alert")
+
+    def test_a_renewal_that_never_reached_anycubic_is_retried_not_held(self):
+        # the broker refused, the renewal hit a network blip: no "sign in again", the backoff tries again
+        self.fake.connack_code = 5
+        http = self.account.http
+
+        def offline(method, host, path, *a, **k):
+            if path.endswith("/v3/public/loginWithAccessToken"):
+                raise cloud.CloudError("Anycubic Cloud not reachable (timed out)", code="unreachable")
+            return http(method, host, path, *a, **k)
+        self.account.http = offline
+        conn = self.start()
+        wait(lambda: len(self.fake.client_ids) >= 1 and conn.error)
+        time.sleep(0.3)
+        self.assertFalse(conn.held)
+        self.assertFalse(self.account.expired)
+        self.account.http = http
+        self.fake.connack_code = None
+        with mock.patch.object(cloud, "mqtt_login", lambda token, email: ("pcf_" + token, self.fake.username, "pw")):
+            wait(lambda: conn.connected, timeout=6)
 
     def test_signing_out_ends_the_account_session_cleanly(self):
         conn = self.start()

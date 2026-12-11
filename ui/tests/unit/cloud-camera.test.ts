@@ -75,3 +75,15 @@ test("a refusal that comes while the ticket is on its way ends the start", async
   await starting;
   assert.ok(states.includes('error:network'), states.join());
 });
+
+test("a refusal counted before the plugin's count restarted does not end a new start", async () => {
+  fakeAgora(async () => {});
+  const states: string[] = [];
+  const cam = new CloudCamera(() => null, { sdk: async () => ({ text: '', parts: 1 }), ticket: async () => TICKET },
+    (s, e) => states.push(e ? `${s}:${e}` : s));
+  cam.report({ n: 40, action: 'startCapture', state: 'pushFailed', code: 1 });   // the old connection's count
+  cam.report({ n: 2, action: 'info', state: '', code: null });                     // a new connection counts from 1
+  await cam.start();
+  assert.ok(!states.includes('error:network'), states.join());
+  await cam.stop();
+});
