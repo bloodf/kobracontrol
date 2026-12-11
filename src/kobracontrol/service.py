@@ -343,6 +343,7 @@ class Service(LocatingMixin, FilesMixin, JobsMixin, StockMixin, UsageMixin, Clou
         self._camera_refused = set()
         self._shared = None   # the printers last published for Spooler (_share_printers)
         self._release_after = set()   # released while a print there was still tracked: closed once it is settled
+        self._ambiguous_tags = {}  # host -> normalized tag keys quarantined for this service session
         self._tag_sync_at = {}   # host -> when to sync its loaded tags with Spoolman (#189); inf once done; kept on a switch
         self._reset_printer_state()
         self.cloud = None   # cloud.Account when Settings turn Anycubic Cloud on (plugin.py); None = LAN only
@@ -1008,16 +1009,31 @@ class Service(LocatingMixin, FilesMixin, JobsMixin, StockMixin, UsageMixin, Clou
         slots, changed, new_tags = self._changed_slots(conn)
         if slots is None:
             return
+        # A single Spoolman spool cannot belong to two ready physical slots.
+        # Use the full normalized snapshot, not just changed slots or spool rows.
+        ready_by_tag = {}
+        if target.spoolman_tag_field:
+            for g, slot in slots.items():
+                key = sm.tag_key(slot.get("tag"))
+                if slot["status"] == 5 and key:
+                    ready_by_tag.setdefault(key, set()).add(g)
+        with self.lock:
+            # We cannot establish snapshot completeness here. Do not treat a
+            # missing or nonready slot as proof that an observed conflict ended.
+            quarantined = self._ambiguous_tags.setdefault(conn.host, set())
+            quarantined.update(key for key, group in ready_by_tag.items() if len(group) > 1)
+            ambiguous = {g for key, group in ready_by_tag.items() if key in quarantined for g in group}
+        changed = [g for g in changed if g not in ambiguous]
+        new_tags -= ambiguous
         initial, real = set(), set(changed)
         with self.lock:
             sync = bool(target.spoolman_tag_field) and time.monotonic() >= self._tag_sync_at.get(conn.host, 0)
         if sync:   # #189: once per host, spools tapped and loaded while OrcaSlicer was closed. A tag two loaded
             # slots read names neither; no colour fallback for these. Put off first: any failure retries in a minute.
             self._tag_sync_done(conn.host, sync, time.monotonic() + TAG_SYNC_RETRY)
-            keys = [sm.tag_key(s.get("tag")) for s in slots.values() if s["status"] == 5]
             # A hub slot's sku on connect may be a cached one (see _changed_slots): never linked from it.
-            initial = {g for g, s in slots.items() if g not in new_tags and s.get("box_id", 0) >= 0
-                       and s["status"] == 5 and s.get("tag") and keys.count(sm.tag_key(s["tag"])) == 1}
+            initial = {g for g, s in slots.items() if g not in new_tags and g not in ambiguous and s.get("box_id", 0) >= 0
+                       and s["status"] == 5 and sm.tag_key(s.get("tag"))}
             changed, new_tags = changed + sorted(initial - real), new_tags | initial
         if not changed:
             self._tag_sync_done(conn.host, sync, math.inf)
