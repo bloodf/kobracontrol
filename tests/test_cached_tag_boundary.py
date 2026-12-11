@@ -24,11 +24,11 @@ class CachedTagBoundary(unittest.TestCase):
         svc._data = lambda c: {'slots': slots}
         return svc, conn, target
 
-    def test_ambiguous_states_keep_sku_but_not_tag_on_any_head(self):
+    def test_hub_states_1_and_2_keep_the_tag_ace_states_do_not(self):
+        """Kobra X reports tapped tags with edit_status 1/2 (#155, #188); whether one is new is _changed_slots' call."""
         for state in (1, 2, '1', '2'):
-            s = hub(edit_status=state)
-            self.assertEqual(s['sku'], 'old')
-            self.assertEqual(s['tag'], '')
+            self.assertEqual(hub(edit_status=state)['tag'], 'old')
+            self.assertEqual(ace._to_slot(dict(index=0, status=5, edit_status=state, sku='old'), 0, 0, 0)['tag'], '')
 
     def test_first_report_and_repeat_do_not_relocate_tagged_spool(self):
         spool = dict(raw_spool(1, colour='00FF00'), extra={'kobra_tag': '"old"'})
@@ -69,6 +69,18 @@ class CachedTagBoundary(unittest.TestCase):
                 slots[:] = [dict(slots[0], tag='new', sku='new')]
                 svc._follow_one(svc.generation, conn, target, True)
                 self.assertEqual(FakeSm.calls, [(1, 'Anycubic Kobra X S1')])
+
+    def test_a_hub_tap_of_another_tag_links_with_edit_status_1(self):
+        """Kobra X (#188): unload, tap a tag with another sku, load. The hub reports edit_status 1, still a real read."""
+        spool = dict(raw_spool(1, colour='00FF00'), extra={'kobra_tag': '"new"'})
+        slots = [hub(status=4, edit_status=2)]
+        svc, conn, target = self.setup_service(slots, [spool])
+        svc._follow_one(svc.generation, conn, target, True)
+        slots[:] = [hub(status=4, edit_status=2, sku='new')]
+        svc._follow_one(svc.generation, conn, target, True)
+        slots[:] = [hub(sku='new')]
+        svc._follow_one(svc.generation, conn, target, True)
+        self.assertEqual(FakeSm.calls, [(1, 'Anycubic Kobra X S1')])
 
     def test_placeholder_never_becomes_a_filament_observation(self):
         svc, conn, _ = self.setup_service([hub()], [])

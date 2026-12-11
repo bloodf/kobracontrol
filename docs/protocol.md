@@ -194,15 +194,19 @@ extra values are JSON-encoded strings and the spool's other extras are sent back
 another type is refused with its own message, and the tag field can never be `orca_filament_preset` (Remember would
 overwrite the preset's name). `edit_status` 0 is also accepted as `"0"` or `0.0`, never as `false`.
 
-Kobra X head hub reports may keep an old SKU after unloading, and `edit_status` 1 or 2 does not prove a fresh
-physical tag read. Those values remain visible as `sku`, but are not treated as an RFID `tag` or used to infer a new
-tag on reload. A first connection only establishes a baseline: it does not automatically link already loaded tags.
-Use an explicit manual Spoolman link when a fresh tag read cannot be established. Existing automatic colour matching
-is a separate setting and is unchanged. Do not infer Kobra X identity from a negative box ID alone.
-
-The Kobra X field reports and contributions by @Trentan (#188/#190, integrated in #197) establish useful firmware
-behaviour, but not a reliable physical-tag identity for automatic inventory writes. Startup sync and SKU inference
-are deferred until that distinction can be preserved without reassigning the wrong spool.
+Kobra X head hub slots (`box_id` -1, model_id 40002) report `edit_status` 1 (loaded) or 2 (unloaded) even for a
+tapped tag, and keep `sku` after the slot is unloaded (`status` 4); seen on a Kobra X with self-written NTAG215 tags
+(@Trentan, PR #188). So a hub slot's `tag` is its `sku` for `edit_status` 0, 1 or 2. Because the sku stays, an
+untagged spool loaded without a tap still reports the earlier spool's sku (#198). A hub slot's tag is therefore new
+only when it differs from the tag the slot had when last seen loaded (or when first seen in this OrcaSlicer session),
+whatever it was in between: unload, tap another tag, load links; unload, load without a tap does not. Tapping the
+same tag again can't be told from no tap, so it does not link either (link by hand). ACE Pro slots keep the rules
+above. Once per printer per OrcaSlicer session, on the first box report after connecting (OrcaSlicer opened after a
+spool was loaded, #189), a loaded ACE Pro slot whose tag names one spool is linked to it, with no colour fallback;
+hub slots are left out (their sku may be cached), a tag two loaded slots read is skipped, and a link to an untagged
+spool that still matches the slot's colour is kept as made by hand. When Spoolman does not answer, that sync is
+tried again a minute later, without a notice. Samples taken before the first box report are not kept (the slots
+then are a placeholder).
 
 Not checked on a printer: whether a self-written tag's SKU reaches an ACE Pro's `sku` as written, and how long it stays
 there after the spool is pulled.
