@@ -47,6 +47,8 @@ NOT_SENT = lazy("Nothing was sent: %s")
 CHANGED = lazy("The spool's used weight changed in Spoolman since this use was sent, so Kobra Control can't tell whether "
                "it arrived and won't send it again. Check the spool in Spoolman, then mark it as checked.")
 BUSY = lazy("Another OrcaSlicer window is working on this filament use; nothing was sent.")
+MAX_MOVES = 8      # landing tokens an entry keeps (_shift): more than one save can fail in a row
+BOOK_WAIT = 1.0    # s a booking waits for another window's Try again on the spool; then it is retried later
 RETRY_WAIT = 30.0   # s another window's Try again may take (a Spoolman read and write)
 # s after a call that may have landed before Try again sends it again: Spoolman may still apply a request whose answer
 # was lost (a timeout), and with no idempotency key a resend before then could book it twice.
@@ -245,6 +247,7 @@ class Ledger:
         self.unconfirmed = []     # [{"id", "at", "spool", "grams", "slot", "file", "error", "job", "printer", "spoolman"}]
         self.acknowledged = []    # the same entries plus "acknowledged_at", once the user checked them in Spoolman
         self.seen = {}            # host -> time.monotonic() of the last observation
+        self._landings = []       # [(booking, used weight before it, token)] landed in Spoolman, not saved yet (_shift)
         self.save_error = ""
         self.restore_notice = ""
         self._lost = set()
@@ -281,21 +284,22 @@ class Ledger:
         stays in memory, and is reported). Jobs another window removed or is booking are dropped here too, their
         ids left in self._lost. landed: (booking, used weight before it), a booking that is in Spoolman now: in the
         same write, the marks of other entries for its spool move up (_shift): this Ledger's at once, so they stay
-        moved when the write fails (the booking is in Spoolman), and another window's ones in the merge."""
+        moved when the write fails (the booking is in Spoolman), and another window's ones in the merge, with their rev
+        raised there (_stamped). A landing is applied again on every save until one is written."""
         self._lost = set()
-        self._landed, self._moved, self._merged_now = landed, set(), False
+        if landed is not None:   # kept until a save writes it (review r6): a failed one is applied again next time
+            self._landings = self._landings + [(*landed, uuid.uuid4().hex)]
+        self.unconfirmed = self._shift(self.unconfirmed)   # this Ledger's at once; the merge moves the file's copies
         if self.store is None:
-            self.unconfirmed = self._shift(self.unconfirmed)
+            self._landings = []
             return True
         self._written = self._base
         try:
             self.store.save(list(self.jobs.values()), self.unconfirmed, self.acknowledged, merge=self._merge)
         except OSError as e:
-            if not self._merged_now:   # shifted after the merge, never before (review r6: its rev bump beat a newer mark)
-                # ponytail: the rev bumped here can still tie with another window's change made before the next save
-                self.unconfirmed = self._shift(self.unconfirmed)
             self.save_error = tr("can't save the print ledger (%s); pending prints won't survive a restart") % e
             return False
+        self._landings = []
         self._base = self._written
         self.save_error = ""
         return True
@@ -309,7 +313,6 @@ class Ledger:
         """What to write: this Ledger's entries, less those another window removed since this one last read the
         file (and jobs another window claimed for booking), plus the entries only another window has."""
         old = self._base
-        self._merged_now = True
         self._base = self._ids(disk_jobs, disk_unconfirmed, disk_acknowledged)   # if the write fails
         theirs, base = {j.id: j for j in disk_jobs}, old["jobs"]
         self._lost = {i for i in base if i not in theirs} | \
@@ -335,31 +338,35 @@ class Ledger:
         foreign = [j for j in foreign if id(j) in keep]
         mine = list(self.jobs.values())
         jobs = foreign[max(0, len(foreign) + len(mine) - MAX_JOBS):] + mine
-        self.unconfirmed, unconfirmed = map(self._shift, self._merged(old, "unconfirmed", self.unconfirmed,
-                                                                      disk_unconfirmed, MAX_UNCONFIRMED))
+        self.unconfirmed, unconfirmed = (self._stamped(e, disk_unconfirmed) for e in self._merged(
+            old, "unconfirmed", self.unconfirmed, disk_unconfirmed, MAX_UNCONFIRMED))
         self.acknowledged, acknowledged = self._merged(old, "acknowledged", self.acknowledged, disk_acknowledged,
                                                        MAX_ACKNOWLEDGED)
         self._written = self._ids(jobs, unconfirmed, acknowledged)
         return jobs, unconfirmed, acknowledged
 
     def _shift(self, entries):
-        """`entries` with the marks moved for the booking that landed in this save (review r4 C3, r5): another
-        entry for the same spool marked at the weight that booking started from would read its rise as its own
-        landing, so its mark moves up by the booking's grams. Each entry once per landing (self._moved: those moved)."""
-        if self._landed is None:
-            return entries
-        booking, before = self._landed
+        """`entries` with the marks moved for the bookings that landed and are not saved yet (review r4 C3, r5, r6):
+        another entry for the same spool marked at the weight a booking started from would read its rise as its own
+        landing, so its mark moves up by the booking's grams. Each entry once per landing, whichever copy (this
+        Ledger's or the file's): the landing's token is kept in the entry ("moves")."""
+        for booking, before, token in self._landings:
+            def same(u):
+                return (token not in (u.get("moves") or ()) and u.get("id") != booking["id"]
+                        and u.get("spool") == booking["spool"] and u.get("spoolman") == booking["spoolman"]
+                        and u.get("used_before") is not None and abs(u["used_before"] - before) <= LANDED)
+            entries = [{**u, "used_before": round(u["used_before"] + float(booking["grams"]), 2),
+                        "moves": ((u.get("moves") or [])[-(MAX_MOVES - 1):]) + [token]} if same(u) else u
+                       for u in entries]
+        return entries
 
-        def same(u):
-            return (id(u) not in self._moved and u.get("id") != booking["id"] and u.get("spool") == booking["spool"]
-                    and u.get("spoolman") == booking["spoolman"] and u.get("used_before") is not None
-                    and abs(u["used_before"] - before) <= LANDED)
-
-        def moved(u):
-            new = {**u, "used_before": round(u["used_before"] + float(booking["grams"]), 2), "rev": u.get("rev", 0) + 1}
-            self._moved.add(id(new))
-            return new
-        return [moved(u) if same(u) else u for u in entries]
+    def _stamped(self, entries, disk):
+        """`entries` moved (_shift), and those a landing not saved yet moved with a rev above the file's copy: another
+        window's older copy then never overwrites the move, and a newer one there (a Try again's mark) was taken and
+        moved instead of tied with (review r6)."""
+        tokens, revs = {t for *_, t in self._landings}, {u["id"]: u.get("rev", 0) for u in disk}
+        return [{**u, "rev": max(u.get("rev", 0), revs.get(u.get("id"), 0)) + 1}
+                if tokens.intersection(u.get("moves") or ()) else u for u in self._shift(entries)]
 
     def _merged(self, old, kind, mine, disk, cap):
         """(this Ledger's entries still valid, entries to write) for the unconfirmed or acknowledged list."""
@@ -788,12 +795,15 @@ class UsageMixin:
             # review r6: a Try again never reads the spool's weight between this read, send and save (else it takes this
             # booking's rise for its own landing)
             held = contextlib.ExitStack()
-            try:
-                held.enter_context(self._spool_lock())
-            except filelock.Busy:   # another window's Try again kept it: nothing sent; tried again later
+            try:   # short: this is the status thread; a booking that can't have it now is simply retried later
+                held.enter_context(self._spool_lock(BOOK_WAIT))
+            except filelock.Busy as e:   # another window's Try again kept it (or no lock file): nothing sent
+                self.log("kobracontrol: booking %s waits: %s" % (job.path, e))
                 self.ledger.retry_later(job)
-                self._job_notice(job, tr("Spoolman usage for %s waits for a retry: %s") % (job.path, tr(BUSY)))
-                return
+                if not getattr(job, "retry_noted", False):
+                    job.retry_noted = True
+                    self._job_notice(job, tr("Spoolman usage for %s waits for a retry: %s") % (job.path, tr(BUSY)))
+                break
             with held:
                 step = self._book_slot(job, client, slot, grams, sid)
             if step == "stop":
@@ -868,11 +878,12 @@ class UsageMixin:
         with self._one_at_a_time():
             return self._retry(str(id))
 
-    def _spool_lock(self):
+    def _spool_lock(self, wait=None):
         """Try again, "I checked it" and each booked slot: one at a time across OrcaSlicer windows. Raises filelock.Busy.
         ponytail: one lock for every spool; per server/spool lock files if bookings ever queue behind it."""
         store = self.ledger.store
-        return filelock.locked(store.path + ".retry", wait=RETRY_WAIT) if store else contextlib.nullcontext()
+        return filelock.locked(store.path + ".retry", wait=RETRY_WAIT if wait is None else wait) if store \
+            else contextlib.nullcontext()
 
     @contextlib.contextmanager
     def _one_at_a_time(self):
