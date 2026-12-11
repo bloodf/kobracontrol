@@ -372,6 +372,7 @@ class Service(LocatingMixin, FilesMixin, JobsMixin, StockMixin, UsageMixin, Clou
 
     def _reset_printer_state(self):   # caller holds self.lock (or is __init__): a printer switch
         self.spools, self.bindings, self._last_slots = [], {}, {}
+        self._hub_tags = {}   # host -> {head hub slot: its tag when last seen loaded, or first seen} (_changed_slots)
         self._stock_missing_since = None
         self._units, self._feed_acks, self._capture = {}, {}, None
         if hasattr(self, "_details"):   # FilesMixin's per-printer file details
@@ -969,18 +970,23 @@ class Service(LocatingMixin, FilesMixin, JobsMixin, StockMixin, UsageMixin, Clou
         if not view.get("boxes_reported") and view.get("transport") != "cloud":
             return None, [], set()
         slots = {s["global_index"]: s for s in self._data(conn)["slots"]}
+        # Kobra X's head hub (box_id < 0) keeps an unloaded slot's sku, so a spool loaded without a tap still reports
+        # the last tag: there a tag is new only when it differs from the one the slot had when last seen loaded (or
+        # first seen), wherever it changed in between (unload, tap, load). ACE Pro keeps #169's rule.
+        hub = {g: s.get("tag") for g, s in slots.items() if s.get("box_id", 0) < 0}
         with self.lock:
             previous = self._last_slots.get(conn.host)
+            seen = self._hub_tags.get(conn.host, {})
             self._last_slots = {**self._last_slots, conn.host: slots}
+            self._hub_tags = {**self._hub_tags, conn.host: {
+                **seen, **{g: t for g, t in hub.items() if g not in seen or slots[g]["status"] == 5}}}
         if previous is None:
             return slots, [], set()
         changed = [g for g, s in slots.items() if s["status"] == 5 and sm.slot_changed(previous.get(g), s)]
-        # Kobra X's head hub (box_id < 0) keeps an unloaded slot's sku, so unload, tap, load reads the same tag:
-        # there coming back loaded is a new tag too. ACE Pro keeps #169's rule (only a changed tag is new).
         return slots, changed, {
             g for g in changed
-            if slots[g].get("tag") != (previous.get(g) or {}).get("tag")
-            or (slots[g].get("box_id", 0) < 0 and (previous.get(g) or {}).get("status") != 5)
+            if (slots[g].get("tag") != seen.get(g, hub[g]) if g in hub
+                else slots[g].get("tag") != (previous.get(g) or {}).get("tag"))
         }
 
     def _tag_sync_done(self, host, sync, at):
@@ -1009,7 +1015,8 @@ class Service(LocatingMixin, FilesMixin, JobsMixin, StockMixin, UsageMixin, Clou
             # slots read names neither; no colour fallback for these. Put off first: any failure retries in a minute.
             self._tag_sync_done(conn.host, sync, time.monotonic() + TAG_SYNC_RETRY)
             keys = [sm.tag_key(s.get("tag")) for s in slots.values() if s["status"] == 5]
-            initial = {g for g, s in slots.items() if g not in new_tags
+            # A hub slot's sku on connect may be a cached one (see _changed_slots): never linked from it.
+            initial = {g for g, s in slots.items() if g not in new_tags and s.get("box_id", 0) >= 0
                        and s["status"] == 5 and s.get("tag") and keys.count(sm.tag_key(s["tag"])) == 1}
             changed, new_tags = changed + sorted(initial - real), new_tags | initial
         if not changed:

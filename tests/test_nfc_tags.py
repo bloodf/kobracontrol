@@ -269,7 +269,7 @@ class FollowByTag(unittest.TestCase):
         return svc, conn
 
     def test_initial_connect_is_tried_again_after_spoolman_failed(self):
-        svc, conn = self.initial([{**raw_spool(2), "extra": {"kobra_tag": '"1"'}}], [hub_slot(0, sku="1", edit_status=1)],
+        svc, conn = self.initial([{**raw_spool(2), "extra": {"kobra_tag": '"1"'}}], [slot(sku="1", edit_status=0)],
                                  selected=False, fail="spools")
         self.assertEqual(FakeSm.calls, [])
         FakeSm.fail = None
@@ -285,7 +285,7 @@ class FollowByTag(unittest.TestCase):
         svc, published, _ = bare_service(self)
         conn = reported()
         attach(svc, conn, spoolman_url="http://sm.invalid", spoolman_tag_field="kobra_tag")
-        svc._data = lambda c: {"slots": [hub_slot(0, sku="1", edit_status=1)]}
+        svc._data = lambda c: {"slots": [slot(sku="1", edit_status=0)]}
         svc.job_options = mock.Mock(side_effect=RuntimeError("boom"))
         with self.assertRaises(RuntimeError):
             svc._follow_one(svc.generation, conn, svc.target, False)
@@ -293,23 +293,23 @@ class FollowByTag(unittest.TestCase):
 
     def test_a_slot_whose_colour_changed_is_still_synced_on_connect(self):
         """A retry tick where the slot also changed (same tag): its tag still links it, once."""
-        svc, conn = self.initial([{**raw_spool(2), "extra": {"kobra_tag": '"1"'}}], [hub_slot(0, sku="1", edit_status=1)],
+        svc, conn = self.initial([{**raw_spool(2), "extra": {"kobra_tag": '"1"'}}], [slot(sku="1", edit_status=0)],
                                  fail="spools")
         FakeSm.fail = None
-        svc._data = lambda c: {"slots": [hub_slot(0, sku="1", edit_status=1, color=[250, 0, 0])]}
+        svc._data = lambda c: {"slots": [slot(sku="1", edit_status=0, color=[250, 0, 0])]}
         later = time.monotonic() + service.TAG_SYNC_RETRY + 1
         with mock.patch.object(service.time, "monotonic", return_value=later):
             svc._follow_one(svc.generation, conn, svc.target, True)
         self.assertEqual(FakeSm.calls, [(2, "Anycubic Kobra X S1")])
 
     def test_a_failed_connect_sync_alone_posts_no_notice(self):
-        self.initial([{**raw_spool(2), "extra": {"kobra_tag": '"1"'}}], [hub_slot(0, sku="1", edit_status=1)],
+        self.initial([{**raw_spool(2), "extra": {"kobra_tag": '"1"'}}], [slot(sku="1", edit_status=0)],
                      selected=False, fail="spools")
         self.assertFalse([m for m in self.published if m.get("type") == "notice"])
 
     def test_initial_connect_runs_once_not_again_after_a_printer_switch(self):
         """A hand link made after the connect sync stays when the printer state is reset (switch, relocation)."""
-        svc, conn = self.initial([{**raw_spool(2), "extra": {"kobra_tag": '"1"'}}], [hub_slot(0, sku="1", edit_status=1)])
+        svc, conn = self.initial([{**raw_spool(2), "extra": {"kobra_tag": '"1"'}}], [slot(sku="1", edit_status=0)])
         self.assertEqual(FakeSm.calls, [(2, "Anycubic Kobra X S1")])
         FakeSm.calls[:] = []
         FakeSm.spools_data = [{**raw_spool(2), "extra": {"kobra_tag": '"1"'}},
@@ -322,35 +322,40 @@ class FollowByTag(unittest.TestCase):
     def test_initial_connect_leaves_a_tag_shared_by_two_loaded_slots_alone(self):
         """Two slots reading one tag name no slot: linking both would bounce the spool between them every launch."""
         self.initial([{**raw_spool(2), "extra": {"kobra_tag": '"1"'}}],
-                     [hub_slot(0, sku="1", edit_status=1), hub_slot(1, sku="1", edit_status=1)])
+                     [slot(sku="1", edit_status=0), ace._to_slot({"index": 1, "status": 5, "type": "PLA", "color": [255, 0, 0], "sku": "1", "edit_status": 0}, 1, 0, 1)])
         self.assertEqual(FakeSm.calls, [])
 
     def test_initial_connect_keeps_a_hand_link_to_an_untagged_spool_that_still_matches(self):
         """The tradeoff in #189: a slot linked by hand to an untagged spool of its colour is not snapped back."""
         self.initial([{**raw_spool(1, location="Anycubic Kobra X S1"), "extra": {}},
                       {**raw_spool(2, colour="00FF00"), "extra": {"kobra_tag": '"1"'}}],
-                     [hub_slot(0, sku="1", edit_status=1)])
+                     [slot(sku="1", edit_status=0)])
         self.assertEqual(FakeSm.calls, [])
 
     def test_initial_connect_replaces_a_link_to_a_spool_with_another_tag(self):
         """A spool swapped while OrcaSlicer was closed: the old spool's own tag says it is not this one."""
         self.initial([{**raw_spool(1, location="Anycubic Kobra X S1"), "extra": {"kobra_tag": '"2"'}},
                       {**raw_spool(2, colour="00FF00"), "extra": {"kobra_tag": '"1"'}}],
-                     [hub_slot(0, sku="1", edit_status=1)])
+                     [slot(sku="1", edit_status=0)])
         self.assertEqual(FakeSm.calls, [(2, "Anycubic Kobra X S1"), (1, "")])
 
     def test_initial_connect_replaces_a_link_whose_colour_no_longer_matches(self):
         self.initial([{**raw_spool(1, location="Anycubic Kobra X S1", colour="0000FF"), "extra": {}},
                       {**raw_spool(2, colour="00FF00"), "extra": {"kobra_tag": '"1"'}}],
-                     [hub_slot(0, sku="1", edit_status=1)])
+                     [slot(sku="1", edit_status=0)])
         self.assertEqual(FakeSm.calls, [(2, "Anycubic Kobra X S1"), (1, "")])
+
+    def test_initial_connect_never_links_a_kobra_x_hub_slot(self):
+        """The hub keeps an unloaded slot's sku, so on connect its tag may belong to a spool loaded before (#198)."""
+        self.initial([{**raw_spool(2), "extra": {"kobra_tag": '"1"'}}], [hub_slot(0, sku="1", edit_status=1)])
+        self.assertEqual(FakeSm.calls, [])
 
     def test_initial_connect_without_a_tag_field_writes_nothing(self):
         svc, _, _ = bare_service(self)
         conn = reported()
         attach(svc, conn, spoolman_url="http://sm.invalid", spoolman_tag_field="")
         FakeSm.spools_data = [raw_spool(1)]
-        svc._data = lambda c: {"slots": [hub_slot(0, sku="1", edit_status=1)]}
+        svc._data = lambda c: {"slots": [slot(sku="1", edit_status=0)]}
         svc._follow_one(svc.generation, conn, svc.target, True)
         self.assertEqual(FakeSm.calls, [])
 
@@ -366,13 +371,31 @@ class ChangedTags(unittest.TestCase):
         self.assertEqual(svc._changed_slots(conn)[1:], ([0], set()))  # colour changed, same tag
         self.assertEqual(svc._changed_slots(conn)[1:], ([0], {0}))    # a new tag
 
-    def test_reloading_an_unloaded_slot_with_cached_sku_is_a_new_tag(self):
+    def hub_samples(self, *samples):
         svc, _, _ = bare_service(self)
         conn = reported()
-        views = iter([[hub_slot(sku="1", status=4, edit_status=2)], [hub_slot(sku="1", status=5, edit_status=1)]])
+        views = iter([[hub_slot(sku=sku, status=status, edit_status=1 if status == 5 else 2)] for sku, status in samples])
         svc._data = lambda c: {"slots": next(views)}
-        self.assertEqual(svc._changed_slots(conn)[1:], ([], set()))
-        self.assertEqual(svc._changed_slots(conn)[1:], ([0], {0}))
+        return [svc._changed_slots(conn)[1:] for _ in samples]
+
+    def test_a_hub_slot_reloaded_with_its_cached_sku_is_not_a_new_tag(self):
+        """#198: the hub keeps an unloaded slot's sku, so an untagged spool loaded there still reports it."""
+        self.assertEqual(self.hub_samples(("1", 4), ("1", 5))[1], ([0], set()))
+        self.assertEqual(self.hub_samples(("1", 5), ("1", 4), ("1", 5))[2], ([0], set()))
+
+    def test_a_hub_slot_tapped_while_unloaded_then_loaded_is_a_new_tag(self):
+        """Kobra X (#188): unload, tap another tag (sku changes while unloaded), load: a new tag."""
+        self.assertEqual(self.hub_samples(("1", 5), ("1", 4), ("2", 4), ("2", 5))[3], ([0], {0}))
+        self.assertEqual(self.hub_samples(("1", 4), ("2", 5))[1], ([0], {0}))
+
+    def test_a_hub_tag_once_loaded_is_the_new_reference(self):
+        """After 2 was loaded, unloading and reloading with 2 still cached is not new; tapping 1 again is."""
+        out = self.hub_samples(("1", 5), ("2", 5), ("2", 4), ("2", 5), ("1", 4), ("1", 5))
+        self.assertEqual([out[1], out[3], out[5]], [([0], {0}), ([0], set()), ([0], {0})])
+
+    def test_a_hub_tag_seen_while_unloaded_but_never_loaded_is_no_reference(self):
+        """Tapped 2 then 1 again while unloaded: loading 1 is the slot's old tag, not a new read."""
+        self.assertEqual(self.hub_samples(("1", 5), ("1", 4), ("2", 4), ("1", 4), ("1", 5))[4], ([0], set()))
 
     def test_an_ace_slot_coming_back_with_the_same_tag_is_not_a_new_tag(self):
         """ACE Pro (box_id >= 0) keeps #169's rule: only a changed tag is new, so a hand link survives a status flap."""
