@@ -88,6 +88,8 @@ SESSION_ENDED = lazy("Anycubic Cloud ended this session (the account signed in s
                      "could not renew it. Sign in again under Settings > Anycubic Cloud.")
 BROKER_REFUSED = lazy("Anycubic Cloud did not accept this sign-in for the printer's live status (code %s). Sign in again "
                       "under Settings > Anycubic Cloud.")
+NO_EMAIL = lazy("Anycubic Cloud gave no email address for this account, and the printer's live status needs one. Save "
+                "the diagnostics under Settings > General and send them with a report.")
 SIGN_IN_ENDED = lazy("Your Anycubic sign-in has ended. Sign in again under Settings > Anycubic Cloud.")
 INVALID_TOKEN = 10001           # the workbench token was rotated (a sign-in elsewhere): Account.call renews it once
 # At most RENEW_LIMIT automatic renewals in RENEW_WINDOW s. Each renewal is a sign-in that rotates the session of any
@@ -372,9 +374,10 @@ def rsa_encrypt(message, key=None, random=os.urandom):
 def mqtt_login(token, email, encrypt=rsa_encrypt):
     """(client_id, username, password) for the broker, from the workbench token: exactly Bob-41's formula
     (mqtt_auth_protocol.md §2, verified on the wire and accepted live), client id "pcf_" + md5(token). The broker
-    decrypts the password and checks the token against that id: any other id (0.29.2-0.30.0 signed md5(token + "/" +
-    printer id)) is refused with CONNACK 5. One session per account (cloudlink.py) needs one id; the token is this
-    app's own (its own loginWithAccessToken), so the id is not Anycubic Slicer Next's."""
+    decrypts the password and checks the token. 0.29.2-0.30.0 signed md5(token + "/" + printer id) instead, and a
+    Kobra 4 Combo report got CONNACK 5 with it: UNVERIFIED that the broker refuses other ids (hass-anycubic_cloud
+    connects with md5(email + "pcf")), but this is the one seen accepted. One session per account (cloudlink.py) needs
+    one id; the token is this app's own (its own loginWithAccessToken), so the id is not Anycubic Slicer Next's."""
     digest = hashlib.md5(token.encode()).hexdigest()
     password = base64.b64encode(encrypt(token.encode())).decode("ascii")
     client_id = "pcf_" + digest
@@ -487,6 +490,8 @@ class Account:
         self._gen = 0   # a sign-in or sign-out: a renewal begun before it changes nothing
         self._data = self.store.load()
         self._expired = False
+        # the token a broker refusal renewed to (CloudConnection._refused): refused as well, renewing again won't help
+        self.broker_renewed = None
         self._missed = {}   # printer id -> clock() before which its printing job is not looked for again (active_project)
         self.links = {}   # (broker host, port) -> cloudlink.AccountLink: the account's one MQTT session (cloudlink.shared)
         self.login_state = uuid.uuid4().hex   # the browser sign-in's state: only its address is taken
@@ -855,6 +860,8 @@ class Account:
         token = self._data.get("token")
         if not token:
             raise CloudError(tr(NOT_SIGNED_IN), code="signed_out")
+        if not self.email:   # the broker's username carries it: without one it can only refuse (CONNACK 4/5)
+            raise CloudError(tr(NO_EMAIL), code="signed_out")
         return mqtt_login(token, self.email)
 
     def mqtt_credentials(self, entry):
@@ -1144,7 +1151,6 @@ class CloudConnection(connection.Connection):
         self.account, self.printer_id, self.mqtt_host = account, printer_id(host), mqtt_host
         self.cloud_files, self.cloud_uploads = {}, {}   # CloudPrinter._files and _uploads, across reconnects
         self._rest_at = 0.0
-        self._renewed = None   # the token a broker refusal renewed to: refused too, renewing again does not help
         self.camera_report = None   # the printer's last video/report, for the page's cloud camera (cloud_camera.py)
         # Rinkhals' Moonraker at the printer's LAN address (rinkhals.MoonrakerPrinter) while it answers: CloudPrinter
         # sends moves and the fan there, and the view gives its MJPEG camera. lan_for (the service sets it): () -> that
@@ -1267,6 +1273,7 @@ class CloudConnection(connection.Connection):
             return False
         self._opened_at = time.monotonic()
         self.error, self.no_certificate, self.offline = "", False, False
+        self.account.broker_renewed = None   # the session works: a later refusal may renew it again
         self._connected.set()
         self.log("kobracontrol: connected to %s over Anycubic Cloud" % self.host)
         self._notify()
@@ -1277,8 +1284,9 @@ class CloudConnection(connection.Connection):
         for the user when only a new sign-in helps (a broker refusal renews the session once first)."""
         code = getattr(error, "code", None)
         broker = not self.http_failed   # the REST side answered: the printer is online, the broker step failed
-        if broker and code in (4, 5) and token != self._renewed and self.account._renew_after(token):
-            self._renewed = self.account._data.get("token")
+        fresh = token is not None and token == self.account.broker_renewed   # every printer of the account: one renewal
+        if broker and code in (4, 5) and not fresh and self.account._renew_after(token):
+            self.account.broker_renewed = self.account._data.get("token")
             self.log("kobracontrol: Anycubic Cloud session renewed; connecting again")
             self._fresh = True
             self._retry.set()   # at once, with the new session
@@ -1287,7 +1295,8 @@ class CloudConnection(connection.Connection):
         if code in (INVALID_TOKEN, "signed_out") or broker and code in (4, 5):
             self.held = True   # connection._backoff: no timer, a sign-in (service._signed_in) or Retry tries again
             ended = 0 < self.account.expires < time.time()
-            self._fail((tr(SIGN_IN_ENDED) if ended else tr(BROKER_REFUSED) % code) if code in (4, 5) else str(error), False)
+            why = tr(SIGN_IN_ENDED) if ended else tr(BROKER_REFUSED) % code if fresh else tr(SESSION_ENDED)
+            self._fail(why if code in (4, 5) else str(error), False)
             return
         # an offline printer or the cloud out of reach is a state; the broker out of reach while the cloud says the
         # printer is online (a firewall on port 8883, say) is said

@@ -1070,8 +1070,7 @@ class CloudConnectionOpen(unittest.TestCase):
         with mock.patch.object(self.account, "renew", return_value=False):
             self.assertFalse(self.conn._open())
         self.assertFalse(any("session renewed" in m for m in self.logs))
-        self.assertIn("did not accept this sign-in for the printer's live status (code 4). Sign in again under "
-                      "Settings > Anycubic Cloud", self.conn.error)
+        self.assertIn("Sign in again under Settings > Anycubic Cloud", self.conn.error)
         self.assertTrue(self.conn.held, "no retry on a timer: only a new sign-in (or Retry) tries again")
         self.assertFalse(self.conn.offline, "the account needs the user: said, not a calm offline state")
 

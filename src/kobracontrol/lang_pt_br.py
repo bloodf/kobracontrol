@@ -323,6 +323,7 @@ TEXT = {
     'Anycubic Cloud is off: turn it on under Settings > Anycubic Cloud': 'O Anycubic Cloud está desligado: ative-o em Ajustes > Anycubic Cloud',
     'Anycubic Cloud not reachable (%s)': 'Anycubic Cloud inacessível (%s)',
     "Anycubic Cloud did not accept this sign-in for the printer's live status (code %s). Sign in again under Settings > Anycubic Cloud.": 'A Anycubic Cloud não aceitou este login para o status ao vivo da impressora (código %s). Entre de novo em Ajustes > Anycubic Cloud.',
+    "Anycubic Cloud gave no email address for this account, and the printer's live status needs one. Save the diagnostics under Settings > General and send them with a report.": 'A Anycubic Cloud não informou um e-mail para esta conta, e o status ao vivo da impressora precisa de um. Salve o diagnóstico em Ajustes > Geral e envie com um relato.',
     'Anycubic Cloud ended this session (the account signed in somewhere else) and Kobra Control could not renew it. Sign in again under Settings > Anycubic Cloud.': 'A Anycubic Cloud encerrou esta sessão (a conta entrou em outro lugar) e o Kobra Control não conseguiu renová-la. Entre de novo em Ajustes > Anycubic Cloud.',
     'Anycubic Cloud refused it (code %s): %s': 'O Anycubic Cloud recusou (código %s): %s',
     'Anycubic Cloud returned no file id for the upload': 'O Anycubic Cloud não retornou um id de arquivo para o envio',

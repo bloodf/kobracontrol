@@ -571,6 +571,48 @@ class CloudOpen(unittest.TestCase):
         self.assertEqual(api.paths().count("/v3/public/loginWithAccessToken"), 1 + 1)
         self.assertTrue(conn.held)
 
+    def refusing_account(self):
+        tmp = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, tmp)
+        api = FakeApi()
+        account = cloud.Account(os.path.join(tmp, "cloud.json"), http=api)
+        account.sign_in(ACCESS)
+        account.clock = lambda: 1000.0
+        return api, account
+
+    def test_two_printers_of_one_account_renew_a_refused_session_once(self):
+        # the renewal is the account's: a second printer refused on the session the first renewed to does not renew it
+        # again (each renewal is a new sign-in that rotates the session)
+        api, account = self.refusing_account()
+        conns = [cloud.CloudConnection(h, account, lambda m: None, tls=lambda: None) for h in ("cloud:52074", "cloud:52075")]
+
+        class Refused(self.Inner):
+            def connect(self):
+                raise kobra.KobraError("not authorized", code=5)
+        with mock.patch.object(account, "_fresh", lambda pid: {"id": pid, "key": "k"}), \
+                mock.patch.object(cloud.cloudlink, "LinkedPrinter", lambda *a, **k: Refused()), \
+                mock.patch.object(cloud, "rsa_encrypt", lambda m: b"E" * 256):
+            for _ in range(3):
+                for conn in conns:
+                    conn._open()
+        self.assertEqual(api.paths().count("/v3/public/loginWithAccessToken"), 1 + 1)
+        self.assertTrue(all(c.held for c in conns))
+        self.assertTrue(all("(code 5)" in c.error for c in conns))
+
+    def test_a_renewed_session_that_worked_may_be_renewed_again_later(self):
+        conn, inner, opened = self.open_with(lambda inner: None)
+        conn.account.broker_renewed = "T1"
+        conn._open()
+        self.assertIsNone(conn.account.broker_renewed, "a working session clears it: a later refusal renews once more")
+
+    def test_an_account_without_an_email_says_so_instead_of_asking_the_broker(self):
+        _, account = self.refusing_account()
+        account._data["email"] = ""
+        with self.assertRaises(cloud.CloudError) as e:
+            account.mqtt_login()
+        self.assertEqual(e.exception.code, "signed_out")
+        self.assertIn("gave no email address", str(e.exception))
+
     def test_a_good_first_poll_connects(self):
         conn, inner, opened = self.open_with(lambda inner: None)
         self.assertTrue(opened)
