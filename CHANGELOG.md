@@ -4,6 +4,14 @@ All notable changes are listed here, in the [Keep a Changelog](https://keepachan
 
 ## [Unreleased]
 
+## [0.31.2] - 2026-12-11
+
+### Please test
+
+- **Two slots that read the same NFC tag** (Spoolman tag field set in Settings > Spoolman): the Spoolman spool should stay where it is and not move from one slot to the other. Two spools of the same Anycubic product in the ACE Pro should still each link by colour.
+
+Heating, print settings during a print and ACE drying over Anycubic Cloud stay off in this release.
+
 ### Fixed
 
 - **A Spoolman spool no longer jumps between two slots that read the same tag.** When two loaded slots reported the same NFC tag at once, automatic linking linked the tagged spool to one slot and then moved it to the other. Kobra Control now leaves a tag two loaded slots share alone for the rest of the session, so link those slots by hand. Slots that share a factory tag naming no spool, such as two spools of the same Anycubic product, still link by colour as before.
