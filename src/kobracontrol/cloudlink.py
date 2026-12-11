@@ -29,7 +29,7 @@ class Channel:
     def __init__(self, link, client, on_message):
         self.link, self.client, self.on_message = link, client, on_message
         self.on_close = None
-        self.prefixes = ()
+        self.prefixes, self.topics = (), ()
         self._open = True
 
     @property
@@ -40,14 +40,15 @@ class Channel:
     peer_cert = property(lambda self: self.client.peer_cert)
 
     def subscribe(self, topic, timeout=None):
-        """Routed from before the SUBACK: a report the broker sends right after it is not lost. ponytail: a detached
-        printer's topics stay subscribed while the session lasts (routed nowhere); UNSUBSCRIBE if that traffic matters."""
+        """Routed from before the SUBACK: a report the broker sends right after it is not lost. A printer that lets go
+        while others keep the session unsubscribes its topics (AccountLink._detach)."""
         prefixes, self.prefixes = self.prefixes, self.prefixes + (topic.rstrip("#"),)
         try:
             self.client.subscribe(topic, timeout)
         except mqtt.MqttError:
             self.prefixes = prefixes
             raise
+        self.topics = self.topics + (topic,)
 
     def publish(self, topic, payload):
         if not self._open:
@@ -157,11 +158,19 @@ class AccountLink:
             channel._open = False
             if channel in self._channels:
                 self._channels.remove(channel)
-            last = channel.client is self._client and not any(c.client is channel.client for c in self._channels)
+            others = [c for c in self._channels if c.client is channel.client]
+            last = channel.client is self._client and not others
             if last:
                 self._client = None
+            gone = [t for t in channel.topics if not any(t in c.topics for c in others)]
         if last:
             channel.client.close()   # the account's last printer let go: DISCONNECT, reader joined
+            return
+        for topic in gone if channel.client.connected else ():   # the others keep the session: stop this printer's traffic
+            try:
+                channel.client.unsubscribe(topic)
+            except (mqtt.MqttError, OSError) as e:   # the session is ending anyway; its loss is handled there
+                self.log("kobracontrol: Anycubic Cloud unsubscribe not sent (%s)" % e)
 
 
 class LinkedPrinter(kobra.Printer):

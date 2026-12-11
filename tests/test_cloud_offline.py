@@ -69,8 +69,10 @@ class AccountLinkTests(unittest.TestCase):
         b, _, _ = self.printer("devB")
         a.close()
         self.assertTrue(b.connected and self.link.connected, "B keeps the session")
+        wait(lambda: self.fake.unsubscriptions == ["anycubic/anycubicCloud/v1/printer/public/20021/devA/#"])
         b.close()
         wait(lambda: self.fake.disconnects == 1)
+        self.assertEqual(len(self.fake.unsubscriptions), 1, "the last one disconnects instead")
         self.assertFalse(self.link.connected)
         wait(lambda: not [t for t in threading.enumerate() if t.name == "kobracontrol-mqtt"])
 

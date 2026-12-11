@@ -782,12 +782,13 @@ class Account:
         """Delete files from the account's cloud storage (POST /work/index/delFiles)."""
         return self.call("POST", "/work/index/delFiles", {"idArr": [int(i) for i in ids]})
 
-    def start_print(self, pid, file_id, ams=None, data=None):
+    def start_print(self, pid, file_id, ams=None, data=None, task=None):
         """Order 1 for an uploaded file, after a fresh look: the printer is online and runs no job (one that started
         while the file uploaded is never interrupted). Only "No file found" is retried. ams: the print/start
         ams_settings ({"use_ams", "ams_box_mapping"}): the cloud order takes the same entries as `ams_info`
         (hass-anycubic_cloud AnycubicProjectCtrlOrderRequest); none for a printer without an ACE. data: the order's
-        data instead of the cloud file's (a file on the printer: local_print_data)."""
+        data instead of the cloud file's (a file on the printer: local_print_data). task: the print window's options as
+        the LAN print/start's task_settings (kobra.print_file_payload): see task_settings()."""
         with self._order:
             entry = self._fresh(pid)
             if busy(entry) or self.active_project(pid, entry) is not None:
@@ -796,7 +797,7 @@ class Account:
             ams_info = {"use_ams": True, "ams_box_mapping": mapping} if mapping and (ams or {}).get("use_ams") else None
             body = {"order_id": ORDERS["print"], "printer_id": int(pid), "project_id": 0, "ams_info": ams_info, "settings": None,
                     "data": {"filetype": 0, "file_key": "", "file_name": "", "file_id": int(file_id), "hollow_param": None,
-                             "task_settings": {"ai_detect": 0, "camera_timelapse": 0}, "is_delete_file": 0, "matrix": "",
+                             "task_settings": task_settings(task), "is_delete_file": 0, "matrix": "",
                              "project_type": 1, "punching_param": None, "slice_param": None, "slice_size": None,
                              "template_id": 0}}
             if data is not None:
@@ -805,6 +806,13 @@ class Account:
                 try:
                     return self.call("POST", "/work/operation/sendOrder", body)
                 except CloudError as e:
+                    sent = _obj(body["data"].get("task_settings"))
+                    if "No file found" not in str(e) and set(sent) - VERIFIED_TASK:
+                        # the unverified options refused (task_settings()): the print goes as the verified order
+                        self.log("kobracontrol: Anycubic Cloud refused the print with %s (%s); sending it without them"
+                                 % (", ".join(sorted(set(sent) - VERIFIED_TASK)), e))
+                        body = {**body, "data": {**body["data"], "task_settings": {k: sent[k] for k in VERIFIED_TASK}}}
+                        continue
                     if "No file found" not in str(e) or attempt == NO_FILE_TRIES - 1:
                         raise
                 self.sleep(NO_FILE_WAIT)
@@ -886,10 +894,29 @@ def busy(entry):
     return isinstance(entry, dict) and _int(entry.get("is_printing")) == BUSY
 
 
-def local_print_data(filename, filetype):
+VERIFIED_TASK = {"ai_detect", "camera_timelapse"}   # order 1 task_settings seen accepted live (Bob-41)
+
+
+def task_settings(lan=None):
+    """Order 1's task_settings from the LAN print/start's (kobra.print_file_payload), so a cloud print carries the
+    print window's options. ai_detect and camera_timelapse are the cloud's own names (Bob-41's live order,
+    hass-anycubic_cloud AnycubicBaseStartPrintRequest); timelapse maps onto camera_timelapse. auto_leveling,
+    vibration_compensation and flow_calibration: UNVERIFIED over the cloud, no reference sends them; they go under
+    the LAN's names (the printer's PrintStart reads those) and only when on, so a print without them is the verified
+    order byte for byte. Drying (dry_mode, drying_settings) is never forwarded: it stays behind DRYING_ENABLED."""
+    lan = lan if isinstance(lan, dict) else {}
+    timelapse = lan.get("timelapse")
+    out = {"ai_detect": 0, "camera_timelapse": 1 if isinstance(timelapse, dict) and timelapse.get("status") else 0}
+    for key in ("auto_leveling", "vibration_compensation", "flow_calibration"):
+        if lan.get(key):
+            out[key] = 1
+    return out
+
+
+def local_print_data(filename, filetype, task=None):
     """Order 1's data for a file already on the printer (filetype 1) or its USB stick (2): hass-anycubic_cloud
     data_models/orders.py AnycubicStartPrintRequestLocal / Udisk, the file in the root folder."""
-    return {"filetype": filetype, "file_key": "", "file_name": "", "task_settings": {"ai_detect": 0, "camera_timelapse": 0},
+    return {"filetype": filetype, "file_key": "", "file_name": "", "task_settings": task_settings(task),
             "filename": filename, "filepath": "/"}
 
 
@@ -917,7 +944,10 @@ def info_report(entry, project):
                      if isinstance(temps.get(k), (int, float))},
             "state": "busy" if project or busy(entry) else "free", "project": None}
     if project:
-        data["project"] = {"state": "paused" if _int(project.get("pause")) else "printing",
+        # print_status 4-7: not ended, not printing yet (Bob-41 ACTIVE): "busy" in a job folds as preparing, so Stop
+        # stays and Pause waits for printing (control() refuses it anyway)
+        printing = _int(project.get("print_status")) == PRINTING
+        data["project"] = {"state": "paused" if _int(project.get("pause")) else "printing" if printing else "busy",
                            "taskid": str(project.get("id") or ""), "progress": _int(project.get("progress")) or 0,
                            "remain_time": _int(project.get("remain_time")) or 0,
                            "filename": str(project.get("gcode_name") or project.get("name") or "")}
@@ -1021,8 +1051,9 @@ class CloudPrinter:
 
     def start_print(self, payload, timeout=15, place="cloud"):
         if place in PLACES:
+            task = payload.get("task_settings")
             self.conn.account.start_print(self.conn.printer_id, 0, payload.get("ams_settings"),
-                                          local_print_data(payload.get("filename"), PLACES[place][3]))
+                                          local_print_data(payload.get("filename"), PLACES[place][3], task), task=task)
             self.conn.poll_now()
             return {"state": "done", "code": 200, "action": "start"}
         name = payload.get("filename")
@@ -1030,7 +1061,8 @@ class CloudPrinter:
         file_id = upload or self._files.get(name)   # temporary upload; else the file just sent wins over a namesake
         if not file_id:
             raise CloudError(tr("%s was not uploaded to Anycubic Cloud in this session; nothing was sent") % name)
-        self.conn.account.start_print(self.conn.printer_id, file_id, payload.get("ams_settings"))
+        self.conn.account.start_print(self.conn.printer_id, file_id, payload.get("ams_settings"),
+                                      task=payload.get("task_settings"))
         if upload:
             self._uploads.pop(name, None)
         self.conn.poll_now()
