@@ -62,6 +62,7 @@ RELAY_RETRY_S = (60.0, 3600.0)   # a stream the built-in player refused goes to 
                                 # time it is refused again (5 min, 25 min, 1 h at most), then is tried again
 STATUS_EVERY = 1.0
 TAG_SYNC_RETRY = 60.0   # s: the connect-time tag sync (#189) after Spoolman failed
+AMBIGUOUS_TAGS_MAX = 64   # per printer: tags two ready slots reported at once, kept out of automatic tag linking
 URGENT = ("pause", "stop")      # never wait behind the command worker
 # Own thread, at most one of each in flight. home: up to 90 s; device: three read-only queries, up to 5 s unanswered.
 BOUNDED = ("stock", "usage", "usage_ack", "usage_retry", "find_certificate", "home", "search_printer", "device",
@@ -343,7 +344,7 @@ class Service(LocatingMixin, FilesMixin, JobsMixin, StockMixin, UsageMixin, Clou
         self._camera_refused = set()
         self._shared = None   # the printers last published for Spooler (_share_printers)
         self._release_after = set()   # released while a print there was still tracked: closed once it is settled
-        self._ambiguous_tags = {}  # host -> normalized tag keys quarantined for this service session
+        self._ambiguous_tags = {}  # host -> {tag key: None}, oldest first: tags two ready slots shared this session
         self._tag_sync_at = {}   # host -> when to sync its loaded tags with Spoolman (#189); inf once done; kept on a switch
         self._reset_printer_state()
         self.cloud = None   # cloud.Account when Settings turn Anycubic Cloud on (plugin.py); None = LAN only
@@ -1018,12 +1019,15 @@ class Service(LocatingMixin, FilesMixin, JobsMixin, StockMixin, UsageMixin, Clou
                 if slot["status"] == 5 and key:
                     ready_by_tag.setdefault(key, set()).add(g)
         with self.lock:
-            # We cannot establish snapshot completeness here. Do not treat a
-            # missing or nonready slot as proof that an observed conflict ended.
-            quarantined = self._ambiguous_tags.setdefault(conn.host, set())
-            quarantined.update(key for key, group in ready_by_tag.items() if len(group) > 1)
+            # We cannot establish snapshot completeness here. Do not treat a missing or nonready slot as proof that
+            # an observed conflict ended. Only the tag link is skipped: a shared factory SKU names no spool, and
+            # those slots still get colour matching (best_spool never takes a linked spool).
+            # ponytail: newest AMBIGUOUS_TAGS_MAX keys per printer; an older one may link again.
+            seen = self._ambiguous_tags.get(conn.host, {})
+            dup = [key for key, group in ready_by_tag.items() if len(group) > 1 and key not in seen]
+            quarantined = dict.fromkeys([*seen, *dup][-AMBIGUOUS_TAGS_MAX:])
+            self._ambiguous_tags = {**self._ambiguous_tags, conn.host: quarantined}
             ambiguous = {g for key, group in ready_by_tag.items() if key in quarantined for g in group}
-        changed = [g for g in changed if g not in ambiguous]
         new_tags -= ambiguous
         initial, real = set(), set(changed)
         with self.lock:
