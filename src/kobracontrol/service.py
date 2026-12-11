@@ -1024,8 +1024,8 @@ class Service(LocatingMixin, FilesMixin, JobsMixin, StockMixin, UsageMixin, Clou
             # those slots still get colour matching (best_spool never takes a linked spool).
             # ponytail: newest AMBIGUOUS_TAGS_MAX keys per printer; an older one may link again.
             seen = self._ambiguous_tags.get(conn.host, {})
-            dup = [key for key, group in ready_by_tag.items() if len(group) > 1 and key not in seen]
-            quarantined = dict.fromkeys([*seen, *dup][-AMBIGUOUS_TAGS_MAX:])
+            shared = [key for key, group in ready_by_tag.items() if len(group) > 1]   # newest last: never the one dropped
+            quarantined = dict.fromkeys([*(k for k in seen if k not in shared), *shared][-AMBIGUOUS_TAGS_MAX:])
             self._ambiguous_tags = {**self._ambiguous_tags, conn.host: quarantined}
             ambiguous = {g for key, group in ready_by_tag.items() if key in quarantined for g in group}
         new_tags -= ambiguous
