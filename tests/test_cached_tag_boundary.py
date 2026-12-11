@@ -58,6 +58,71 @@ class CachedTagBoundary(unittest.TestCase):
         svc._follow_one(svc.generation, conn, target, True)
         self.assertEqual(FakeSm.calls, [])
 
+    def test_two_changed_normalized_tags_do_not_move_or_guess(self):
+        for second_is_hub in (True, False):
+            with self.subTest(second_is_hub=second_is_hub):
+                spools = [dict(raw_spool(1, colour='00FF00'), extra={'kobra_tag': '"new tag"'}),
+                          raw_spool(2)]
+                def second(sku):
+                    return hub(1, sku=sku) if second_is_hub else ace._to_slot(
+                        dict(index=1, status=5, sku=sku, edit_status=0, type='PLA', color=[255, 0, 0]), 1, 0, 1)
+                slots = [hub(0, sku='prior A'), second('prior B')]
+                svc, conn, target = self.setup_service(slots, spools)
+                svc._follow_one(svc.generation, conn, target, True)
+                slots[:] = [hub(0, sku='NEW  TAG'), second('new tag')]
+                svc._follow_one(svc.generation, conn, target, True)
+                self.assertEqual(FakeSm.calls, [])
+                # A truncated next snapshot must not replay a rejected change.
+                slots[:] = slots[:1]
+                svc._follow_one(svc.generation, conn, target, True)
+                self.assertEqual(FakeSm.calls, [])
+                slots[:] = [second(' new   TAG ')]
+                svc._follow_one(svc.generation, conn, target, True)
+                self.assertEqual(FakeSm.calls, [])
+
+    def test_shared_factory_sku_naming_no_spool_still_colour_links(self):
+        """Two ACE Pro slots loaded with the same Anycubic product report one factory SKU; it names no spool, so
+        each slot still gets its own colour match, as before the quarantine."""
+        def slot(i, sku):
+            return ace._to_slot(dict(index=i, status=5, sku=sku, edit_status=0, type='PLA', color=[255, 0, 0]), i, 0, i)
+        slots = [dict(slot(0, ''), status=4), dict(slot(1, ''), status=4)]
+        svc, conn, target = self.setup_service(slots, [raw_spool(1), raw_spool(2)])
+        svc._follow_one(svc.generation, conn, target, True)
+        slots[:] = [slot(0, 'PLA-RED-1KG'), slot(1, 'PLA-RED-1KG')]
+        svc._follow_one(svc.generation, conn, target, True)
+        self.assertEqual(sorted(FakeSm.calls), [(1, 'Anycubic Kobra X S1'), (2, 'Anycubic Kobra X S2')])
+
+    def test_quarantine_is_bounded_per_printer(self):
+        svc, conn, target = self.setup_service([], [])
+        slots = []
+        svc._data = lambda c: {'slots': slots}
+        for n in range(200):
+            slots[:] = [hub(0, sku='t%d' % n), hub(1, sku='t%d' % n)]
+            svc._follow_one(svc.generation, conn, target, True)
+        self.assertLessEqual(len(svc._ambiguous_tags[conn.host]), 64)
+        self.assertIn('t199', svc._ambiguous_tags[conn.host])
+
+    def test_quarantine_does_not_cross_hosts_or_service_sessions(self):
+        spool = dict(raw_spool(1, colour='00FF00'), extra={'kobra_tag': '"new"'})
+        slots = [hub(0, sku='old'), hub(1, sku='old')]
+        svc, conn, target = self.setup_service(slots, [spool])
+        svc._follow_one(svc.generation, conn, target, True)
+        self.assertIn('old', svc._ambiguous_tags[conn.host])
+        other = FakeConn(host='127.0.0.2', view=base_view(boxes_reported=True))
+        svc._changed_slots(other)
+        self.assertNotIn(other.host, svc._ambiguous_tags)
+        fresh, _, _ = self.setup_service([hub(sku='old')], [spool])
+        self.assertEqual(fresh._ambiguous_tags, {})
+
+    def test_repeated_same_slot_is_one_identity(self):
+        spool = dict(raw_spool(1), extra={'kobra_tag': '"new"'})
+        slots = [hub(sku='previous')]
+        svc, conn, target = self.setup_service(slots, [spool])
+        svc._follow_one(svc.generation, conn, target, True)
+        slots[:] = [hub(sku='new'), hub(sku='new')]
+        svc._follow_one(svc.generation, conn, target, True)
+        self.assertEqual(FakeSm.calls, [(1, 'Anycubic Kobra X S1')])
+
     def test_true_new_rfid_still_links_same_as_ordinary_ace(self):
         for box in (-1, 0):
             with self.subTest(box=box):
