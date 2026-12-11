@@ -2228,7 +2228,9 @@ def _parse_json(text, default):
 def job_filaments(params):
     """(tray ids, [{"colour", "type"}]) from PrintParams.ams_mapping / ams_mapping_info (SelectMachine.cpp
     get_ams_mapping_result: one entry per project filament). A filament on the external spool is -1 in ams_mapping
-    and {"ams_id": 255} in ams_mapping2: it comes back as bambu.VIRTUAL_TRAY (KobraAgent._external_trays)."""
+    and {"ams_id": 255} in ams_mapping2: it comes back as bambu.VIRTUAL_TRAY (KobraAgent._external_trays). Several
+    filaments on it are no choice (-1 each): OrcaSlicer's dialog offers only "Ext" when it can't map the printer's
+    slots, and one spool can't print them all (Kobra print setup then starts from its own colour match)."""
     trays = [int(t) if isinstance(t, (int, float)) and not isinstance(t, bool) else -1
              for t in _parse_json(getattr(params, "ams_mapping", ""), [])]
     v1 = _parse_json(getattr(params, "ams_mapping2", ""), [])
@@ -2236,6 +2238,8 @@ def job_filaments(params):
         item = v1[i] if i < len(v1) and isinstance(v1[i], dict) else {}
         if t < 0 and item.get("ams_id") == bambu.VIRTUAL_TRAY:
             trays[i] = bambu.VIRTUAL_TRAY
+    if trays.count(bambu.VIRTUAL_TRAY) > 1:   # one external spool can't print several filaments: no choice made
+        trays = [-1 if t == bambu.VIRTUAL_TRAY else t for t in trays]
     info = _parse_json(getattr(params, "ams_mapping_info", ""), [])
     filaments = []
     for i in range(len(trays)):

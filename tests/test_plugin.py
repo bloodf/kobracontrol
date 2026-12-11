@@ -1243,6 +1243,14 @@ class SevenSources(Base):
         self.assertEqual(plugin.job_filaments(pa.PrintParams(ams_mapping="[-1, 3]", ams_mapping2=json.dumps(
             [{"ams_id": 255, "slot_id": 0}, {"ams_id": 0, "slot_id": 3}])))[0], [plugin.bambu.VIRTUAL_TRAY, 3])
 
+    def test_several_filaments_on_the_external_spool_are_no_choice(self):
+        """Orca Cloud comment 5726fb87: OrcaSlicer's Send print job window showed only "Ext" for a multicolour plate
+        and the print failed on the printer. One external spool can't print several filaments: such a choice is no
+        choice, so Kobra print setup starts from its own colour match and a print without it uses the loaded slots."""
+        ext = {"ams_id": 255, "slot_id": 0}
+        params = pa.PrintParams(ams_mapping="[-1, -1, 2]", ams_mapping2=json.dumps([ext, ext, {"ams_id": 0, "slot_id": 2}]))
+        self.assertEqual(plugin.job_filaments(params)[0], [-1, -1, 2])
+
     def test_all_seven_sources_keep_their_own_preset_and_print_slot(self):
         """Holder (3) + ACE (4), all loaded, reported shuffled: every tray is its own source with its own spool's
         Spooler preset id, and its tray id prints from that source's slot. profiles.json is read by the push thread,
