@@ -1,6 +1,6 @@
 // Settings > Printers as the plugin stores it (settings.py clean_printers): [{id, name, host, cloud}], one in use
 // (active_printer). An empty list is one printer, as before: the address and name under Connection. Pure functions only.
-export interface SavedPrinter { id: string; name: string; host: string; cloud: string }
+export interface SavedPrinter { id: string; name: string; host: string; cloud: string; camera_url?: string }
 export interface FoundPrinter { host: string; name: string; cloud: string }
 export const MAX_PRINTERS = 16;
 

@@ -135,11 +135,13 @@ class DeviceTab(test_plugin.Base):
                                      {"type": "allow_hosts", "hosts": ["192.0.2.10"]}, {"type": "bridge_new_key"},
                                      {"type": "save_settings", "settings": {"bridge_port": self.port + 1}},
                                      {"type": "save_settings", "settings": {"bridge_enabled": False}},
-                                     {"type": "save_settings", "settings": {"ffmpeg_path": "/bin/sh"}}], start=10):
+                                     {"type": "save_settings", "settings": {"ffmpeg_path": "/bin/sh"}},
+                                     {"type": "save_settings", "settings": {"camera_url": "http://203.0.113.9/stream"}}], start=10):
             self.send({**message, "id": n})
             self.assertEqual(self.reply(n).get("error"), TAB_ONLY, message)
         self.assertEqual(plugin.bridge_key(create=False), old_key)
         self.assertEqual(plugin.get_store().effective()["bridge_port"], self.port)
+        self.assertEqual(plugin.get_store().effective()["camera_url"], "")
         self.send({"type": "preset_matches", "id": 20})   # the slot cards just show no preset line
         self.assertEqual(self.reply(20).get("error"), TAB_ONLY)
 

@@ -1,0 +1,204 @@
+"""A user-set camera stream, and a printer reached by name whose camera is announced on its IP.
+The printer's own URL is still refused when it names anywhere else. No network: lookups are injected.
+Run: python3 -m unittest tests/test_camera_url.py -v"""
+
+import ipaddress
+import os
+import sys
+import threading
+import time
+import unittest
+from unittest import mock
+
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+sys.path[:0] = [os.path.join(ROOT, "src", "kobracontrol")]
+
+import connection  # noqa: E402
+import service  # noqa: E402
+
+PRINTER = "MaschinMitDruck"
+IP = "10.42.20.240"
+FLV = "http://%s:18088/flv" % IP
+MJPEG = "http://%s:8080/?action=stream" % IP
+HTTPS = "https://kobra-control.home.dacomp.at/webcam/?action=stream"
+GO2RTC = "http://127.0.0.1:1984/api/stream.mjpeg?src=cam"
+
+
+def view(url, connected=True):
+    return {"connected": connected, "camera_url": url}
+
+
+def ips(*hosts):
+    return frozenset(ipaddress.ip_address(h) for h in hosts)
+
+
+class CleanCameraUrl(unittest.TestCase):
+    def test_blank_is_empty_and_only_stream_schemes_pass(self):
+        self.assertEqual(connection.clean_camera_url(""), "")
+        self.assertEqual(connection.clean_camera_url("  "), "")
+        self.assertEqual(connection.clean_camera_url("  %s  " % HTTPS), HTTPS)
+        self.assertEqual(connection.clean_camera_url(MJPEG), MJPEG)
+        self.assertEqual(connection.clean_camera_url("rtsp://10.0.0.8/live"), "rtsp://10.0.0.8/live")
+        self.assertEqual(connection.clean_camera_url("http://user:secret@10.0.0.8/?action=stream"),
+                         "http://user:secret@10.0.0.8/?action=stream")
+        for bad in (None, 3, "file:///etc/passwd", "smb://printer/share", "ftp://cam/x", "http://",
+                    "javascript:alert(1)", "http://cam/x\nY", "http://[::1/flv", " " * 5 + "not a url"):
+            self.assertIsNone(connection.clean_camera_url(bad), bad)
+        self.assertIsNone(connection.clean_camera_url("http://cam/" + ("a" * connection.CAMERA_URL_MAX)))
+
+
+class Override(unittest.TestCase):
+    def test_a_user_set_stream_replaces_the_printers_and_blank_does_not(self):
+        announced = view(FLV)
+        self.assertEqual(connection.camera_url_for(announced, PRINTER, override="", resolve=lambda host: None), "")
+        self.assertEqual(connection.camera_url_for(announced, PRINTER, override=MJPEG), MJPEG)
+        self.assertEqual(connection.camera_url_for(announced, PRINTER, override="  " + HTTPS + " \t"), HTTPS)
+        self.assertEqual(connection.camera_url_for(announced, PRINTER, override=GO2RTC), GO2RTC)
+        self.assertEqual(connection.camera_url_for(view("rtsp://203.0.113.9/live"), "127.0.0.1", override=MJPEG), MJPEG)
+
+    def test_an_unusable_override_falls_back_to_the_printers_own_stream(self):
+        own = "http://printer.local:18088/flv"
+        self.assertEqual(connection.camera_url_for(view(own), "printer.local", override="file:///etc/passwd"), own)
+        self.assertEqual(connection.camera_url_for(view(own), "printer.local", override=""), own)
+        self.assertEqual(connection.camera_url_for(view("http://203.0.113.9/x"), "printer.local",
+                                                   override="javascript:alert(1)"), "")
+
+    def test_an_override_is_not_opened_while_the_printer_is_offline(self):
+        self.assertEqual(connection.camera_url_for(view(FLV, connected=False), PRINTER, override=MJPEG), "")
+        self.assertEqual(connection.camera_url_for(None, PRINTER, override=HTTPS), "")
+
+    def test_an_override_does_not_resolve_anything(self):
+        def boom(host):
+            raise AssertionError(host)
+        self.assertEqual(connection.camera_url_for(view("http://203.0.113.9/x"), PRINTER, override=HTTPS, resolve=boom), HTTPS)
+
+
+class HostnameAndIp(unittest.TestCase):
+    def test_an_announced_ip_the_printer_name_resolves_to_is_the_printer(self):
+        def resolve(host):
+            self.assertEqual(host, PRINTER.lower())
+            return ips(IP)
+        self.assertEqual(connection.camera_url_for(view(FLV), PRINTER, resolve=resolve), FLV)
+        self.assertEqual(connection.camera_url_for(view("http://%s:18088/live/token" % IP), "maschinmitdruck",
+                                                   resolve=resolve), "http://%s:18088/live/token" % IP)
+
+    def test_the_same_spelling_never_looks_up(self):
+        def boom(host):
+            raise AssertionError(host)
+        url = "http://PRINTER.local:8080/flv"
+        self.assertEqual(connection.camera_url_for(view(url), "printer.LOCAL", resolve=boom), url)
+
+    def test_another_spelling_of_the_same_literal_ip_matches_without_dns(self):
+        def boom(host):
+            raise AssertionError(host)
+        url = "http://[fe80:0:0:0:0:0:0:1]/flv"
+        self.assertEqual(connection.camera_url_for(view(url), "FE80::1", resolve=boom), url)
+        mapped = "http://[::ffff:10.42.20.240]/flv"
+        self.assertEqual(connection.camera_url_for(view(mapped), "10.42.20.240", resolve=boom), mapped)
+
+    def test_a_third_party_host_is_still_refused(self):
+        logs = []
+        asked = []
+
+        def resolve(host):
+            asked.append(host)
+            return ips(IP)   # even a name that happens to point at the printer is not the printer's announcement
+        for url in ("http://203.0.113.9/live", "http://169.254.169.254/latest/meta-data",
+                    "rtsp://evil.example/live", "http://not-the-printer.local/flv"):
+            self.assertEqual(connection.camera_url_for(view(url), PRINTER, logs.append, resolve=resolve), "", url)
+        self.assertEqual(asked, [PRINTER.lower(), PRINTER.lower()])   # the two announced IPs; the names were not looked up
+        self.assertNotIn("evil.example", asked)
+        self.assertNotIn("not-the-printer.local", asked)
+        self.assertEqual(len(logs), 4)
+        self.assertTrue(all("not opened" in line for line in logs))
+        self.assertIn("203.0.113.9", logs[0])
+        self.assertIn("evil.example", logs[2])
+
+    def test_a_lookup_that_fails_or_hangs_does_not_open_the_stream(self):
+        url = view(FLV)
+        for found in (None, (), frozenset()):
+            self.assertEqual(connection.camera_url_for(url, PRINTER, resolve=lambda host, found=found: found), "")
+        def broken(host):
+            raise OSError("dns")
+        self.assertEqual(connection.camera_url_for(url, PRINTER, resolve=broken), "")
+
+    def test_only_stream_schemes_on_the_printer_are_returned(self):
+        for url in ("file://%s/etc/passwd" % IP, "smb://%s/share" % IP):
+            self.assertEqual(connection.camera_url_for(view(url), PRINTER, resolve=lambda host: ips(IP)), "")
+
+    def test_resolve_host_uses_the_lookup_and_caches_it(self):
+        connection._resolve_cache.clear()
+        calls = []
+
+        def getaddrinfo(host, port, type=0):
+            calls.append(host)
+            return [(2, 1, 6, "", (IP, 0))]
+        self.assertEqual(connection.resolve_host(PRINTER, getaddrinfo=getaddrinfo), ips(IP))
+        self.assertEqual(connection.resolve_host(PRINTER, getaddrinfo=getaddrinfo), ips(IP))
+        self.assertEqual(calls, [PRINTER.lower()])
+        self.assertEqual(connection.resolve_host(IP, getaddrinfo=lambda *a: (_ for _ in ()).throw(AssertionError("lookup"))),
+                         ips(IP))
+
+    def test_a_lookup_error_or_timeout_is_cached_as_a_failure(self):
+        connection._resolve_cache.clear()
+        calls = []
+
+        def getaddrinfo(host, port, type=0):
+            calls.append(host)
+            raise OSError("no name")
+        self.assertIsNone(connection.resolve_host("no-such.invalid", getaddrinfo=getaddrinfo))
+        self.assertIsNone(connection.resolve_host("no-such.invalid", getaddrinfo=getaddrinfo))
+        self.assertEqual(calls, ["no-such.invalid"])
+        connection._resolve_cache.clear()
+        calls.clear()
+
+        def hang(host, port, type=0):
+            calls.append(host)
+            time.sleep(5)
+            return []
+        started = time.monotonic()
+        self.assertIsNone(connection.resolve_host("slow.invalid", timeout=0.05, getaddrinfo=hang))
+        self.assertLess(time.monotonic() - started, 1.0)
+        self.assertIsNone(connection.resolve_host("slow.invalid", timeout=0.05, getaddrinfo=hang))
+        self.assertEqual(calls, ["slow.invalid"])   # the timeout is remembered; the camera tick does not wait again
+        connection._resolve_cache.clear()
+
+
+class WhichPlayer(unittest.TestCase):
+    def test_mjpeg_and_https_and_rtsp_need_ffmpeg_and_http_flv_does_not(self):
+        for url in (MJPEG, HTTPS, GO2RTC, "rtsp://10.0.0.8/live", "http://cam/stream.mjpg"):
+            self.assertTrue(connection.stream_needs_ffmpeg(url), url)
+            self.assertFalse(connection.relay_candidate(url), url)
+        for url in ("", "http://10.0.0.8:18088/flv", "http://10.0.0.8:18088/live/token"):
+            self.assertFalse(connection.stream_needs_ffmpeg(url), url)
+            self.assertTrue(connection.relay_candidate(url), url)
+
+
+class SavedPrinterStream(unittest.TestCase):
+    def test_the_printer_in_use_and_another_saved_printer(self):
+        shop = "http://10.0.0.5:8080/?action=stream"
+        desk = "https://cam.example/w/?action=stream"
+        target = service.Target("10.0.0.5", camera_url=shop, saved=[
+            {"id": "a", "name": "Shop", "host": "10.0.0.5", "cloud": "", "camera_url": shop},
+            {"id": "b", "name": "Desk", "host": "10.0.0.6", "cloud": "", "camera_url": desk}])
+        self.assertEqual(connection.camera_override(target, "10.0.0.5"), shop)
+        self.assertEqual(connection.camera_override(target, "10.0.0.6"), desk)
+        self.assertEqual(connection.camera_override(target, "10.0.0.7"), "")
+        self.assertEqual(connection.camera_override(None, "10.0.0.5"), "")
+
+
+class ResolveDoesNotBlockTheCallerPastTheTimeout(unittest.TestCase):
+    def test_the_lookup_thread_is_not_the_caller(self):
+        connection._resolve_cache.clear()
+        seen = []
+
+        def getaddrinfo(host, port, type=0):
+            seen.append(threading.current_thread().name)
+            return [(2, 1, 6, "", ("192.0.2.10", 0))]
+        connection.resolve_host("threaded.invalid", getaddrinfo=getaddrinfo)
+        self.assertEqual(seen, ["kobracontrol-camera-dns"])
+        connection._resolve_cache.clear()
+
+
+if __name__ == "__main__":
+    unittest.main()

@@ -7,6 +7,7 @@ import { cancelDialog } from '../core/dialog';
 import { autoRefresh, cleanEvery, userBusy, REFRESH_DEFAULT_S } from '../core/autorefresh';
 import { boundSlots, cloudOnly, withPendingLinks } from '../core/logic';
 import { playable } from '../core/player';
+import { streamNeedsFfmpeg } from '../core/stream';
 import type { Certificate, Config, Info, Limits, Located, OtherCopy, PresetMatch, Requirement, RequirementId, Spool, Status, StockView, UsageView } from './types';
 
 export type Phase = 'connecting' | 'connected' | 'noTarget' | 'noCertificate' | 'unreachable';
@@ -106,9 +107,9 @@ export async function openLink(url: string): Promise<void> {
 }
 export const requirement = (id: RequirementId) => s.requirements.find(r => r.id === id);
 /** ffmpeg was looked for and is not there: the camera is off (the plugin does not start it either). */
-// ffmpeg only matters when this page can't play the camera itself: no H.264 here, an RTSP stream, or Rinkhals' MJPEG.
-export const pagePlays = computed(() => { const url = String(s.status?.camera_url ?? '').toLowerCase();
-  return playable() && !url.startsWith('rtsp://') && !url.includes('action=stream'); });
+// ffmpeg only matters when this page can't play the camera itself: no H.264 here, RTSP, HTTPS, or MJPEG
+// (mjpg-streamer, go2rtc). connection.stream_needs_ffmpeg is the same rule.
+export const pagePlays = computed(() => playable() && !streamNeedsFfmpeg(String(s.status?.camera_url ?? '')));
 export const noFfmpeg = computed(() => requirement('ffmpeg')?.state === 'missing' && !pagePlays.value);
 /** Anycubic Slicer Next is not in its usual folder: Find certificate searches only a path typed in. */
 export const noSlicer = computed(() => requirement('anycubic_slicer')?.state === 'missing');

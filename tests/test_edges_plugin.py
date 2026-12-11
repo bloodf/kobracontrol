@@ -2270,7 +2270,7 @@ class AgentCamera(AgentCase):
         for url, mode in (("http://10.0.0.2:18088/live/x", pa.CameraStreamMode.HTTP),
                           ("HTTPS://10.0.0.2/x", pa.CameraStreamMode.HTTPS), ("rtsp://10.0.0.2/live", pa.CameraStreamMode.RTSP),
                           ("", pa.CameraStreamMode.None_), ("ftp://x", pa.CameraStreamMode.None_)):
-            self.patch(plugin, "camera_url_for", lambda view, host, log, refused, u=url: u)
+            self.patch(plugin, "camera_url_for", lambda view, host, log, refused, override="", u=url: u)
             self.assertEqual(self.agent.get_camera_stream_mode(), mode, url)
             self.assertEqual(self.agent.get_camera_url(), url)
 

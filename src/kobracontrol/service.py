@@ -116,9 +116,10 @@ class Target:
 
     def __init__(self, host, name=settings.DEFAULT_PRINTER_NAME, spoolman_url="", spoolman_auto=True,
                  spoolman_report_usage=True, ffmpeg_path="", camera_enabled=True, preset_host="", preset_key="",
-                 preset_agent="", saved=(), spoolman_tag_field="", console_enabled=False):
+                 preset_agent="", saved=(), spoolman_tag_field="", console_enabled=False, camera_url=""):
         self.host, self.override, self.name = host, host, name or settings.DEFAULT_PRINTER_NAME
         self.console_enabled = console_enabled   # the G-code console (gconsole.py): Settings, off by default
+        self.camera_url = camera_url or ""       # Settings > Camera: "" = the stream the printer announces
         self.spoolman_tag_field = spoolman_tag_field   # a spool extra field holding a slot's tag; "" = off
         self.own_spoolman_url, self.spoolman_auto = spoolman_url, spoolman_auto
         self.own_report_usage, self.ffmpeg_path, self.camera_enabled = spoolman_report_usage, ffmpeg_path, camera_enabled
@@ -783,6 +784,9 @@ class Service(LocatingMixin, FilesMixin, JobsMixin, StockMixin, UsageMixin, Clou
                                                              else "Anycubic Cloud is off: turn it on under Settings > Anycubic Cloud")})
             return
         data = {**self._data(conn), "bridge_pending": self.bridge_pending_for(conn.host)}
+        opened = self._camera_url()   # the page decides ffmpeg from the stream that will actually open
+        if opened:
+            data["camera_url"] = opened
         if self._current(gen):
             self.publish({"type": "status", "data": data, "gen": gen})
             if not data["connected"]:
@@ -795,7 +799,8 @@ class Service(LocatingMixin, FilesMixin, JobsMixin, StockMixin, UsageMixin, Clou
         if conn is None:
             return ""
         view = conn.view()   # a cloud printer's camera is Rinkhals' at its LAN address (cloud.CloudConnection.view)
-        return camera_url_for(view, view.get("rinkhals_host") or conn.host, self.log, self._camera_refused)
+        override = getattr(target, "camera_url", "") if target else ""
+        return camera_url_for(view, view.get("rinkhals_host") or conn.host, self.log, self._camera_refused, override)
 
     def _camera_tick(self, target):
         """Ask the printer to start its stream (once per stream URL), then keep the reader running."""
@@ -814,10 +819,9 @@ class Service(LocatingMixin, FilesMixin, JobsMixin, StockMixin, UsageMixin, Clou
             self._capture = key
             threading.Thread(target=printer.start_camera, name="kobracontrol-capture", daemon=True).start()
         url = self._camera_url()
-        # Relay reads http only ("" -> its no_stream); an rtsp or https stream goes to ffmpeg
-        # Rinkhals' camera is MJPEG (rinkhals.CAMERA), which Relay cannot read
-        if self.camera_mse and not url.lower().startswith(("rtsp://", "https://")) and "action=stream" not in url \
-                and not self._refused(url):
+        # Relay reads HTTP FLV, and "" (it then says no_stream). RTSP, HTTPS and MJPEG (mjpg-streamer, go2rtc)
+        # go to ffmpeg.
+        if self.camera_mse and connection.relay_candidate(url) and not self._refused(url):
             self.camera.stop()
             self.relay.start()
             self._told_no_ffmpeg = False

@@ -20,6 +20,7 @@ import bridge
 import carryover
 import certs
 import cloud
+import connection
 import diagnostics
 import fleet
 import gcode_check
@@ -908,9 +909,10 @@ class TabOnly(Exception):
 
 
 # Settings the page in the Device tab can't change: the bridge it goes through itself, and the program the camera runs
-# (the bridge's key, which the page uses, is in the printer preset; it should not reach more than the dashboard), and the
+# (the bridge's key, which the page uses, is in the printer preset; it should not reach more than the dashboard), the
+# camera stream URL (OrcaSlicer asks about its host on the UI thread, which only the tab's messages run on), and the
 # G-code console, which sends typed G-code.
-BROWSER_LOCKED = ("bridge_enabled", "bridge_port", "ffmpeg_path", "console_enabled")
+BROWSER_LOCKED = ("bridge_enabled", "bridge_port", "ffmpeg_path", "camera_url", "console_enabled")
 _device_html = {}   # (language, OrcaSlicer's language) -> the page: built once, not on every GET
 
 
@@ -1536,7 +1538,8 @@ def _target(hints=None):
                   clean(cfg.get("spoolman_url")), bool(cfg["spoolman_auto"]), bool(cfg["spoolman_report_usage"]),
                   clean(cfg.get("ffmpeg_path")), bool(cfg["camera_enabled"]), preset_host=preset_host,
                   preset_key=preset_name, preset_agent=agent, saved=cfg["printers"],
-                  spoolman_tag_field=cfg["spoolman_tag_field"], console_enabled=bool(cfg["console_enabled"]))
+                  spoolman_tag_field=cfg["spoolman_tag_field"], console_enabled=bool(cfg["console_enabled"]),
+                  camera_url=cfg.get("camera_url") or "")
 
 
 def tray_pick(ctx, slot, spool, linked_id=lambda spool: ""):
@@ -1620,6 +1623,30 @@ def spoolman_grants():
         log("settings not readable at load (%s)" % e)
         return []
     return [o for o in dict.fromkeys(found) if o]
+
+
+def camera_urls(cfg):
+    """Every user-set camera stream: the printer in use, and each saved printer's."""
+    found = [cfg.get("camera_url") or ""]
+    found += [p.get("camera_url") or "" for p in cfg.get("printers") or ()]
+    return [u for u in dict.fromkeys(found) if u]
+
+
+def camera_origins(cfg):
+    """scheme://host of each user-set camera stream, for OrcaSlicer's network grant (every port and path).
+    An rtsp URL has none: ffmpeg is matched by its command line, not by a host grant."""
+    return [o for o in dict.fromkeys(permission_origin(u) for u in camera_urls(cfg)) if o]
+
+
+def grant_camera(url):
+    """UI thread: let OrcaSlicer ask about a camera stream's host (no network I/O). A Yes is saved host-wide."""
+    origin = permission_origin(url)
+    if not origin:
+        return
+    try:
+        sys.audit("urllib.Request", origin, None, {}, "GET")
+    except PermissionError as e:
+        log("network access to %s: %s" % (origin, e))
 
 
 def known_hosts():
@@ -2064,6 +2091,10 @@ class KobraControlPage(orca.pages.PagesPluginCapabilityBase):
                         grant_on_ui_thread(svc, target.override, user=True)
                     for host in saved:   # each asked about once, while the user is here
                         grant_on_ui_thread(svc, host, user=True)
+                    before_urls = set(camera_urls(before))
+                    for url in camera_urls(after):   # a new stream host, asked now (the load-time request has it next)
+                        if url not in before_urls:
+                            grant_camera(url)
                 svc.set_target(target, retry=True)   # a new address connects at once; the same one now
                 if renames:   # a renamed printer keeps its spools; Spoolman may be slow: off the UI thread
                     threading.Thread(target=svc.relink_renamed, args=(target.spoolman_url, renames),
@@ -3054,7 +3085,8 @@ class KobraAgent(pa.PrinterAgentBase):
     def _camera_url(self):
         view = service().view_for(self.host) if self.host else None
         # only a stream on the printer itself: a cloud printer's is Rinkhals' at its LAN address (cloud.CloudConnection)
-        return camera_url_for(view, (view or {}).get("rinkhals_host") or self.host, log, self._camera_refused)
+        host = (view or {}).get("rinkhals_host") or self.host
+        return camera_url_for(view, host, log, self._camera_refused, connection.camera_override(service().target, self.host))
 
     def get_camera_stream_mode(self):
         """By the URL's scheme: the Kobra X (firmware 2.0.2.8) reports http://<ip>:18088/live/<token>. OrcaSlicer
@@ -3164,6 +3196,10 @@ class KobraControl(orca.base):
         # http://host grant also covers raw sockets to that host); a printer found later is asked for on first
         # contact.
         network = [http_origin(h) for h in hosts] + ["http://" + locate.SSDP_GROUP] + local + spoolman_grants()
+        try:   # a user-set camera stream on another host (go2rtc, a proxy); the printer's own host is already here
+            network += camera_origins(get_store().effective())
+        except Exception as e:
+            log("camera stream not asked for at load (%s)" % e)
         try:   # Anycubic Cloud's hosts only while it is on (opt-in)
             network += ["https://" + h for h in cloud_hosts()] if get_store().effective()["cloud_enabled"] else []
         except Exception:

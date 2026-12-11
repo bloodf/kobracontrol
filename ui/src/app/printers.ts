@@ -16,7 +16,8 @@ export const activeId = computed<string>(() => String(config.value?.settings.act
 export const current = computed(() => {
   const st = config.value?.settings ?? {}, address = String(s.info?.address ?? '');
   const cloud = st.cloud_enabled && st.cloud_printer ? String(st.cloud_printer) : '';
-  return { name: String(st.printer_name || t('app.printer')), host: cloud ? '' : String(st.host || (address.startsWith('cloud:') ? '' : address)), cloud };
+  return { name: String(st.printer_name || t('app.printer')), host: cloud ? '' : String(st.host || (address.startsWith('cloud:') ? '' : address)), cloud,
+    camera_url: String(st.camera_url || '') };
 });
 
 export async function savePrinters(list: SavedPrinter[], active: string, okText?: string): Promise<boolean> {
