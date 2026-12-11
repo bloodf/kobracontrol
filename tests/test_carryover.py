@@ -53,10 +53,15 @@ class CarryOver(unittest.TestCase):
 
     def test_subscription_takes_a_file_install_and_the_newest_wins(self):
         self.kobra("kobracontrol_any", settings={**PRINTERS, "printer_name": "old"}, age=3600)
-        newer = self.kobra("_subscribed", "user2", "5d572581-28dc-4c72-a044-36a3d26f7982",
-                           settings={**PRINTERS, "printer_name": "newer"}, age=60)
+        newer = self.kobra("_subscribed", "user1", "old-listing", settings={**PRINTERS, "printer_name": "newer"}, age=60)
         new = self.folder("_subscribed", "user1", "5d572581-28dc-4c72-a044-36a3d26f7982")
         self.assertEqual(carryover.recover(new), newer)
+
+    def test_another_orca_account_is_never_read(self):
+        """Its folder holds that account's Anycubic sign-in (cloud.json)."""
+        self.kobra("_subscribed", "user2", "5d572581-28dc-4c72-a044-36a3d26f7982", extra={"cloud.json": "{}"})
+        self.assertEqual(carryover.recover(self.folder("_subscribed", "user1", "5d572581-28dc-4c72-a044-36a3d26f7982")), "")
+        self.assertEqual(carryover.recover(self.folder("kobracontrol_any")), "")
 
     def test_other_plugins_and_empty_settings_are_never_taken(self):
         self.folder("u1control_any", files={"u1control-icon.png": "x", "settings.json": PRINTERS})

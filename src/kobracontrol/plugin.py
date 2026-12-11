@@ -2991,7 +2991,7 @@ class KobraAgent(pa.PrinterAgentBase):
 
     def start_sdcard_print(self, params, update_fn, cancel_fn):
         """A file already on the printer (OrcaSlicer's file manager). With "Show print setup before sending" on, Kobra
-        print setup asks which slot each filament prints from, as for Print; else OrcaSlicer's choice goes as is."""
+        print setup asks which slot each filament prints from, as for Print; else the loaded slots, as before."""
         sync_language()
         name = os.path.basename(clean(getattr(params, "dst_file", "")) or clean(params.filename))
         host = self._job_host(params)
@@ -3010,8 +3010,9 @@ class KobraAgent(pa.PrinterAgentBase):
             except Exception as e:
                 return self._fail(update_fn, ERR_LP_PUBLISH, e)
             trays, filaments, task, host = choice["trays"], choice["filaments"], choice["task"], choice["host"]
+        chosen = {"trays": trays, "filaments": filaments} if choice else {}   # without it, the loaded slots as before
         try:
-            service().call(host, "file_print", name=name, trays=trays, filaments=filaments, **task)
+            service().call(host, "file_print", name=name, **chosen, **task)
         except Exception as e:
             return self._fail(update_fn, ERR_LP_PUBLISH, e)
         if choice:
@@ -3173,7 +3174,8 @@ class KobraControl(orca.base):
         except TypeError:   # OrcaSlicer 2.5: no such permission; Sync to project sets the presets only
             orca.request_permissions(**grants)
         # From here on the mesh and the guide may write: joined with this window's LAN printers, the guide opened once
-        # after a new install (needs_setup). A new storage folder first takes an earlier install's saved printers.
+        # after a new install (needs_setup). A new storage folder first takes an earlier install's saved printers
+        # (written only now; their addresses were not in the load-time request, so OrcaSlicer asks on first contact).
         if _fresh:
             try:
                 _fresh = not carryover.recover(folder, log)

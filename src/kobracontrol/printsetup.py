@@ -402,6 +402,8 @@ def printer_file_plate(details, slots, mode):
     out = {"thumbnail": "", "seconds": int(info.get("estimated_s") or 0), "grams": float(info.get("filament_g") or 0.0),
            "metres": 0.0, "filaments": {}}
     for m in d.get("materials") if isinstance(d.get("materials"), list) else []:
+        if not isinstance(m, dict) or not isinstance(m.get("paint_index"), int):
+            continue
         out["filaments"][m["paint_index"]] = {"type": m.get("material") or "", "colour": hex6(m.get("colour")) or "#FFFFFF",
                                               "grams": float(m.get("grams") or 0.0)}
     if not out["filaments"]:

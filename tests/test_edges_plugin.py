@@ -2427,6 +2427,7 @@ class AgentJobs(AgentCase):
         self.assertEqual(self.svc.call.call_args[1]["name"], os.path.basename("C:\\x\\plate.gcode"))
         self.assertEqual(self.agent.start_sdcard_print(_params(dst_file="/sd/a b.gcode"), self.update, None), plugin.OK)
         self.assertEqual(self.svc.call.call_args[1]["name"], "a b.gcode")
+        self.assertNotIn("trays", self.svc.call.call_args[1])   # print setup off: the loaded slots, as before
         self.assertEqual(self.updates[-1], (plugin.STAGE_FINISHED, 100, "Print started"))
 
     def test_sdcard_print_opens_print_setup(self):

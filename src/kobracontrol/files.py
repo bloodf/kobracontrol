@@ -242,7 +242,8 @@ class FilesMixin:
         view = self._view()
         loaded, _ = ace.select_loaded_slots_for_print(view["slots"], view["mode"])
         mapping = ace.build_auto_ams_box_mapping(loaded, view["mode"])   # as Kobralink and KX-Bridge do
-        chosen = [int(t) for t in trays or []]   # Kobra print setup's choice (start_sdcard_print), when one was made
+        # Kobra print setup's choice (start_sdcard_print), when one was made; anything but a tray id is no choice
+        chosen = [t if isinstance(t, int) and not isinstance(t, bool) else -1 for t in trays or []]
         if any(t >= 0 for t in chosen):
             mapping, _ = printsetup.chosen_mapping(chosen, list(filaments or []), view["slots"], view["mode"])
         uploaded = getattr(printer, "uploaded", None)   # Anycubic Cloud's temporary upload: not in the storage list

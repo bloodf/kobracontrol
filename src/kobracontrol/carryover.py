@@ -24,19 +24,23 @@ def _plugin_data(folder):
     return os.sep.join(parts[:len(parts) - parts[::-1].index(PLUGIN_DATA)])
 
 
-def _candidates(base):
-    """Every storage folder under plugin_data: <key> and _subscribed/<account>/<key>."""
-    def subdirs(path):
-        try:
-            return [os.path.join(path, n) for n in os.listdir(path) if os.path.isdir(os.path.join(path, n))]
-        except OSError:
-            return []
-    for path in subdirs(base):
-        if os.path.basename(path) == SUBSCRIBED:
-            for account in subdirs(path):
-                yield from subdirs(account)
-        else:
+def _subdirs(path):
+    try:
+        return [os.path.join(path, n) for n in os.listdir(path) if os.path.isdir(os.path.join(path, n))]
+    except OSError:
+        return []
+
+
+def _candidates(base, folder):
+    """The storage folders `folder` may take settings from: file installs (plugin_data/<key>), and for an Orca Cloud
+    folder (_subscribed/<account>/<key>) that same account's. Another Orca account's folder is never read: it holds
+    that account's Anycubic sign-in."""
+    rel = os.path.relpath(os.path.abspath(folder), base).split(os.sep)
+    for path in _subdirs(base):
+        if os.path.basename(path) != SUBSCRIBED:
             yield path
+        elif len(rel) == 3 and rel[0] == SUBSCRIBED:
+            yield from _subdirs(os.path.join(path, rel[1]))
 
 
 def _saved(folder):
@@ -62,15 +66,14 @@ def recover(folder, log=print):
     if not base or os.path.exists(os.path.join(folder, "settings.json")):
         return ""
     own = os.path.normcase(os.path.abspath(folder))
-    found = [(stamp, path) for path in _candidates(base) if os.path.normcase(os.path.abspath(path)) != own
+    found = [(stamp, path) for path in _candidates(base, folder) if os.path.normcase(os.path.abspath(path)) != own
              for stamp in [_saved(path)] if stamp is not None]
     if not found:
         return ""
     source = max(found)[1]
     os.makedirs(folder, exist_ok=True)
-    for name in FILES:   # settings.json last: a copy cut short leaves the folder fresh, to be tried again
-        if name != "settings.json" and os.path.isfile(os.path.join(source, name)):
+    for name in FILES:   # settings.json first: the printers are what a copy cut short must not lose
+        if os.path.isfile(os.path.join(source, name)) and not os.path.exists(os.path.join(folder, name)):
             shutil.copy2(os.path.join(source, name), os.path.join(folder, name))
-    shutil.copy2(os.path.join(source, "settings.json"), os.path.join(folder, "settings.json"))
     log("kobracontrol: settings carried over from an earlier install (%s)" % os.path.basename(source))
     return source
