@@ -4,6 +4,23 @@ All notable changes are listed here, in the [Keep a Changelog](https://keepachan
 
 ## [Unreleased]
 
+### Fixed
+
+- **Your printers survive an update.** OrcaSlicer gives each install of a plugin its own data folder: a wheel saved under a new file name (a second download becomes "kobracontrol_any (1).whl"), or a switch between a file install and Orca Cloud, started with an empty one, so every printer had to be added again. A new data folder now takes the saved printers, settings, cloud sign-in and upload bridge key of the newest earlier Kobra Control install, once, and the setup guide no longer opens as if it were a new install.
+- **Printing a file already on the printer asks which slot each colour uses.** Printing from OrcaSlicer's file manager (a file sent to the printer or to Anycubic Cloud) used the loaded slots in order without asking, so a multicolour file started on the first colours. With "Show print setup before sending" on, the Kobra print setup window now opens for it as it does for Print. Over Anycubic Cloud, which gives no file details, it lists one filament per loaded slot.
+- **A multicolour print sent with only "Ext" in OrcaSlicer's dialog no longer fails.** When OrcaSlicer's Send print job window can't map the printer's slots it offers only the external spool, and every colour went to it. Several filaments on the external spool now count as no choice: the Kobra print setup window starts from its own colour match, and without it the loaded slots are used.
+
+## [0.31.0] - 2026-12-11
+
+### Please test
+
+- **NFC tags on a Kobra X** (Spoolman tag field set in Settings > Spoolman): unload a spool, tap its tag, load it, and check the slot links to that spool. Load a spool without tapping and check the slot keeps its link. Thanks to @Trentan for the captures and the prototype this is built on.
+- **Opening OrcaSlicer after loading tagged spools on an ACE Pro**: the slots should link to their spools when Kobra Control connects.
+- **A printer that is switched off**: the page should say Offline in one calm line and pick the printer up again when it is back.
+- **Several printers on Anycubic Cloud**: live status, Pause and Stop on each, now over one shared cloud connection.
+
+Heating, print settings during a print and ACE drying over Anycubic Cloud stay off in this release.
+
 ### Added
 
 - **Spools loaded while OrcaSlicer was closed are linked when it opens.** If a Spoolman tag field is set, each loaded ACE Pro slot whose NFC tag names one spool is linked to it on connect. Slots with no tag, an unknown tag or a tag two slots share are left alone, and a slot you linked by hand to an untagged spool of its colour keeps that link. The Kobra X's own filament hub is left out of this, because it keeps the last tag of a slot after the spool is pulled, so on connect Kobra Control can't tell a fresh tap from an old one. By @Trentan (#190, #189).
@@ -15,9 +32,7 @@ All notable changes are listed here, in the [Keep a Changelog](https://keepachan
 
 ### Fixed
 
-- **Your printers survive an update.** OrcaSlicer gives each install of a plugin its own data folder: a wheel saved under a new file name (a second download becomes "kobracontrol_any (1).whl"), or a switch between a file install and Orca Cloud, started with an empty one, so every printer had to be added again. A new data folder now takes the saved printers, settings, cloud sign-in and upload bridge key of the newest earlier Kobra Control install, once, and the setup guide no longer opens as if it were a new install.
-- **Printing a file already on the printer asks which slot each colour uses.** Printing from OrcaSlicer's file manager (a file sent to the printer or to Anycubic Cloud) used the loaded slots in order without asking, so a multicolour file started on the first colours. With "Show print setup before sending" on, the Kobra print setup window now opens for it as it does for Print. Over Anycubic Cloud, which gives no file details, it lists one filament per loaded slot.
-- **A multicolour print sent with only "Ext" in OrcaSlicer's dialog no longer fails.** When OrcaSlicer's Send print job window can't map the printer's slots it offers only the external spool, and every colour went to it. Several filaments on the external spool now count as no choice: the Kobra print setup window starts from its own colour match, and without it the loaded slots are used.
+- **The shared OrcaSlicer data folder is only taken from inside OrcaSlicer's own data directory**, and the start guide no longer opens twice when the plugin is turned on again quickly (ui-foundation 5.26.1).
 - **A long cloud print behind many newer jobs is still found.** When more than 100 newer jobs on your other printers pushed it off the first page, the printer showed idle, Pause and Stop couldn't find the job, and a new print could be started on it. Kobra Control now looks the job up among the printing ones, and a printer Anycubic reports as busy is treated as busy even when its job can't be found.
 - **Settings > Anycubic Cloud no longer shows "Signed in" after the session ended.** The sign-in is read again each time Settings opens, and the end date updates while OrcaSlicer stays open.
 - **Cloud camera:** when the printer refuses to start its camera, the page says so at once instead of after 30 seconds, and stopping the camera while it is still joining no longer leaves the video session open.
