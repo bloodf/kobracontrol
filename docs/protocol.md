@@ -194,8 +194,19 @@ extra values are JSON-encoded strings and the spool's other extras are sent back
 another type is refused with its own message, and the tag field can never be `orca_filament_preset` (Remember would
 overwrite the preset's name). `edit_status` 0 is also accepted as `"0"` or `0.0`, never as `false`.
 
-Not checked on a printer: whether a self-written tag's SKU reaches `sku` as written, and how long it stays after the
-spool is pulled.
+Kobra X head hub slots (`box_id` -1, model_id 40002) report `edit_status` 1 (loaded) or 2 (unloaded) even for a
+tapped tag, and keep `sku` after the slot is unloaded (`status` 4); seen on a Kobra X with self-written NTAG215 tags
+(@Trentan, PR #188). So a hub slot's `tag` is its `sku` for `edit_status` 0, 1 or 2, and a hub slot coming back to
+`status` 5 counts as a newly read tag even when the SKU is the same (unload, tap, load). ACE Pro slots keep the rules
+above. Once per printer per OrcaSlicer session, on the first box report after connecting (OrcaSlicer opened after a spool was
+loaded, #189), a loaded slot whose tag names one spool is linked to it, with no colour fallback; a tag two loaded slots
+read is skipped, and a link to an untagged spool that still matches the slot's colour is kept as made by hand. When
+Spoolman does not answer, that sync is tried again a minute later, without a notice. Samples taken before the first box
+report are not kept (the slots then are a placeholder). Because the hub keeps an unloaded slot's SKU, an untagged spool
+loaded into a slot without tapping its tag still reports the earlier spool's SKU and is linked to that spool.
+
+Not checked on a printer: whether a self-written tag's SKU reaches an ACE Pro's `sku` as written, and how long it stays
+there after the spool is pulled.
 
 ### Print options (`task_settings`)
 
