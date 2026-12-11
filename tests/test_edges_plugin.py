@@ -2429,6 +2429,24 @@ class AgentJobs(AgentCase):
         self.assertEqual(self.svc.call.call_args[1]["name"], "a b.gcode")
         self.assertEqual(self.updates[-1], (plugin.STAGE_FINISHED, 100, "Print started"))
 
+    def test_sdcard_print_opens_print_setup(self):
+        """Orca Cloud comment 5726fb87: printing a file from OrcaSlicer's file manager never asked which slot each
+        colour prints from. With "Show print setup before sending" on, Kobra print setup opens for it too."""
+        plugin.get_store().update({"print_dialog": True})
+        self.svc.call.return_value = {"materials": [], "info": {}}
+        self.svc.print_snapshot.return_value = ({"slots": [], "mode": "ace_direct"}, {})
+        self.patch(plugin, "ask_print", _Raises(printsetup.Cancelled()))
+        self.assertEqual(self.agent.start_sdcard_print(_params(dst_file="/sd/a.gcode"), self.update, None), plugin.ERR_CANCELED)
+        seen = []
+        choice = {"trays": [6, 4], "filaments": [{"colour": "#00FF00", "type": "PLA"}] * 2, "task": {"timelapse": False},
+                  "name": "renamed", "host": "10.0.0.7", "auto_feed": None, "remember": lambda: seen.append(1)}
+        self.patch(plugin, "ask_print", lambda *a: choice)
+        self.assertEqual(self.agent.start_sdcard_print(_params(dst_file="/sd/a.gcode"), self.update, None), plugin.OK)
+        args = self.svc.call.call_args
+        self.assertEqual(args[0], ("10.0.0.7", "file_print"))
+        self.assertEqual((args[1]["name"], args[1]["trays"], args[1]["timelapse"]), ("a.gcode", [6, 4], False))
+        self.assertEqual(seen, [1])
+
     def test_job_host_prefers_the_saved_printer_then_the_job(self):
         self.assertEqual(self.agent._job_host(_params(dev_ip="http://10.0.0.5")), "10.0.0.5")
         self.assertEqual(self.agent._job_host(_params()), "10.0.0.2")

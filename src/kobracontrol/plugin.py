@@ -2990,15 +2990,49 @@ class KobraAgent(pa.PrinterAgentBase):
         return bambu.UNSUPPORTED   # cloud printing: Kobra Control drives the printer over the LAN only
 
     def start_sdcard_print(self, params, update_fn, cancel_fn):
+        """A file already on the printer (OrcaSlicer's file manager). With "Show print setup before sending" on, Kobra
+        print setup asks which slot each filament prints from, as for Print; else OrcaSlicer's choice goes as is."""
         sync_language()
         name = os.path.basename(clean(getattr(params, "dst_file", "")) or clean(params.filename))
+        host = self._job_host(params)
+        trays, filaments = job_filaments(params)
+        trays = self._external_trays(host, trays)
+        task = job_task(params, get_store().effective())
+        choice = None
+        if get_store().effective()["print_dialog"]:
+            try:
+                if update_fn:
+                    update_fn(STAGE_CREATE, 0, tr("Choose the slots and options in the Kobra Control window..."))
+                choice = ask_print(name, getattr(params, "plate_index", 1), self._file_plate(host, name), host, trays,
+                                   filaments, task, cancel_fn)
+            except printsetup.Cancelled:
+                return ERR_CANCELED
+            except Exception as e:
+                return self._fail(update_fn, ERR_LP_PUBLISH, e)
+            trays, filaments, task, host = choice["trays"], choice["filaments"], choice["task"], choice["host"]
         try:
-            service().call(self._job_host(params), "file_print", name=name, **job_task(params, get_store().effective()))
+            service().call(host, "file_print", name=name, trays=trays, filaments=filaments, **task)
         except Exception as e:
             return self._fail(update_fn, ERR_LP_PUBLISH, e)
+        if choice:
+            try:
+                choice["remember"]()
+            except Exception as e:   # the print runs; only the remembered options are lost
+                log("print setup: options not remembered (%s)" % e)
         if update_fn:
             update_fn(STAGE_FINISHED, 100, tr("Print started"))
         return OK
+
+    @staticmethod
+    def _file_plate(host, name):
+        """printsetup.printer_file_plate for a file on the printer: its file details when the printer has them."""
+        try:
+            details = service().call(host, "file_details", name=name)
+        except Exception as e:   # no details (a file only listed, a refused read): the slots' tools are offered
+            log("file details of %s not read (%s)" % (name, e))
+            details = {}
+        data, _ = service().print_snapshot(host)
+        return printsetup.printer_file_plate(details, data["slots"], data["mode"])
 
     # no binding or certificates on this printer -------------------------------------------------------------
     def check_cert(self): return OK

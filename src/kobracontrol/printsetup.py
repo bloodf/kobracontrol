@@ -383,6 +383,35 @@ def refuse_other_material(trays, filaments, slots, mode):
     refuse([b for b in blocking if b["kind"] == "material"])
 
 
+def chosen_mapping(trays, filaments, slots, mode):
+    """(ams_box_mapping, {filament index: global slot}) for the trays chosen (trays[i]: project filament i's, -1
+    unused); raises KobraError when one goes to a slot of another material family or can't print."""
+    refuse_other_material(trays, filaments, slots, mode)
+    mapping, problems = ace.mapping_from_trays(trays, filaments, slots, mode)
+    if problems:
+        raise kobra.KobraError("; ".join(problems) + tr("; nothing was sent"))
+    return mapping, {i: ace.slot_for_tray(t, slots)["global_index"] for i, t in enumerate(trays) if t >= 0}
+
+
+def printer_file_plate(details, slots, mode):
+    """plate_summary's shape for a file already on the printer: its filaments from the printer's file details
+    (files.plan), else (Anycubic Cloud has none) one per tool the loaded slots print (ace.auto_mapping_slots), each
+    with its slot's material and colour, so each starts on its own slot."""
+    d = details if isinstance(details, dict) else {}
+    info = d.get("info") if isinstance(d.get("info"), dict) else {}
+    out = {"thumbnail": "", "seconds": int(info.get("estimated_s") or 0), "grams": float(info.get("filament_g") or 0.0),
+           "metres": 0.0, "filaments": {}}
+    for m in d.get("materials") if isinstance(d.get("materials"), list) else []:
+        out["filaments"][m["paint_index"]] = {"type": m.get("material") or "", "colour": hex6(m.get("colour")) or "#FFFFFF",
+                                              "grams": float(m.get("grams") or 0.0)}
+    if not out["filaments"]:
+        loaded, _ = ace.select_loaded_slots_for_print(slots, mode)
+        by_index = {s["global_index"]: s for s in loaded}
+        for tool, g in ace.auto_mapping_slots(loaded).items():
+            out["filaments"][tool] = {"type": by_index[g]["type"], "colour": _hex(by_index[g]["color"]), "grams": 0.0}
+    return out
+
+
 def task_name(text, fallback):
     """The print's name from the dialog's field: printable characters, at most 120; the fallback when blank."""
     name = " ".join("".join(c for c in str(text or "") if c.isprintable()).split())[:120]

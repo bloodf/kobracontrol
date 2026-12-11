@@ -1388,12 +1388,13 @@ class Service(LocatingMixin, FilesMixin, JobsMixin, StockMixin, UsageMixin, Clou
     # videos' cmd_videos and cmd_video_delete) -------------------------------------------------------------
 
     def cmd_file_print(self, name, auto_leveling=False, vibration_compensation=False, flow_calibration=False,
-                       timelapse=False, place="", pending=False):
+                       timelapse=False, place="", pending=False, trays=None, filaments=None):
         conn = self._conn()
         task = supported_task(conn.view(), {"auto_leveling": auto_leveling, "vibration_compensation": vibration_compensation,
                                             "flow_calibration": flow_calibration, "timelapse": timelapse})
         with conn.start_lock:   # the idle check and print/start of one job at a time (agent jobs too)
-            return super().cmd_file_print(name, *(bool(task[k]) for k in PRINT_OPTIONS), place=place, pending=bool(pending))
+            return super().cmd_file_print(name, *(bool(task[k]) for k in PRINT_OPTIONS), place=place, pending=bool(pending),
+                                          trays=trays, filaments=filaments)
 
     def _view(self):
         """status.data of the printer this thread works for (FilesMixin reads its slots and mode)."""
