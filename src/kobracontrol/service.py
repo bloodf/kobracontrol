@@ -1754,6 +1754,8 @@ class Service(LocatingMixin, FilesMixin, JobsMixin, StockMixin, UsageMixin, Clou
             raise ValueError(tr("the spool was not found in Spoolman"))
         smc = self._spoolman(target)
         with self.lock:   # every other spool on this slot, the model-name form Spooler may have written included
+            if not self._same_list(gen, target):   # review r6: another server's list and links since; nothing is sent
+                raise kobra.KobraError(tr(STALE))
             previous = {s["id"] for s in self.spools if not s.get("archived") and sm.location_score(s.get("location"), target.name, slot,
                                                                                                    target.others)}
             previous.add(self.bindings.get(slot))
@@ -1790,6 +1792,8 @@ class Service(LocatingMixin, FilesMixin, JobsMixin, StockMixin, UsageMixin, Clou
     def cmd_unbind(self, slot):
         gen, _, target = self._ctx()
         with self.lock:
+            if not self._same_list(gen, target):   # as in cmd_bind: never another server's spool id
+                raise kobra.KobraError(tr(STALE))
             sid = self.bindings.get(slot)
             current = gen is None or gen == self.generation
             if sid and current:   # optimistic, as in cmd_bind

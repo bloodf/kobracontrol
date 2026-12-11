@@ -283,14 +283,17 @@ class Ledger:
         same write, the marks of other entries for its spool move up (_shift): this Ledger's at once, so they stay
         moved when the write fails (the booking is in Spoolman), and another window's ones in the merge."""
         self._lost = set()
-        self._landed, self._moved = landed, set()
-        self.unconfirmed = self._shift(self.unconfirmed)
+        self._landed, self._moved, self._merged_now = landed, set(), False
         if self.store is None:
+            self.unconfirmed = self._shift(self.unconfirmed)
             return True
         self._written = self._base
         try:
             self.store.save(list(self.jobs.values()), self.unconfirmed, self.acknowledged, merge=self._merge)
         except OSError as e:
+            if not self._merged_now:   # shifted after the merge, never before (review r6: its rev bump beat a newer mark)
+                # ponytail: the rev bumped here can still tie with another window's change made before the next save
+                self.unconfirmed = self._shift(self.unconfirmed)
             self.save_error = tr("can't save the print ledger (%s); pending prints won't survive a restart") % e
             return False
         self._base = self._written
@@ -306,6 +309,7 @@ class Ledger:
         """What to write: this Ledger's entries, less those another window removed since this one last read the
         file (and jobs another window claimed for booking), plus the entries only another window has."""
         old = self._base
+        self._merged_now = True
         self._base = self._ids(disk_jobs, disk_unconfirmed, disk_acknowledged)   # if the write fails
         theirs, base = {j.id: j for j in disk_jobs}, old["jobs"]
         self._lost = {i for i in base if i not in theirs} | \
@@ -781,38 +785,57 @@ class UsageMixin:
                     job.per_slot.pop(slot)
                 unlinked.append("S%d" % (slot + 1))
                 continue
-            if not self.ledger.begin_use(job, slot, grams):
-                if not job.unsaved:   # saved, but another window removed or took the job: it books the rest
-                    self.log("kobracontrol: %s is booked by another OrcaSlicer window" % job.path)
-                    break
-                self.ledger.retry_later(job)   # nothing sent for this slot; try again once the file can be saved
-                self._job_notice(job, tr("Spoolman usage for %s waits: %s.") % (job.path, job.unsaved))
-                return
-            before = _used(client, sid)   # the mark a Try again compares with (cmd_usage_retry)
+            # review r6: a Try again never reads the spool's weight between this read, send and save (else it takes this
+            # booking's rise for its own landing)
+            held = contextlib.ExitStack()
             try:
-                client.use_weight(sid, grams)
-            except (sm.SpoolmanError, OSError, ValueError) as e:
-                self.log("kobracontrol: Spoolman use of spool %d for %s failed: %r" % (sid, job.path, e))
-                why = sm.user_reason(e)
-                silent = no_answer(e)
-                self.ledger.end_use(job, slot, False, why, before, getattr(e, "maybe_applied", True), silent)
-                if silent:
-                    self._job_notice(job, tr("Spoolman did not answer about %s g from S%d: %s. Kobra Control can't tell "
-                                             "whether it was recorded and won't send it again: check the spool in Spoolman, "
-                                             "then mark it as checked under Filament use.") % (round(grams, 2), slot + 1, why))
-                else:
-                    self._job_notice(job, tr("Spoolman may not have recorded %s g from S%d: %s. Kobra Control won't send it again "
-                                 "by itself: use Try again under Filament use, which checks Spoolman first, or check the "
-                                 "spool in Spoolman.") % (round(grams, 2), slot + 1, why))
-                if job.per_slot:
-                    self.ledger.retry_later(job)
+                held.enter_context(self._spool_lock())
+            except filelock.Busy:   # another window's Try again kept it: nothing sent; tried again later
+                self.ledger.retry_later(job)
+                self._job_notice(job, tr("Spoolman usage for %s waits for a retry: %s") % (job.path, tr(BUSY)))
                 return
-            self.ledger.end_use(job, slot, True, used_before=before)
+            with held:
+                step = self._book_slot(job, client, slot, grams, sid)
+            if step == "stop":
+                return
+            if step == "rest":
+                break
             booked.append(slot)
         if booked:
             self._job_notice(job, tr("Spoolman updated with this print's filament use"))
         if unlinked:
             self._job_notice(job, tr("No Spoolman spool was linked to %s; that filament use was not recorded.") % ", ".join(unlinked))
+
+    def _book_slot(self, job, client, slot, grams, sid):
+        """One slot of _book, under _spool_lock: None booked, "rest" another window books the rest, "stop" stopped."""
+        if not self.ledger.begin_use(job, slot, grams):
+            if not job.unsaved:   # saved, but another window removed or took the job: it books the rest
+                self.log("kobracontrol: %s is booked by another OrcaSlicer window" % job.path)
+                return "rest"
+            self.ledger.retry_later(job)   # nothing sent for this slot; try again once the file can be saved
+            self._job_notice(job, tr("Spoolman usage for %s waits: %s.") % (job.path, job.unsaved))
+            return "stop"
+        before = _used(client, sid)   # the mark a Try again compares with (cmd_usage_retry)
+        try:
+            client.use_weight(sid, grams)
+        except (sm.SpoolmanError, OSError, ValueError) as e:
+            self.log("kobracontrol: Spoolman use of spool %d for %s failed: %r" % (sid, job.path, e))
+            why = sm.user_reason(e)
+            silent = no_answer(e)
+            self.ledger.end_use(job, slot, False, why, before, getattr(e, "maybe_applied", True), silent)
+            if silent:
+                self._job_notice(job, tr("Spoolman did not answer about %s g from S%d: %s. Kobra Control can't tell "
+                                         "whether it was recorded and won't send it again: check the spool in Spoolman, "
+                                         "then mark it as checked under Filament use.") % (round(grams, 2), slot + 1, why))
+            else:
+                self._job_notice(job, tr("Spoolman may not have recorded %s g from S%d: %s. Kobra Control won't send it again "
+                             "by itself: use Try again under Filament use, which checks Spoolman first, or check the "
+                             "spool in Spoolman.") % (round(grams, 2), slot + 1, why))
+            if job.per_slot:
+                self.ledger.retry_later(job)
+            return "stop"
+        self.ledger.end_use(job, slot, True, used_before=before)
+        return None
 
     def _share_print(self, job, bindings):
         """Hand the finished print to Spooler's print history (peers.SpoolerLink.note_print). Called on the first
@@ -845,12 +868,16 @@ class UsageMixin:
         with self._one_at_a_time():
             return self._retry(str(id))
 
+    def _spool_lock(self):
+        """Try again, "I checked it" and each booked slot: one at a time across OrcaSlicer windows. Raises filelock.Busy.
+        ponytail: one lock for every spool; per server/spool lock files if bookings ever queue behind it."""
+        store = self.ledger.store
+        return filelock.locked(store.path + ".retry", wait=RETRY_WAIT) if store else contextlib.nullcontext()
+
     @contextlib.contextmanager
     def _one_at_a_time(self):
-        """Try again and "I checked it" on the ledger's entries: one at a time across OrcaSlicer windows."""
-        store = self.ledger.store
         try:
-            with filelock.locked(store.path + ".retry", wait=RETRY_WAIT) if store else contextlib.nullcontext():
+            with self._spool_lock():
                 yield
         except filelock.Busy:
             raise ValueError(tr(BUSY)) from None
