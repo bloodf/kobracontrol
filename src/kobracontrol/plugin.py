@@ -942,6 +942,7 @@ def to_pages(message, tab=None):
     pages = running.pages if running is not None else None
     bridge_ = message.get("bridge") if message.get("type") == "config" else None
     out = {**message, "bridge": {**bridge_, "key": ""}} if isinstance(bridge_, dict) else message   # never the key there
+    out = browser_config(out)
     if pages is not None and pages.channel.push(out):
         return
     rid = message.get("id") if message.get("type") == "reply" else None
@@ -1628,8 +1629,7 @@ def spoolman_grants():
 def camera_urls(cfg):
     """Every user-set camera stream: the printer in use, and each saved printer's."""
     found = [cfg.get("camera_url") or ""]
-    printers = cfg.get("printers")
-    found += [p.get("camera_url") or "" for p in printers if isinstance(p, dict)] if isinstance(printers, list) else []
+    found += [p.get("camera_url") or "" for p in cfg.get("printers") or ()]
     return [u for u in dict.fromkeys(found) if u]
 
 
@@ -1637,6 +1637,31 @@ def camera_origins(cfg):
     """scheme://host of each user-set camera stream, for OrcaSlicer's network grant (every port and path).
     An rtsp URL has none: ffmpeg is matched by its command line, not by a host grant."""
     return [o for o in dict.fromkeys(permission_origin(u) for u in camera_urls(cfg)) if o]
+
+
+def browser_camera_urls(changes, before):
+    """The Device tab's save with the stored camera URLs back in: each saved printer keeps its own, and the URL it was
+    shown (connection.public_url) stands for the stored one. Any other camera_url is left for BROWSER_LOCKED."""
+    out = dict(changes)
+    if out.get("camera_url") == connection.public_url(before["camera_url"]):
+        out["camera_url"] = before["camera_url"]
+    if isinstance(out.get("printers"), list):
+        stored = {p["id"]: p.get("camera_url", "") for p in before["printers"]}
+        out["printers"] = [{**p, "camera_url": stored.get(p.get("id"), "")} if isinstance(p, dict) else p
+                           for p in out["printers"]]
+    return out
+
+
+def browser_config(message):
+    """A config message for the Device tab: camera stream URLs without a user name or password."""
+    cfg = message.get("settings")
+    if message.get("type") != "config" or not isinstance(cfg, dict):
+        return message
+    cfg = {**cfg, "camera_url": connection.public_url(cfg.get("camera_url", ""))}
+    if isinstance(cfg.get("printers"), list):
+        cfg["printers"] = [{**p, "camera_url": connection.public_url(p["camera_url"])}
+                           if isinstance(p, dict) and p.get("camera_url") else p for p in cfg["printers"]]
+    return {**message, "settings": cfg}
 
 
 def grant_camera(url):
@@ -2067,14 +2092,14 @@ class KobraControlPage(orca.pages.PagesPluginCapabilityBase):
                 self._post_config(browser)
             elif kind == "save_settings":
                 changes = dict(data.get("settings") or {})
+                before = get_store(self).effective()
+                if browser:   # the Device tab is shown camera URLs without their password (to_pages) and never sets one
+                    changes = browser_camera_urls(changes, before)
                 bad = settings.invalid(changes)
                 if bad:
                     raise ValueError(tr("not a valid setting: %s; nothing was saved") % ", ".join(bad))
-                before = get_store(self).effective()
                 if browser and any(k in changes and changes[k] != before[k] for k in BROWSER_LOCKED):
                     raise TabOnly()
-                if browser and set(camera_urls({"printers": changes.get("printers")})) - set(camera_urls(before)):
-                    raise TabOnly()   # nor a new camera stream through Settings > Printers
                 if browser and changes.get("cloud_enabled") and not before["cloud_enabled"]:   # OrcaSlicer asks about
                     raise TabOnly()   # Anycubic's hosts on its UI thread, which only the tab's messages run on
                 after = get_store(self).update(changes)
@@ -3089,7 +3114,8 @@ class KobraAgent(pa.PrinterAgentBase):
         view = service().view_for(self.host) if self.host else None
         # only a stream on the printer itself: a cloud printer's is Rinkhals' at its LAN address (cloud.CloudConnection)
         host = (view or {}).get("rinkhals_host") or self.host
-        return camera_url_for(view, host, log, self._camera_refused, connection.camera_override(service().target, self.host))
+        return camera_url_for(view, host, log, self._camera_refused, connection.camera_override(service().target, self.host),
+                              resolve=lambda name: connection.resolve_host(name, timeout=0))   # maybe the UI thread: no DNS wait
 
     def get_camera_stream_mode(self):
         """By the URL's scheme: the Kobra X (firmware 2.0.2.8) reports http://<ip>:18088/live/<token>. OrcaSlicer

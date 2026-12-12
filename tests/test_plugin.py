@@ -276,18 +276,18 @@ class Registration(unittest.TestCase):
         """A user-set stream (go2rtc, a proxy) is not the printer: its host is in the load-time network request,
         as scheme://host. An rtsp URL is not: ffmpeg is matched by its command line."""
         plugin._storage_dir, plugin._store = tempfile.mkdtemp(), None
-        url = "https://kobra-control.home.dacomp.at/webcam/?action=stream"
+        url = "https://camera-proxy.example/webcam/?action=stream"
         plugin.get_store().update({"printers": [
             {"id": "a", "name": "Shop", "host": "10.42.20.240", "cloud": "", "camera_url": url},
             {"id": "b", "name": "Other", "host": "192.0.2.9", "cloud": "",
              "camera_url": "http://cam.example:8080/?action=stream"}], "active_printer": "a"})
         self.assertEqual(plugin.camera_origins(plugin.get_store().effective()),
-                         ["https://kobra-control.home.dacomp.at", "http://cam.example"])
+                         ["https://camera-proxy.example", "http://cam.example"])
         self.assertEqual(plugin.permission_origin("rtsp://10.42.20.240/live"), "")
         orca.permissions.clear()
         plugin.KobraControl().register_capabilities()
         network = orca.permissions[-1]["network"]
-        self.assertIn("https://kobra-control.home.dacomp.at", network)
+        self.assertIn("https://camera-proxy.example", network)
         self.assertIn("http://cam.example", network)
         self.assertIn("http://10.42.20.240", network)
 
@@ -1770,16 +1770,16 @@ class Page(Base):
 
     def test_saving_a_camera_stream_asks_about_its_host(self):
         page = self.page()
-        url = "https://kobra-control.home.dacomp.at/webcam/?action=stream"
+        url = "https://camera-proxy.example/webcam/?action=stream"
         with mock.patch.object(plugin.sys, "audit") as audit:
             page.on_message({"type": "save_settings", "id": 9, "settings": {"camera_url": url}})
         self.assertTrue(page.posted[-1]["result"]["saved"])
         self.assertEqual(plugin.get_store().effective()["camera_url"], url)
         self.assertEqual(plugin._target().camera_url, url)
-        audit.assert_any_call("urllib.Request", "https://kobra-control.home.dacomp.at", None, {}, "GET")
+        audit.assert_any_call("urllib.Request", "https://camera-proxy.example", None, {}, "GET")
         with mock.patch.object(plugin.sys, "audit") as audit:   # unchanged: not asked again
             page.on_message({"type": "save_settings", "id": 10, "settings": {"camera_url": url}})
-        self.assertNotIn(mock.call("urllib.Request", "https://kobra-control.home.dacomp.at", None, {}, "GET"),
+        self.assertNotIn(mock.call("urllib.Request", "https://camera-proxy.example", None, {}, "GET"),
                          audit.call_args_list)
         page.on_message({"type": "save_settings", "id": 11, "settings": {"camera_url": "file:///etc/passwd"}})
         self.assertIn("camera_url", page.posted[-1]["error"])

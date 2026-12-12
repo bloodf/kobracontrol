@@ -1362,7 +1362,7 @@ class CameraHost(Base):
         self.assertTrue(any("203.0.113.9" in str(m) for m in self.logs))
 
     def test_a_user_set_stream_replaces_the_printers_even_off_the_printer(self):
-        url = "https://kobra-control.home.dacomp.at/webcam/?action=stream"
+        url = "https://camera-proxy.example/webcam/?action=stream"
         self.svc.target.camera_url = url
         self.fake.report("info/report", {"type": "info", "action": "update", "state": "success",
                                          "data": {"urls": {"rtspUrl": "rtsp://203.0.113.9/live"}}})

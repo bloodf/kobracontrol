@@ -142,7 +142,7 @@ class StoreTests(unittest.TestCase):
     def test_camera_url_is_blank_until_set_and_only_a_stream(self):
         st = settings.Store()
         self.assertEqual(st.effective()["camera_url"], "")
-        url = "https://kobra-control.home.dacomp.at/webcam/?action=stream"
+        url = "https://camera-proxy.example/webcam/?action=stream"
         self.assertEqual(st.update({"camera_url": "  " + url + "  "})["camera_url"], url)
         self.assertEqual(st.update({"camera_url": ""})["camera_url"], "")
         for bad in ("file:///etc/passwd", "ftp://cam/x", "http://", "javascript:alert(1)", "http://cam/\nx", 3):

@@ -20,7 +20,7 @@ PRINTER = "MaschinMitDruck"
 IP = "10.42.20.240"
 FLV = "http://%s:18088/flv" % IP
 MJPEG = "http://%s:8080/?action=stream" % IP
-HTTPS = "https://kobra-control.home.dacomp.at/webcam/?action=stream"
+HTTPS = "https://camera-proxy.example/webcam/?action=stream"
 GO2RTC = "http://127.0.0.1:1984/api/stream.mjpeg?src=cam"
 
 
@@ -34,7 +34,7 @@ def ips(*hosts):
 
 class CleanCameraUrl(unittest.TestCase):
     def test_a_bad_port_or_a_control_character_is_not_a_stream_url(self):
-        for bad in ("http://h:99999/x", "http://h:port/x", "http://h/x\x7f", "rtsp://h/\x00", "-i http://h/x"):
+        for bad in ("http://h:99999/x", "http://h:port/x", "http://h/x\x7f", "rtsp://h/\x00", "-i http://h/x", "rtsp://u:p'w@h/x"):
             self.assertIsNone(connection.clean_camera_url(bad), repr(bad))
 
     def test_credentials_are_hidden_where_the_stream_is_shown(self):
@@ -70,7 +70,7 @@ class Override(unittest.TestCase):
         self.assertEqual(connection.camera_url_for(view(own), "printer.local", override="file:///etc/passwd"), own)
         self.assertEqual(connection.camera_url_for(view(own), "printer.local", override=""), own)
         self.assertEqual(connection.camera_url_for(view("http://203.0.113.9/x"), "printer.local",
-                                                   override="javascript:alert(1)"), "")
+                                                   override="javascript:alert(1)", resolve=lambda host: None), "")   # no real DNS
 
     def test_an_override_is_not_opened_while_the_printer_is_offline(self):
         self.assertEqual(connection.camera_url_for(view(FLV, connected=False), PRINTER, override=MJPEG), "")
@@ -168,15 +168,60 @@ class HostnameAndIp(unittest.TestCase):
         connection._resolve_cache.clear()
         calls.clear()
 
+        gate = threading.Event()
+
         def hang(host, port, type=0):
             calls.append(host)
-            time.sleep(5)
+            gate.wait(5)
             return []
         started = time.monotonic()
         self.assertIsNone(connection.resolve_host("slow.invalid", timeout=0.05, getaddrinfo=hang))
         self.assertLess(time.monotonic() - started, 1.0)
         self.assertIsNone(connection.resolve_host("slow.invalid", timeout=0.05, getaddrinfo=hang))
         self.assertEqual(calls, ["slow.invalid"])   # the timeout is remembered; the camera tick does not wait again
+        gate.set()   # no lookup thread outlives the test (test_camera checks for leftover threads)
+        lookup = connection._resolving.get("slow.invalid")
+        if lookup is not None:
+            lookup.join(5)
+        connection._resolve_cache.clear()
+
+
+class TheUiThreadNeverWaitsForDns(unittest.TestCase):
+    def test_without_waiting_the_answer_is_there_once_the_lookup_is_done(self):
+        connection._resolve_cache.clear()
+        gate = threading.Event()
+
+        def getaddrinfo(host, port, type=0):
+            gate.wait(5)
+            return [(2, 1, 6, "", (IP, 0))]
+        started = time.monotonic()
+        self.assertIsNone(connection.resolve_host("ui.invalid", timeout=0, getaddrinfo=getaddrinfo))   # no wait
+        self.assertLess(time.monotonic() - started, 0.5)
+        gate.set()
+        deadline = time.monotonic() + 5
+        while connection.resolve_host("ui.invalid", timeout=0, getaddrinfo=getaddrinfo) is None \
+                and time.monotonic() < deadline:   # not answered yet is not remembered as a failure
+            time.sleep(0.02)
+        self.assertEqual(connection.resolve_host("ui.invalid", timeout=0, getaddrinfo=getaddrinfo), ips(IP))
+        connection._resolve_cache.clear()
+
+    def test_one_lookup_per_name_at_a_time(self):
+        connection._resolve_cache.clear()
+        gate, calls = threading.Event(), []
+
+        def getaddrinfo(host, port, type=0):
+            calls.append(host)
+            gate.wait(5)
+            return [(2, 1, 6, "", (IP, 0))]
+        workers = [threading.Thread(target=connection.resolve_host, args=("once.invalid",),
+                                    kwargs={"getaddrinfo": getaddrinfo}) for _ in range(3)]
+        for w in workers:
+            w.start()
+        time.sleep(0.2)
+        gate.set()
+        for w in workers:
+            w.join(5)
+        self.assertEqual(calls, ["once.invalid"])
         connection._resolve_cache.clear()
 
 
@@ -185,6 +230,8 @@ class WhichPlayer(unittest.TestCase):
         for url in (MJPEG, HTTPS, GO2RTC, "rtsp://10.0.0.8/live", "http://cam/stream.mjpg"):
             self.assertTrue(connection.stream_needs_ffmpeg(url), url)
             self.assertFalse(connection.relay_candidate(url), url)
+        for url in ("http://u:p@10.0.0.8:1984/api/stream.flv", "http://[hidden]@10.0.0.8/flv"):   # Relay sends no login
+            self.assertTrue(connection.stream_needs_ffmpeg(url), url)
         for url in ("", "http://10.0.0.8:18088/flv", "http://10.0.0.8:18088/live/token"):
             self.assertFalse(connection.stream_needs_ffmpeg(url), url)
             self.assertTrue(connection.relay_candidate(url), url)

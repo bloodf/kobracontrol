@@ -490,6 +490,7 @@ RESOLVE_TIMEOUT = 2.0          # s a name lookup may take; a hang is "not the pr
 _RESOLVE_TTL, _RESOLVE_FAIL_TTL = 60.0, 15.0
 _resolve_cache = {}            # hostname -> (expires, frozenset of ipaddress or None)
 _resolve_lock = threading.Lock()
+_resolving = {}                # hostname -> the lookup thread running for it
 
 
 def clean_camera_url(value):
@@ -500,7 +501,7 @@ def clean_camera_url(value):
     text = value.strip()
     if not text:
         return ""
-    if len(text) > CAMERA_URL_MAX or any(ord(c) <= 32 or ord(c) == 127 or c in "\\\"<>`" for c in text):
+    if len(text) > CAMERA_URL_MAX or any(ord(c) <= 32 or ord(c) == 127 or c in "\\\"'<>`" for c in text):
         return None
     try:
         parts = urllib.parse.urlsplit(text)
@@ -535,51 +536,46 @@ def _same_ip(a, b):
     return _plain_ip(a) == _plain_ip(b)
 
 
-def _lookup(host, timeout, getaddrinfo):
-    """IPs for host, or None when the lookup fails or runs past timeout. The lookup runs on its own thread:
-    getaddrinfo has no timeout of its own, and the process-wide socket timeout must not change."""
-    box = {}
-
-    def work():
-        try:
-            infos = getaddrinfo(host, None, type=socket.SOCK_STREAM)
-        except OSError:
-            box["ips"] = None
-            return
-        ips = []
-        for info in infos:
-            sockaddr = info[4] if len(info) > 4 else None
-            ip = _literal_ip(sockaddr[0]) if sockaddr else None
-            if ip is not None:
-                ips.append(ip)
-        box["ips"] = frozenset(ips)
-
-    thread = threading.Thread(target=work, name="kobracontrol-camera-dns", daemon=True)
-    thread.start()
-    thread.join(timeout)
-    if thread.is_alive():
-        return None
-    return box.get("ips")
+def _lookup(key, getaddrinfo):
+    """Thread body: look key up and remember the answer (None when the lookup fails). getaddrinfo has no timeout of
+    its own and the process-wide socket timeout must not change, so callers wait on this thread instead."""
+    try:
+        infos = getaddrinfo(key, None, type=socket.SOCK_STREAM)
+        found = frozenset(ip for ip in (_literal_ip(i[4][0]) for i in infos if len(i) > 4 and i[4]) if ip is not None)
+    except (OSError, UnicodeError):
+        found = None
+    with _resolve_lock:
+        _resolve_cache[key] = (time.monotonic() + (_RESOLVE_FAIL_TTL if found is None else _RESOLVE_TTL), found)
+        _resolving.pop(key, None)
 
 
 def resolve_host(host, timeout=RESOLVE_TIMEOUT, getaddrinfo=socket.getaddrinfo):
-    """IPs for host, or None when the lookup fails or runs out of time. A literal IP is itself, with no lookup.
-    Answers are cached: the camera asks again every tenth of a second."""
+    """IPs for host, or None when the lookup fails, runs out of time or is not answered yet. A literal IP is itself,
+    with no lookup. Answers are cached (the camera asks every tenth of a second) and one lookup per name runs at a
+    time. timeout=0 never waits (OrcaSlicer's UI thread): the answer is there on a later call."""
     key = str(host or "").strip().lower().rstrip(".")
     ip = _literal_ip(key)
     if ip is not None:
         return frozenset((ip,))
     if not key:
         return None
-    now = time.monotonic()
     with _resolve_lock:
         hit = _resolve_cache.get(key)
-        if hit and hit[0] > now:
+        if hit and hit[0] > time.monotonic():
             return hit[1]
-    found = _lookup(key, timeout, getaddrinfo)
+        thread = _resolving.get(key)
+        if thread is None:
+            thread = _resolving[key] = threading.Thread(target=_lookup, args=(key, getaddrinfo),
+                                                        name="kobracontrol-camera-dns", daemon=True)
+            thread.start()
+    thread.join(timeout)
     with _resolve_lock:
-        _resolve_cache[key] = (now + (_RESOLVE_FAIL_TTL if found is None else _RESOLVE_TTL), found)
-    return found
+        hit = _resolve_cache.get(key)
+        if hit and hit[0] > time.monotonic():
+            return hit[1]
+        if timeout > 0:   # waited the whole time: a failure for a while, so the next tick does not wait again
+            _resolve_cache[key] = (time.monotonic() + _RESOLVE_FAIL_TTL, None)
+    return None
 
 
 def same_printer_host(stream_host, printer_host, resolve=None):
@@ -623,10 +619,10 @@ def stream_needs_ffmpeg(url):
     if text.startswith(("rtsp://", "https://")) or "action=stream" in text:
         return True
     try:
-        path = urllib.parse.urlsplit(text).path
+        parts = urllib.parse.urlsplit(text)
     except ValueError:
         return True
-    return path.endswith((".mjpeg", ".mjpg"))
+    return "@" in parts.netloc or parts.path.endswith((".mjpeg", ".mjpg"))   # Relay sends no user name or password
 
 
 def relay_candidate(url):
