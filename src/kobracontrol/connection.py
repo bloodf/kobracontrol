@@ -493,6 +493,21 @@ _resolve_lock = threading.Lock()
 _resolving = {}                # hostname -> the lookup thread running for it
 
 
+class _Pending:
+    """resolve_host(timeout=0) before the first answer: not known yet. Falsy, and never equal to a real answer
+    (an empty frozenset is one shared object in CPython, so it can't be the marker)."""
+    __slots__ = ()
+
+    def __bool__(self):
+        return False
+
+    def __iter__(self):
+        return iter(())
+
+
+PENDING = _Pending()
+
+
 def clean_camera_url(value):
     """A stream the user typed (http, https or rtsp), "" when blank, None when it is not a stream URL.
     The printer's own announcement is not cleaned here: camera_url_for checks that one against the printer."""
@@ -555,7 +570,7 @@ def resolve_host(host, timeout=RESOLVE_TIMEOUT, getaddrinfo=socket.getaddrinfo):
     """IPs for host, or None when the lookup fails, runs out of time or is not answered yet. A literal IP is itself,
     with no lookup. Answers are cached (the camera asks every tenth of a second) and one lookup per name runs at a
     time. timeout=0 never waits (OrcaSlicer's UI thread): it gets the last answer, even an expired one, while the
-    name is looked up again."""
+    name is looked up again, and PENDING before the first answer."""
     key = str(host or "").strip().lower().rstrip(".")
     ip = _literal_ip(key)
     if ip is not None:
@@ -575,7 +590,7 @@ def resolve_host(host, timeout=RESOLVE_TIMEOUT, getaddrinfo=socket.getaddrinfo):
                 return None
             _resolving[key] = thread
     if timeout <= 0:
-        return hit[1] if hit else None
+        return hit[1] if hit else PENDING
     thread.join(timeout)
     with _resolve_lock:
         fresh = _resolve_cache.get(key)
@@ -588,7 +603,8 @@ def resolve_host(host, timeout=RESOLVE_TIMEOUT, getaddrinfo=socket.getaddrinfo):
 def same_printer_host(stream_host, printer_host, resolve=None):
     """True when the stream is on the printer: the same host spelling (ignoring case), the same literal IP
     in another spelling, or a literal IP the printer's hostname resolves to. A name the printer announced is
-    never looked up: that name is the printer's choice, and opening it would follow wherever it points."""
+    never looked up: that name is the printer's choice, and opening it would follow wherever it points.
+    PENDING (falsy) while the printer's name is not answered yet."""
     stream = (stream_host or "").strip().lower().rstrip(".")
     printer = str(printer_host or "").strip().lower().rstrip(".")
     if not stream or not printer:
@@ -608,6 +624,8 @@ def same_printer_host(stream_host, printer_host, resolve=None):
         found = lookup(printer)
     except Exception:
         return False
+    if found is PENDING:
+        return PENDING
     if not found:
         return False
     for item in found:
@@ -669,6 +687,8 @@ def camera_url_for(view, host, log=None, logged=None, override="", resolve=None)
                 and same_printer_host(parts.hostname, host, resolve))
     except ValueError:
         same = False
+    if same is PENDING:   # the printer's name is not answered yet: not opened now, and not a refusal
+        return ""
     if url and not same:
         if log and (logged is None or url not in logged):   # `logged`: the caller's set, one line per URL
             if logged is not None:

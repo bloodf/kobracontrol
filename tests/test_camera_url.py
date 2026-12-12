@@ -195,11 +195,11 @@ class TheUiThreadNeverWaitsForDns(unittest.TestCase):
             gate.wait(5)
             return [(2, 1, 6, "", (IP, 0))]
         started = time.monotonic()
-        self.assertIsNone(connection.resolve_host("ui.invalid", timeout=0, getaddrinfo=getaddrinfo))   # no wait
+        self.assertIs(connection.resolve_host("ui.invalid", timeout=0, getaddrinfo=getaddrinfo), connection.PENDING)
         self.assertLess(time.monotonic() - started, 0.5)
         gate.set()
         deadline = time.monotonic() + 5
-        while connection.resolve_host("ui.invalid", timeout=0, getaddrinfo=getaddrinfo) is None \
+        while connection.resolve_host("ui.invalid", timeout=0, getaddrinfo=getaddrinfo) is connection.PENDING \
                 and time.monotonic() < deadline:   # not answered yet is not remembered as a failure
             time.sleep(0.02)
         self.assertEqual(connection.resolve_host("ui.invalid", timeout=0, getaddrinfo=getaddrinfo), ips(IP))
@@ -235,6 +235,33 @@ class TheUiThreadNeverWaitsForDns(unittest.TestCase):
         good = lambda host, port, type=0: [(2, 1, 6, "", (IP, 0))]
         connection._resolve_cache.clear()
         self.assertEqual(connection.resolve_host("nostart.invalid", getaddrinfo=good), ips(IP))
+        connection._resolve_cache.clear()
+
+    def test_a_lookup_not_answered_yet_is_not_logged_as_a_refusal(self):
+        """The printer agent never waits: until the name is answered its stream is "", without a false log line,
+        and the URL is not marked refused, so a real refusal later is still logged."""
+        connection._resolve_cache.clear()
+        gate = threading.Event()
+
+        def getaddrinfo(host, port, type=0):
+            gate.wait(5)
+            return [(2, 1, 6, "", (IP, 0))]
+        resolve = lambda name: connection.resolve_host(name, timeout=0, getaddrinfo=getaddrinfo)
+        self.assertIs(resolve("pending.invalid"), connection.PENDING)
+        self.assertIsNot(frozenset(), connection.PENDING)   # a real empty answer is a refusal, not "not yet"
+        empty = []
+        self.assertEqual(connection.camera_url_for(view(FLV), PRINTER, empty.append, set(),
+                                                   resolve=lambda name: frozenset()), "")
+        self.assertEqual(len(empty), 1)
+        logs, refused = [], set()
+        self.assertEqual(connection.camera_url_for(view(FLV), "pending.invalid", logs.append, refused, resolve=resolve), "")
+        self.assertEqual((logs, refused), ([], set()))
+        gate.set()
+        lookup = connection._resolving.get("pending.invalid")
+        if lookup is not None:
+            lookup.join(5)
+        self.assertEqual(connection.camera_url_for(view(FLV), "pending.invalid", logs.append, refused, resolve=resolve), FLV)
+        self.assertEqual(connection.resolve_host("pending.invalid", timeout=0.5, getaddrinfo=getaddrinfo), ips(IP))
         connection._resolve_cache.clear()
 
     def test_one_lookup_per_name_at_a_time(self):
