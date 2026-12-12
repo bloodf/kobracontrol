@@ -154,7 +154,7 @@ Page to plugin:
 | `video_ack` | | the page took one fragment of the built-in player's stream (Relay drops to the next keyframe while 30 are unacknowledged) |
 | `video_reset` | | the page's player (re)attached or got a fragment without an init segment: Relay sends the current init again |
 | `video_error` | | the page's player can't play this stream: the plugin uses `ffmpeg` for it for 60 s, or until the camera is turned off |
-| `save_settings` | `id`, `settings` | validate and store settings; `printers` (`[{id, name, host, cloud}]`, names made unique, a repeated address or cloud id dropped) and `active_printer` are Settings > Printers: the printer in use stands for `host`, `printer_name` and `cloud_printer` (`settings.Store.effective`, and an edit of those three goes to it), the tab switches to it (`set_target`: new generation, old connection released once no print sent there is still tracked, camera stopped) and the printer agents re-attach (`plugin.follow_selection`); Print and Send go to it (`plugin.selected_host`). An empty list is one printer, as before |
+| `save_settings` | `id`, `settings` | validate and store settings; `printers` (`[{id, name, host, cloud, camera_url?}]`, names made unique, a repeated address or cloud id dropped, a blank `camera_url` omitted) and `active_printer` are Settings > Printers: the printer in use stands for `host`, `printer_name`, `cloud_printer` and `camera_url` (`settings.Store.effective`, and an edit of those goes to it), the tab switches to it (`set_target`: new generation, old connection released once no print sent there is still tracked, camera stopped) and the printer agents re-attach (`plugin.follow_selection`); Print and Send go to it (`plugin.selected_host`). An empty list is one printer, as before. `camera_url` (`""` or an http, https or rtsp URL) replaces the stream the printer announces; a new host is asked for on the UI thread |
 | `ui_language` | `value` | store the page's language choice |
 | `bridge_new_key` | `id` | replace the upload bridge's API key; answers `{renewed}` and a new `config` |
 | `check_requirements` | | look for ffmpeg and Anycubic Slicer Next again (Settings > Requirements > Check again); answered with `requirements` |
@@ -178,7 +178,8 @@ Plugin to page:
 ### `status.data`
 
 Every key of `kobra.State.view()` (see the docstring of `kobra.py`) except `file_details`; `upload_url`
-is always empty, because it carries the upload token. Plus:
+is always empty, because it carries the upload token. `camera_url` is the stream that will open: a
+user-set Camera stream URL when one is set, otherwise the printer's own URL. Plus:
 
 | key | value |
 |---|---|

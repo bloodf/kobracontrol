@@ -10,6 +10,7 @@ import threading
 import time
 import uuid
 
+import connection
 import filelock
 from filmatch import _replace   # os.replace retried while Windows refuses it to a reader
 import i18n
@@ -24,6 +25,7 @@ DEFAULTS = {
     "printer_name": DEFAULT_PRINTER_NAME,  # also the Spoolman location prefix of the slot bindings
     "ui_language": "auto",
     "ffmpeg_path": "",                   # "" = look ffmpeg up on PATH
+    "camera_url": "",                    # "" = the stream the printer announces; else that URL (http, https, rtsp)
     "camera_enabled": False,
     "auto_leveling": True,               # print options default
     "vibration_compensation": True,      # also the default of OrcaSlicer prints: its Print dialog has no such option
@@ -52,7 +54,8 @@ DEFAULTS = {
     "active_printer": "",                # the id of the printer in use; its name, address and cloud id stand in for
                                          # printer_name, host and cloud_printer (effective())
 }
-PER_PRINTER = {"host": "host", "printer_name": "name", "cloud_printer": "cloud"}   # setting -> printer entry field
+PER_PRINTER = {"host": "host", "printer_name": "name", "cloud_printer": "cloud",
+               "camera_url": "camera_url"}   # setting -> printer entry field
 MAX_PRINTERS = 16
 MAX_ORIGINS = 4
 MAX_KNOWN = 512   # cloud printer ids remembered as offered; an account past this re-offers its oldest removed ones
@@ -118,19 +121,22 @@ def _unique_name(name, taken):
 
 
 def clean_printers(value):
-    """Settings > Printers as stored: [{id, name, host, cloud}], unique ids, each with an address or a cloud printer id.
-    Names are made unique (ignoring case: "Shop", "Shop 2"); an address or a cloud printer id already saved on an earlier
-    printer is dropped from a later one, and a printer left with neither is dropped. None when the value is not such a
-    list."""
+    """Settings > Printers as stored: [{id, name, host, cloud}] and, when set, camera_url. Unique ids, each with an
+    address or a cloud printer id. Names are made unique (ignoring case: "Shop", "Shop 2"); an address or a cloud
+    printer id already saved on an earlier printer is dropped from a later one, and a printer left with neither is
+    dropped. A blank camera URL is left off the entry (the printer's own stream). None when the value is not such a
+    list, or a camera URL is not a stream URL."""
     if not isinstance(value, list) or len(value) > MAX_PRINTERS:
         return None
     out, ids, names, hosts, clouds = [], set(), set(), set(), set()
     wanted = {printer_label(p.get("name")).lower() for p in value if isinstance(p, dict) and isinstance(p.get("name", ""), str)}
+    fields = ("id", "name", "host", "cloud", "camera_url")
     for p in value:
-        if not isinstance(p, dict) or not all(isinstance(p.get(k, ""), str) for k in ("id", "name", "host", "cloud")):
+        if not isinstance(p, dict) or not all(isinstance(p.get(k, ""), str) for k in fields):
             return None
         pid, host, cloud = p["id"], p.get("host", "").strip(), p.get("cloud", "")
-        if not (0 < len(pid) <= 40 and pid.isalnum()) or pid in ids or len(host) > 253 or " " in host \
+        camera = connection.clean_camera_url(p.get("camera_url", ""))
+        if camera is None or not (0 < len(pid) <= 40 and pid.isalnum()) or pid in ids or len(host) > 253 or " " in host \
                 or not (cloud == "" or (cloud.isdigit() and len(cloud) <= 20)) or not (host or cloud):
             return None
         ids.add(pid)
@@ -143,7 +149,10 @@ def clean_printers(value):
         name = printer_label(p.get("name"))   # a later duplicate takes a name no printer in the list asks for
         name = _unique_name(name, names | wanted) if name.lower() in names else name
         names.add(name.lower())
-        out.append({"id": pid, "name": name, "host": host, "cloud": cloud})
+        entry = {"id": pid, "name": name, "host": host, "cloud": cloud}
+        if camera:
+            entry["camera_url"] = camera
+        out.append(entry)
     return out
 
 
@@ -217,6 +226,8 @@ def adopt_cloud(cfg, found, lan_host=""):
     if not printers and host:
         first = {"id": new_id(printers), "name": printer_label(cfg.get("printer_name")), "host": host,
                  "cloud": _cloud_id(cfg.get("cloud_printer"))}
+        if cfg.get("camera_url"):   # the one printer's stream stays with it
+            first["camera_url"] = cfg["camera_url"]
         printers, active_id, changes["cloud_printer"] = [first], first["id"], ""
     for pid, p in fresh:
         if not any(q["cloud"] == pid for q in printers) and len(printers) < MAX_PRINTERS:
@@ -267,6 +278,8 @@ def _clean(key, value):
         return value if value == "" or (value.isdigit() and len(value) <= 20) else None
     if key == "cloud_known":
         return [v for v in value if isinstance(v, str) and v.isdigit() and len(v) <= 20][-MAX_KNOWN:]
+    if key == "camera_url":
+        return connection.clean_camera_url(value)
     return value.strip() if isinstance(value, str) else value
 
 
@@ -388,8 +401,8 @@ class Store:
                 if clean is not None:
                     out[key] = clean
         chosen = active(out)
-        if chosen is not None:
-            out.update({key: chosen[field] for key, field in PER_PRINTER.items()})
+        if chosen is not None:   # a field a printer saved before it existed (camera_url) is the default
+            out.update({key: chosen[field] if field in chosen else DEFAULTS[key] for key, field in PER_PRINTER.items()})
         return out
 
     def raw(self):
@@ -399,7 +412,7 @@ class Store:
 
     def update(self, changes):
         """Validate and persist {key: value}; unknown or invalid keys are ignored. Returns effective(). While a saved
-        printer is in use, its name, address and cloud printer id (PER_PRINTER) are saved on that printer."""
+        printer is in use, its name, address, cloud printer id and camera URL (PER_PRINTER) are saved on that printer."""
         with self.lock, filelock.locked(self.path) if self.path else _nothing():
             self._refresh()
             if self._unread is not None:   # a file that can't be read now is never replaced by the defaults or .bak
@@ -412,6 +425,21 @@ class Store:
             if isinstance(changes, dict) and _clean("printers", changes.get("printers")) is not None \
                     and data.get("active_printer"):   # the printer in use saved twice: the kept one is in use
                 data["active_printer"] = kept_id(changes["printers"], data["printers"], data["active_printer"])
+            # The one printer's stream, kept when the first saved printer is added and the list did not carry it.
+            if isinstance(changes, dict) and data.get("printers") and "printers" in changes \
+                    and not (self.data.get("printers") or []) and data.get("camera_url") \
+                    and not any(p.get("camera_url") for p in data["printers"]):
+                host = host_key(self.data.get("host") or "")
+                wanted, placed = [], False
+                for p in data["printers"]:
+                    if not placed and p.get("host") and (not host or host_key(p["host"]) == host):
+                        p, placed = dict(p, camera_url=data["camera_url"]), True
+                    wanted.append(p)
+                if not placed and wanted:
+                    wanted[0] = dict(wanted[0], camera_url=data["camera_url"])
+                edited = clean_printers(wanted)
+                if edited is not None:
+                    data["printers"] = edited
             chosen = active(self._effective(data)) if active(self._effective(self.data)) is not None else None
             if chosen is not None and isinstance(changes, dict):
                 mine = [k for k in PER_PRINTER if k in changes and k in data]

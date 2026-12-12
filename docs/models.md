@@ -82,7 +82,9 @@ before.
   (firmware 2.3.5.3), the Kobra S1 Max reports from anycubic_ha_local `tests/fixtures` (firmware 2.6.9.6). Addresses
   and ids are replaced.
 - Camera: Rinkhals and anycubic_ha_local report `http://<printer>:18088/flv` as `rtspUrl` on the K3 and S1;
-  `camera_url_for` already follows whatever URL the printer reports.
+  `camera_url_for` follows that URL when its host is the printer (the same name, or the IP the printer's
+  hostname resolves to). When Rinkhals `mjpg-streamer` holds the camera, set Settings > Camera > Camera
+  stream URL to that stream instead (`http://<printer>:8080/?action=stream`, or a go2rtc / HTTPS proxy).
 
 ## What a tester should check
 

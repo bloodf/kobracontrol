@@ -26,7 +26,7 @@ import urllib.parse
 import camera
 import cloud
 import kobra
-from connection import camera_url_for
+from connection import camera_override, camera_url_for
 from i18n import lazy, tr
 
 HOLD_S = 25.0          # as service.LEASE_SECONDS: the page asks every 5 s
@@ -288,7 +288,7 @@ class Fleet:
                 return None
             self._capture[host] = key            # an exception leaves it unset too
             view = conn.view()
-        url = camera_url_for(view, host, self.log, self._refused)
+        url = camera_url_for(view, host, self.log, self._refused, camera_override(target, host))
         exe = camera.find_ffmpeg(self.svc.requirements.ffmpeg() or (target.ffmpeg_path if target else ""))
         if not url or exe is None:
             return None

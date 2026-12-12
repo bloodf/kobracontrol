@@ -139,6 +139,16 @@ class StoreTests(unittest.TestCase):
     def test_no_secret_keys(self):
         self.assertFalse([k for k in settings.DEFAULTS if "key" in k or "password" in k or "token" in k])
 
+    def test_camera_url_is_blank_until_set_and_only_a_stream(self):
+        st = settings.Store()
+        self.assertEqual(st.effective()["camera_url"], "")
+        url = "https://kobra-control.home.dacomp.at/webcam/?action=stream"
+        self.assertEqual(st.update({"camera_url": "  " + url + "  "})["camera_url"], url)
+        self.assertEqual(st.update({"camera_url": ""})["camera_url"], "")
+        for bad in ("file:///etc/passwd", "ftp://cam/x", "http://", "javascript:alert(1)", "http://cam/\nx", 3):
+            self.assertEqual(settings.invalid({"camera_url": bad}), ["camera_url"], bad)
+            self.assertEqual(st.update({"camera_url": bad})["camera_url"], "", bad)
+
 
 if __name__ == "__main__":
     unittest.main()

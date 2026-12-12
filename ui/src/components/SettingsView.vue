@@ -84,7 +84,7 @@ watch(() => [s.settingsPage, s.tab, !!config.value], () => {
 // A missing certificate is the one thing to do on this page: its part starts open.
 watch(() => cert.value?.found === false, missing => { if (missing) certOpen.value = true; }, { immediate: true });
 // The save bar names what is not saved yet.
-const FIELD: Record<string, string> = { host: 'conn.host', printer_name: 'conn.name', ffmpeg_path: 'camset.ffmpeg', spoolman_url: 'conn.sm',
+const FIELD: Record<string, string> = { host: 'conn.host', printer_name: 'conn.name', ffmpeg_path: 'camset.ffmpeg', camera_url: 'camset.url', spoolman_url: 'conn.sm',
   spoolman_tag_field: 'sm.tagField', bridge_port: 'bridge.port' };
 const changedText = computed(() => fmt.list(changed.value.map(k => t(FIELD[k] as 'conn.host'))));
 // Enter in a text field saves, as the form's own button did.
@@ -143,6 +143,9 @@ function onEnter(e: KeyboardEvent) { if (e.target instanceof HTMLInputElement &&
         <OuiFormSection id="cam-s-h" :icon="camera" tone="sky" :title="t('camset.title')">
           <template v-if="s.camReason === 'no_ffmpeg' || noFfmpeg" #status><OuiStatus state="warn">{{ t('camset.noFfmpeg') }}</OuiStatus></template>
           <OuiFormRow :label="t('camset.default')" for="c-cam"><ToggleSwitch v-model="form.camera" input-id="c-cam" data-test="cam-default" /></OuiFormRow>
+          <OuiFormRow :label="t('camset.url')" for="c-cam-url" :hint="t('camset.urlHelp')">
+            <InputText id="c-cam-url" v-model="form.cameraUrl" :disabled="deviceTab" :title="deviceTab ? t('devicetab.tabOnly') : undefined" class="oui-mono" autocomplete="off" autocorrect="off" autocapitalize="off" :spellcheck="false" :placeholder="t('camset.urlPh')" data-test="cam-url" @keydown.enter="onEnter" />
+          </OuiFormRow>
           <OuiFormRow :label="t('camset.ffmpeg')" for="c-ffmpeg" :hint="t('camset.ffmpegHelp')">
             <InputText id="c-ffmpeg" v-model="form.ffmpeg" :disabled="deviceTab" :title="deviceTab ? t('devicetab.tabOnly') : undefined" class="oui-mono" autocomplete="off" autocorrect="off" autocapitalize="off" :spellcheck="false" :placeholder="t('camset.ffmpegPh')" @keydown.enter="onEnter" />
           </OuiFormRow>

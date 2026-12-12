@@ -1260,6 +1260,17 @@ class CameraPlayer(Base):
         wait(lambda: "start" in self.svc.relay.calls)
         self.assertNotIn("start", self.svc.camera.calls)
 
+    def test_a_custom_mjpeg_or_https_stream_goes_to_ffmpeg(self):
+        self.svc.target.camera_url = "http://10.42.20.240:8080/?action=stream"
+        self.use("http://127.0.0.1:18088/live/t", True)
+        wait(lambda: "start" in self.svc.camera.calls)
+        self.assertNotIn("start", self.svc.relay.calls)
+        self.svc.camera.calls.clear()
+        self.svc.target.camera_url = "https://cam.example/webcam/?action=stream"
+        self.svc._camera_tick(self.svc.target)
+        self.assertIn("start", self.svc.camera.calls)
+        self.assertNotIn("start", self.svc.relay.calls)
+
     def test_ffmpeg_without_the_page_player_or_for_rtsp(self):
         self.use("http://127.0.0.1:18088/live/t", False)
         wait(lambda: "start" in self.svc.camera.calls)
@@ -1349,6 +1360,16 @@ class CameraHost(Base):
         self.assertEqual(service.camera_url_for({"connected": True, "camera_url": "http://169.254.169.254/x"},
                                                 "127.0.0.1"), "")
         self.assertTrue(any("203.0.113.9" in str(m) for m in self.logs))
+
+    def test_a_user_set_stream_replaces_the_printers_even_off_the_printer(self):
+        url = "https://kobra-control.home.dacomp.at/webcam/?action=stream"
+        self.svc.target.camera_url = url
+        self.fake.report("info/report", {"type": "info", "action": "update", "state": "success",
+                                         "data": {"urls": {"rtspUrl": "rtsp://203.0.113.9/live"}}})
+        wait(lambda: self.conn.view()["camera_url"] == "rtsp://203.0.113.9/live")
+        self.assertEqual(self.svc._camera_url(), url)
+        self.svc._push_status(self.svc.target, self.svc.generation)
+        self.assertEqual([m for m in self.published if m["type"] == "status"][-1]["data"]["camera_url"], url)
 
 
 class SliceInfoCap(Base):
