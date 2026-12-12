@@ -205,6 +205,38 @@ class TheUiThreadNeverWaitsForDns(unittest.TestCase):
         self.assertEqual(connection.resolve_host("ui.invalid", timeout=0, getaddrinfo=getaddrinfo), ips(IP))
         connection._resolve_cache.clear()
 
+    def test_without_waiting_an_expired_answer_stands_while_it_is_looked_up_again(self):
+        connection._resolve_cache.clear()
+        connection._resolve_cache["stale.invalid"] = (time.monotonic() - 1, ips(IP))
+        gate = threading.Event()
+
+        def getaddrinfo(host, port, type=0):
+            gate.wait(5)
+            return [(2, 1, 6, "", ("192.0.2.7", 0))]
+        self.assertEqual(connection.resolve_host("stale.invalid", timeout=0, getaddrinfo=getaddrinfo), ips(IP))
+        gate.set()
+        lookup = connection._resolving.get("stale.invalid")
+        if lookup is not None:
+            lookup.join(5)
+        self.assertEqual(connection.resolve_host("stale.invalid", timeout=0, getaddrinfo=getaddrinfo), ips("192.0.2.7"))
+        connection._resolve_cache.clear()
+
+    def test_a_lookup_that_crashes_or_cannot_start_is_tried_again(self):
+        connection._resolve_cache.clear()
+
+        def crash(host, port, type=0):
+            raise RuntimeError("resolver bug")
+        self.assertIsNone(connection.resolve_host("crash.invalid", getaddrinfo=crash))
+        self.assertNotIn("crash.invalid", connection._resolving)
+        connection._resolve_cache.clear()
+        with mock.patch.object(connection.threading.Thread, "start", side_effect=RuntimeError("can't start new thread")):
+            self.assertIsNone(connection.resolve_host("nostart.invalid", getaddrinfo=crash))
+        self.assertNotIn("nostart.invalid", connection._resolving)
+        good = lambda host, port, type=0: [(2, 1, 6, "", (IP, 0))]
+        connection._resolve_cache.clear()
+        self.assertEqual(connection.resolve_host("nostart.invalid", getaddrinfo=good), ips(IP))
+        connection._resolve_cache.clear()
+
     def test_one_lookup_per_name_at_a_time(self):
         connection._resolve_cache.clear()
         gate, calls = threading.Event(), []

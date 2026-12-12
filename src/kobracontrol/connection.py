@@ -539,20 +539,23 @@ def _same_ip(a, b):
 def _lookup(key, getaddrinfo):
     """Thread body: look key up and remember the answer (None when the lookup fails). getaddrinfo has no timeout of
     its own and the process-wide socket timeout must not change, so callers wait on this thread instead."""
+    found = None
     try:
         infos = getaddrinfo(key, None, type=socket.SOCK_STREAM)
         found = frozenset(ip for ip in (_literal_ip(i[4][0]) for i in infos if len(i) > 4 and i[4]) if ip is not None)
-    except (OSError, UnicodeError):
+    except Exception:   # any failure is "not the printer"; the name is looked up again after _RESOLVE_FAIL_TTL
         found = None
-    with _resolve_lock:
-        _resolve_cache[key] = (time.monotonic() + (_RESOLVE_FAIL_TTL if found is None else _RESOLVE_TTL), found)
-        _resolving.pop(key, None)
+    finally:
+        with _resolve_lock:
+            _resolve_cache[key] = (time.monotonic() + (_RESOLVE_FAIL_TTL if found is None else _RESOLVE_TTL), found)
+            _resolving.pop(key, None)
 
 
 def resolve_host(host, timeout=RESOLVE_TIMEOUT, getaddrinfo=socket.getaddrinfo):
     """IPs for host, or None when the lookup fails, runs out of time or is not answered yet. A literal IP is itself,
     with no lookup. Answers are cached (the camera asks every tenth of a second) and one lookup per name runs at a
-    time. timeout=0 never waits (OrcaSlicer's UI thread): the answer is there on a later call."""
+    time. timeout=0 never waits (OrcaSlicer's UI thread): it gets the last answer, even an expired one, while the
+    name is looked up again."""
     key = str(host or "").strip().lower().rstrip(".")
     ip = _literal_ip(key)
     if ip is not None:
@@ -565,16 +568,20 @@ def resolve_host(host, timeout=RESOLVE_TIMEOUT, getaddrinfo=socket.getaddrinfo):
             return hit[1]
         thread = _resolving.get(key)
         if thread is None:
-            thread = _resolving[key] = threading.Thread(target=_lookup, args=(key, getaddrinfo),
-                                                        name="kobracontrol-camera-dns", daemon=True)
-            thread.start()
+            thread = threading.Thread(target=_lookup, args=(key, getaddrinfo), name="kobracontrol-camera-dns", daemon=True)
+            try:
+                thread.start()
+            except RuntimeError:   # no thread to be had: not the printer, asked again on a later call
+                return None
+            _resolving[key] = thread
+    if timeout <= 0:
+        return hit[1] if hit else None
     thread.join(timeout)
     with _resolve_lock:
-        hit = _resolve_cache.get(key)
-        if hit and hit[0] > time.monotonic():
-            return hit[1]
-        if timeout > 0:   # waited the whole time: a failure for a while, so the next tick does not wait again
-            _resolve_cache[key] = (time.monotonic() + _RESOLVE_FAIL_TTL, None)
+        fresh = _resolve_cache.get(key)
+        if fresh and fresh[0] > time.monotonic():
+            return fresh[1]
+        _resolve_cache[key] = (time.monotonic() + _RESOLVE_FAIL_TTL, None)   # waited the whole time: a failure for a while
     return None
 
 
