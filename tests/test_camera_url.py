@@ -33,6 +33,15 @@ def ips(*hosts):
 
 
 class CleanCameraUrl(unittest.TestCase):
+    def test_a_bad_port_or_a_control_character_is_not_a_stream_url(self):
+        for bad in ("http://h:99999/x", "http://h:port/x", "http://h/x\x7f", "rtsp://h/\x00", "-i http://h/x"):
+            self.assertIsNone(connection.clean_camera_url(bad), repr(bad))
+
+    def test_credentials_are_hidden_where_the_stream_is_shown(self):
+        self.assertEqual(connection.public_url("rtsp://admin:p@ss@10.0.0.5:554/live"), "rtsp://[hidden]@10.0.0.5:554/live")
+        self.assertEqual(connection.public_url("http://10.0.0.5/x?a=b"), "http://10.0.0.5/x?a=b")
+        self.assertEqual(connection.public_url(""), "")
+
     def test_blank_is_empty_and_only_stream_schemes_pass(self):
         self.assertEqual(connection.clean_camera_url(""), "")
         self.assertEqual(connection.clean_camera_url("  "), "")
@@ -113,6 +122,13 @@ class HostnameAndIp(unittest.TestCase):
         self.assertTrue(all("not opened" in line for line in logs))
         self.assertIn("203.0.113.9", logs[0])
         self.assertIn("evil.example", logs[2])
+
+    def test_a_name_resolving_to_loopback_or_a_non_host_address_does_not_open_it(self):
+        """A printer can't point the camera at this computer's own services (or 0.0.0.0, multicast) through its name."""
+        for announced in ("127.0.0.1", "0.0.0.0", "224.0.0.251", "::1"):
+            url = "http://%s/flv" % ("[%s]" % announced if ":" in announced else announced)
+            self.assertEqual(connection.camera_url_for(view(url), PRINTER, resolve=lambda host, a=announced: ips(a, IP)),
+                             "", url)
 
     def test_a_lookup_that_fails_or_hangs_does_not_open_the_stream(self):
         url = view(FLV)

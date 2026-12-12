@@ -786,7 +786,7 @@ class Service(LocatingMixin, FilesMixin, JobsMixin, StockMixin, UsageMixin, Clou
         data = {**self._data(conn), "bridge_pending": self.bridge_pending_for(conn.host)}
         opened = self._camera_url()   # the page decides ffmpeg from the stream that will actually open
         if opened:
-            data["camera_url"] = opened
+            data["camera_url"] = connection.public_url(opened)   # without a user name or password
         if self._current(gen):
             self.publish({"type": "status", "data": data, "gen": gen})
             if not data["connected"]:
@@ -898,7 +898,7 @@ class Service(LocatingMixin, FilesMixin, JobsMixin, StockMixin, UsageMixin, Clou
     def _on_camera_error(self, reason, text):
         if reason == "no_ffmpeg":   # gone since the check: missing now, so the monitor stops starting the camera
             self.requirements.mark_missing("ffmpeg")
-        self.publish({"type": "camera_error", "reason": reason, "error": text})
+        self.publish({"type": "camera_error", "reason": reason, "error": connection.public_url(text)})   # ffmpeg names the URL
 
     def _track_loop(self):
         retry_at = time.monotonic() + 60

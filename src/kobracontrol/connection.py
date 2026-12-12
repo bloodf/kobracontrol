@@ -17,6 +17,7 @@ import time
 import urllib.parse
 
 import certs
+import diagnostics
 import kobra
 import profiles
 import rinkhals
@@ -499,16 +500,21 @@ def clean_camera_url(value):
     text = value.strip()
     if not text:
         return ""
-    if len(text) > CAMERA_URL_MAX or any(ord(c) <= 32 or c in "\\\"<>`" for c in text):
+    if len(text) > CAMERA_URL_MAX or any(ord(c) <= 32 or ord(c) == 127 or c in "\\\"<>`" for c in text):
         return None
     try:
         parts = urllib.parse.urlsplit(text)
-        host = parts.hostname
+        host, _ = parts.hostname, parts.port   # an out-of-range or non-numeric port raises here
     except ValueError:
         return None
     if parts.scheme.lower() not in STREAM_SCHEMES or not host:
         return None
     return text
+
+
+def public_url(text):
+    """text with the user name and password of each URL in it hidden, for the page and the log (ffmpeg keeps them)."""
+    return diagnostics.hide_userinfo(text or "")
 
 
 def _literal_ip(host):
@@ -590,6 +596,9 @@ def same_printer_host(stream_host, printer_host, resolve=None):
     if sip is not None and pip is not None:
         return _same_ip(sip, pip)
     if sip is None or pip is not None:
+        return False
+    plain = _plain_ip(sip)
+    if plain.is_loopback or plain.is_unspecified or plain.is_multicast:   # never this computer's own services
         return False
     lookup = resolve or resolve_host
     try:

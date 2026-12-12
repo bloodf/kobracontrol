@@ -1371,6 +1371,21 @@ class CameraHost(Base):
         self.svc._push_status(self.svc.target, self.svc.generation)
         self.assertEqual([m for m in self.published if m["type"] == "status"][-1]["data"]["camera_url"], url)
 
+    def test_stream_credentials_never_reach_the_page(self):
+        url = "rtsp://admin:s3cret@10.42.20.240:554/live"
+        self.svc.target.camera_url = url
+        self.fake.report("info/report", {"type": "info", "action": "update", "state": "success",
+                                         "data": {"urls": {"rtspUrl": "rtsp://203.0.113.9/live"}}})
+        wait(lambda: self.conn.view()["camera_url"] == "rtsp://203.0.113.9/live")
+        self.assertEqual(self.svc._camera_url(), url)   # ffmpeg still gets them
+        self.svc._push_status(self.svc.target, self.svc.generation)
+        self.assertEqual([m for m in self.published if m["type"] == "status"][-1]["data"]["camera_url"],
+                         "rtsp://[hidden]@10.42.20.240:554/live")
+        self.svc._on_camera_error("failed", "%s: Server returned 401 Unauthorized" % url)
+        error = [m for m in self.published if m["type"] == "camera_error"][-1]["error"]
+        self.assertNotIn("s3cret", error)
+        self.assertIn("401", error)
+
 
 class SliceInfoCap(Base):
     """L2: zip members are read only after their declared size is checked."""

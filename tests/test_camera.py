@@ -197,6 +197,14 @@ class ArgvTests(unittest.TestCase):
         self.assertIn("-use_wallclock_as_timestamps", http)
         self.assertIn("nobuffer", rtsp)
 
+    def test_ffmpeg_may_open_only_the_streams_own_protocols(self):
+        """A redirect or a playlist in the stream can't make ffmpeg read a file, a pipe or a concat list."""
+        for url, allowed in (("http://h/x.flv", "http,https,tcp,tls"), ("https://h/?action=stream", "http,https,tcp,tls"),
+                             ("rtsp://h/live", "rtsp,rtp,tcp,udp")):
+            a = camera.argv(url, "f")
+            self.assertEqual(a[a.index("-protocol_whitelist") + 1], allowed, url)
+            self.assertLess(a.index("-protocol_whitelist"), a.index("-i"), url)
+
     def test_url_must_be_rtsp_or_http(self):
         for bad in ("", "-i evil", "file:///etc/passwd", "ftp://h/x", None, "rtsp://"):
             with self.assertRaises(ValueError, msg=bad):

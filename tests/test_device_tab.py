@@ -145,6 +145,21 @@ class DeviceTab(test_plugin.Base):
         self.send({"type": "preset_matches", "id": 20})   # the slot cards just show no preset line
         self.assertEqual(self.reply(20).get("error"), TAB_ONLY)
 
+    def test_the_device_tab_cannot_set_a_camera_stream_through_the_printer_list(self):
+        plugin._queue_on_main = None
+        shop = {"id": "a", "name": "KX", "host": "127.0.0.1", "cloud": ""}
+        self.send({"type": "save_settings", "id": 40, "settings": {
+            "printers": [dict(shop, camera_url="http://203.0.113.9/stream")], "active_printer": "a"}})
+        self.assertEqual(self.reply(40).get("error"), TAB_ONLY)
+        self.assertEqual(plugin.get_store().effective()["camera_url"], "")
+        self.assertFalse(any(p.get("camera_url") for p in plugin.get_store().effective()["printers"]))
+        mine = "http://127.0.0.1:8080/?action=stream"   # set in the tab: the Device tab may keep it on a printer
+        plugin.get_store().update({"camera_url": mine})
+        self.send({"type": "save_settings", "id": 41, "settings": {
+            "printers": [dict(shop, camera_url=mine)], "active_printer": "a"}})
+        self.assertEqual(self.reply(41)["result"], {"saved": True})
+        self.assertEqual(plugin.get_store().effective()["camera_url"], mine)
+
     def test_with_printer_agents_on_reads_go_through_queue_on_main(self):
         queued = []
         plugin._queue_on_main = lambda task: (queued.append(1), task())

@@ -1628,7 +1628,8 @@ def spoolman_grants():
 def camera_urls(cfg):
     """Every user-set camera stream: the printer in use, and each saved printer's."""
     found = [cfg.get("camera_url") or ""]
-    found += [p.get("camera_url") or "" for p in cfg.get("printers") or ()]
+    printers = cfg.get("printers")
+    found += [p.get("camera_url") or "" for p in printers if isinstance(p, dict)] if isinstance(printers, list) else []
     return [u for u in dict.fromkeys(found) if u]
 
 
@@ -2072,6 +2073,8 @@ class KobraControlPage(orca.pages.PagesPluginCapabilityBase):
                 before = get_store(self).effective()
                 if browser and any(k in changes and changes[k] != before[k] for k in BROWSER_LOCKED):
                     raise TabOnly()
+                if browser and set(camera_urls({"printers": changes.get("printers")})) - set(camera_urls(before)):
+                    raise TabOnly()   # nor a new camera stream through Settings > Printers
                 if browser and changes.get("cloud_enabled") and not before["cloud_enabled"]:   # OrcaSlicer asks about
                     raise TabOnly()   # Anycubic's hosts on its UI thread, which only the tab's messages run on
                 after = get_store(self).update(changes)

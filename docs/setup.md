@@ -143,7 +143,10 @@ Set it when another program holds the camera, so the printer's own stream has no
 `http://<printer>:8080/?action=stream`, an `https://` proxy, or `rtsp://`. Each saved printer has its own.
 A printer you reach by name still accepts the stream it announces on its IP. MJPEG and HTTPS play through
 ffmpeg; the printer's HTTP-FLV stream still plays in the page. The field is edited in the Kobra Control tab
-(the Device tab's page cannot ask OrcaSlicer about the stream's host).
+(the Device tab's page cannot ask OrcaSlicer about the stream's host). When you save a new stream on another host,
+OrcaSlicer asks whether Kobra Control may reach that host; the next start asks again with the other addresses.
+A user name and password in the URL (`rtsp://user:password@host/...`) are used for the stream only and are shown
+as `[hidden]` everywhere else.
 
 ## 7. G-code checks before sending
 
