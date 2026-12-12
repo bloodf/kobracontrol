@@ -382,6 +382,14 @@ video only, about 370 kbit/s (measured on a Kobra X). The tab's camera remuxes i
 for the page's own player (`fmp4.py`); `ffmpeg` is the fallback. The Device tab camera plays the URL the
 plugin returns, with OrcaSlicer's own ffmpeg.
 
+Settings > Camera > Camera stream URL, blank by default, replaces that announcement for the printer
+in use (each saved printer keeps its own). Use it when another program holds the camera, for example
+Rinkhals `mjpg-streamer` (`http://<printer>:8080/?action=stream`) or a go2rtc / HTTPS proxy in front
+of it. http FLV still plays in the page; MJPEG, HTTPS and RTSP go to `ffmpeg`. A blank URL keeps the
+printer's own stream. That stream is opened only when its host is the printer: the same name, or a
+literal IP the printer's hostname resolves to. A name the printer announces is never looked up, and a
+lookup that fails or runs out of time leaves the stream closed.
+
 ## Verified on a real printer
 
 Checked on firmware 2.0.2.8, through the plugin's service layer outside OrcaSlicer: certificate

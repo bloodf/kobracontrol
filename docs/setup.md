@@ -129,11 +129,21 @@ Kobra Control tab":
 
 - **Sync to project**;
 - the **Allow** buttons of Check everything (OrcaSlicer's network permission dialogs);
-- the upload bridge's on/off switch, its port and **New key**, and the ffmpeg path.
+- the upload bridge's on/off switch, its port and **New key**, the ffmpeg path and the camera stream URL.
 
 If the Device tab says "This page only works in OrcaSlicer", OrcaSlicer opened it without the bridge's API key: select
 the printer preset again (or restart OrcaSlicer) so it loads the page with the key. The same page opened in a normal
 browser shows that message too, by design.
+
+## Camera stream
+
+The tab plays the stream the printer announces. Leave **Settings > Camera > Camera stream URL** blank for that.
+Set it when another program holds the camera, so the printer's own stream has no pictures: Rinkhals with
+`mjpg-streamer` (Mainsail, Fluidd, OctoApp, print-watch), or go2rtc or nginx in front of it. The URL is
+`http://<printer>:8080/?action=stream`, an `https://` proxy, or `rtsp://`. Each saved printer has its own.
+A printer you reach by name still accepts the stream it announces on its IP. MJPEG and HTTPS play through
+ffmpeg; the printer's HTTP-FLV stream still plays in the page. The field is edited in the Kobra Control tab
+(the Device tab's page cannot ask OrcaSlicer about the stream's host).
 
 ## 7. G-code checks before sending
 

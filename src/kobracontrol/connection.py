@@ -8,8 +8,10 @@ a print), as Kobralink's pollLoop and KX-Bridge's poll tick do. Nothing else is 
 When the session drops it reconnects with a growing delay, recovering the credentials again each time.
 """
 
+import ipaddress
 import os
 import random
+import socket
 import threading
 import time
 import urllib.parse
@@ -18,6 +20,7 @@ import certs
 import kobra
 import profiles
 import rinkhals
+import settings
 from i18n import lazy, tr
 
 POLL_EVERY = 5.0                # s between read-only polls while connected
@@ -481,16 +484,177 @@ def wait_until(predicate, timeout, step=0.05):
 
 
 STREAM_SCHEMES = ("http", "https", "rtsp")
+CAMERA_URL_MAX = 1024
+RESOLVE_TIMEOUT = 2.0          # s a name lookup may take; a hang is "not the printer", never an open stream
+_RESOLVE_TTL, _RESOLVE_FAIL_TTL = 60.0, 15.0
+_resolve_cache = {}            # hostname -> (expires, frozenset of ipaddress or None)
+_resolve_lock = threading.Lock()
 
 
-def camera_url_for(view, host, log=None, logged=None):
-    """The printer's stream URL only when its host is the printer itself, else "". The URL comes from the
-    printer and goes to ffmpeg (or to OrcaSlicer's viewer), so a stream elsewhere is never opened."""
-    url = (view.get("camera_url") or "") if view and view.get("connected") else ""
+def clean_camera_url(value):
+    """A stream the user typed (http, https or rtsp), "" when blank, None when it is not a stream URL.
+    The printer's own announcement is not cleaned here: camera_url_for checks that one against the printer."""
+    if not isinstance(value, str):
+        return None
+    text = value.strip()
+    if not text:
+        return ""
+    if len(text) > CAMERA_URL_MAX or any(ord(c) <= 32 or c in "\\\"<>`" for c in text):
+        return None
+    try:
+        parts = urllib.parse.urlsplit(text)
+        host = parts.hostname
+    except ValueError:
+        return None
+    if parts.scheme.lower() not in STREAM_SCHEMES or not host:
+        return None
+    return text
+
+
+def _literal_ip(host):
+    try:
+        return ipaddress.ip_address(str(host or "").strip("[]"))
+    except ValueError:
+        return None
+
+
+def _plain_ip(ip):
+    """IPv4, or the IPv4 inside an IPv4-mapped IPv6 address, so those two spellings compare equal."""
+    if isinstance(ip, ipaddress.IPv6Address) and ip.ipv4_mapped:
+        return ip.ipv4_mapped
+    return ip
+
+
+def _same_ip(a, b):
+    return _plain_ip(a) == _plain_ip(b)
+
+
+def _lookup(host, timeout, getaddrinfo):
+    """IPs for host, or None when the lookup fails or runs past timeout. The lookup runs on its own thread:
+    getaddrinfo has no timeout of its own, and the process-wide socket timeout must not change."""
+    box = {}
+
+    def work():
+        try:
+            infos = getaddrinfo(host, None, type=socket.SOCK_STREAM)
+        except OSError:
+            box["ips"] = None
+            return
+        ips = []
+        for info in infos:
+            sockaddr = info[4] if len(info) > 4 else None
+            ip = _literal_ip(sockaddr[0]) if sockaddr else None
+            if ip is not None:
+                ips.append(ip)
+        box["ips"] = frozenset(ips)
+
+    thread = threading.Thread(target=work, name="kobracontrol-camera-dns", daemon=True)
+    thread.start()
+    thread.join(timeout)
+    if thread.is_alive():
+        return None
+    return box.get("ips")
+
+
+def resolve_host(host, timeout=RESOLVE_TIMEOUT, getaddrinfo=socket.getaddrinfo):
+    """IPs for host, or None when the lookup fails or runs out of time. A literal IP is itself, with no lookup.
+    Answers are cached: the camera asks again every tenth of a second."""
+    key = str(host or "").strip().lower().rstrip(".")
+    ip = _literal_ip(key)
+    if ip is not None:
+        return frozenset((ip,))
+    if not key:
+        return None
+    now = time.monotonic()
+    with _resolve_lock:
+        hit = _resolve_cache.get(key)
+        if hit and hit[0] > now:
+            return hit[1]
+    found = _lookup(key, timeout, getaddrinfo)
+    with _resolve_lock:
+        _resolve_cache[key] = (now + (_RESOLVE_FAIL_TTL if found is None else _RESOLVE_TTL), found)
+    return found
+
+
+def same_printer_host(stream_host, printer_host, resolve=None):
+    """True when the stream is on the printer: the same host spelling (ignoring case), the same literal IP
+    in another spelling, or a literal IP the printer's hostname resolves to. A name the printer announced is
+    never looked up: that name is the printer's choice, and opening it would follow wherever it points."""
+    stream = (stream_host or "").strip().lower().rstrip(".")
+    printer = str(printer_host or "").strip().lower().rstrip(".")
+    if not stream or not printer:
+        return False
+    if stream == printer:
+        return True
+    sip, pip = _literal_ip(stream), _literal_ip(printer)
+    if sip is not None and pip is not None:
+        return _same_ip(sip, pip)
+    if sip is None or pip is not None:
+        return False
+    lookup = resolve or resolve_host
+    try:
+        found = lookup(printer)
+    except Exception:
+        return False
+    if not found:
+        return False
+    for item in found:
+        ip = item if isinstance(item, (ipaddress.IPv4Address, ipaddress.IPv6Address)) else _literal_ip(item)
+        if ip is not None and _same_ip(sip, ip):
+            return True
+    return False
+
+
+def stream_needs_ffmpeg(url):
+    """True when the page's player cannot take this stream (RTSP, HTTPS, or MJPEG). "" does not: with no URL,
+    Relay says there is no stream, and ffmpeg is not required for that. ui/src/core/stream.ts matches this."""
+    text = (url or "").strip().lower()
+    if not text:
+        return False
+    if text.startswith(("rtsp://", "https://")) or "action=stream" in text:
+        return True
+    try:
+        path = urllib.parse.urlsplit(text).path
+    except ValueError:
+        return True
+    return path.endswith((".mjpeg", ".mjpg"))
+
+
+def relay_candidate(url):
+    """Relay reads HTTP FLV, and "" (it then reports no stream). RTSP, HTTPS and MJPEG go to ffmpeg."""
+    return not stream_needs_ffmpeg(url)
+
+
+def camera_override(target, host):
+    """The stream URL the user set for this printer (Settings > Camera), or "". The printer in use keeps the
+    one on the target; another saved printer keeps the one stored with it."""
+    if target is None:
+        return ""
+    own = getattr(target, "camera_url", "") or ""
+    if not host or getattr(target, "host", None) == host:
+        return own
+    key = settings.host_key(host)
+    for printer in getattr(target, "saved", ()) or ():
+        if printer.get("host") and settings.host_key(printer["host"]) == key:
+            return printer.get("camera_url") or ""
+    return ""
+
+
+def camera_url_for(view, host, log=None, logged=None, override="", resolve=None):
+    """The stream to open, or "". A user-set override (Settings > Camera: Rinkhals mjpg-streamer, go2rtc, a
+    proxy) is used as given, because the user chose that host. Anything else is the printer's own URL, and
+    only when that URL's host is the printer. The printer's URL goes to ffmpeg (or to OrcaSlicer's viewer),
+    so a stream the printer announces elsewhere is never opened."""
+    if not view or not view.get("connected"):
+        return ""
+    custom = clean_camera_url(override) if isinstance(override, str) else ""
+    if custom:
+        return custom
+    url = view.get("camera_url") or ""
     try:
         parts = urllib.parse.urlsplit(url)
         same = (bool(url) and parts.scheme.lower() in STREAM_SCHEMES   # never file:// or smb:// on the printer's name
-                and (parts.hostname or "").lower() == str(host).lower())
+                and same_printer_host(parts.hostname, host, resolve))
     except ValueError:
         same = False
     if url and not same:

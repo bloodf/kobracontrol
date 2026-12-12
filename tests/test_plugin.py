@@ -272,6 +272,25 @@ class Registration(unittest.TestCase):
         self.assertEqual(orca.permissions[-1]["network"],
                          ["http://239.255.255.250", "http://192.168.1.9", "http://localhost"])
 
+    def test_a_camera_stream_on_another_host_is_asked_for_at_load(self):
+        """A user-set stream (go2rtc, a proxy) is not the printer: its host is in the load-time network request,
+        as scheme://host. An rtsp URL is not: ffmpeg is matched by its command line."""
+        plugin._storage_dir, plugin._store = tempfile.mkdtemp(), None
+        url = "https://kobra-control.home.dacomp.at/webcam/?action=stream"
+        plugin.get_store().update({"printers": [
+            {"id": "a", "name": "Shop", "host": "10.42.20.240", "cloud": "", "camera_url": url},
+            {"id": "b", "name": "Other", "host": "192.0.2.9", "cloud": "",
+             "camera_url": "http://cam.example:8080/?action=stream"}], "active_printer": "a"})
+        self.assertEqual(plugin.camera_origins(plugin.get_store().effective()),
+                         ["https://kobra-control.home.dacomp.at", "http://cam.example"])
+        self.assertEqual(plugin.permission_origin("rtsp://10.42.20.240/live"), "")
+        orca.permissions.clear()
+        plugin.KobraControl().register_capabilities()
+        network = orca.permissions[-1]["network"]
+        self.assertIn("https://kobra-control.home.dacomp.at", network)
+        self.assertIn("http://cam.example", network)
+        self.assertIn("http://10.42.20.240", network)
+
     def test_register_capabilities_reads_no_preset(self):
         """Plugins load on a thread of their own while OrcaSlicer's UI thread loads the presets: reading them then
         races it. Only the plugin's own storage folder and files are read."""
@@ -1748,6 +1767,23 @@ class Page(Base):
         page.on_message({"type": "ui_language", "value": "pt-BR"})
         self.assertEqual(plugin.get_store().effective()["ui_language"], "pt-BR")
         self.assertIn('"pref": "pt-BR"', page.get_ui())
+
+    def test_saving_a_camera_stream_asks_about_its_host(self):
+        page = self.page()
+        url = "https://kobra-control.home.dacomp.at/webcam/?action=stream"
+        with mock.patch.object(plugin.sys, "audit") as audit:
+            page.on_message({"type": "save_settings", "id": 9, "settings": {"camera_url": url}})
+        self.assertTrue(page.posted[-1]["result"]["saved"])
+        self.assertEqual(plugin.get_store().effective()["camera_url"], url)
+        self.assertEqual(plugin._target().camera_url, url)
+        audit.assert_any_call("urllib.Request", "https://kobra-control.home.dacomp.at", None, {}, "GET")
+        with mock.patch.object(plugin.sys, "audit") as audit:   # unchanged: not asked again
+            page.on_message({"type": "save_settings", "id": 10, "settings": {"camera_url": url}})
+        self.assertNotIn(mock.call("urllib.Request", "https://kobra-control.home.dacomp.at", None, {}, "GET"),
+                         audit.call_args_list)
+        page.on_message({"type": "save_settings", "id": 11, "settings": {"camera_url": "file:///etc/passwd"}})
+        self.assertIn("camera_url", page.posted[-1]["error"])
+        self.assertEqual(plugin.get_store().effective()["camera_url"], url)
 
     def test_time_lapse_commands(self):
         """The page lists the videos and deletes one by name: {type: cmd, cmd: videos | video_delete, args, gen}."""
