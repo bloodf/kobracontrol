@@ -11,7 +11,7 @@ import type { Config } from './types';
 // answered; on an error the typed values stay and a switch goes back to what is saved.
 export const config = ref<Config | null>(null);
 const DEFAULT_NAME = 'Anycubic Kobra X';
-export const form = reactive({ host: '', name: DEFAULT_NAME, ffmpeg: '', camera: true, leveling: true, vibration: true, flow: false, timelapse: false,
+export const form = reactive({ host: '', name: DEFAULT_NAME, ffmpeg: '', cameraUrl: '', camera: true, leveling: true, vibration: true, flow: false, timelapse: false,
   spoolman: '', spoolmanAuto: true, usage: true, tagField: '', printDialog: true, rememberOptions: true,
   bridge: false, bridgePort: 8765, cloud: false });
 export const saving = ref(false);
@@ -21,14 +21,14 @@ let cameraApplied = false;
 
 type Form = typeof form;
 const fromSettings = (st: Record<string, any>): Form => ({
-  host: st.host || '', name: st.printer_name || DEFAULT_NAME, ffmpeg: st.ffmpeg_path || '', camera: st.camera_enabled === true,
+  host: st.host || '', name: st.printer_name || DEFAULT_NAME, ffmpeg: st.ffmpeg_path || '', cameraUrl: st.camera_url || '', camera: st.camera_enabled === true,
   leveling: st.auto_leveling !== false, vibration: st.vibration_compensation !== false, flow: st.flow_calibration === true,
   timelapse: st.timelapse === true, spoolman: st.spoolman_url || '',
   spoolmanAuto: st.spoolman_auto !== false, usage: st.spoolman_report_usage !== false, tagField: st.spoolman_tag_field || '',
   printDialog: st.print_dialog !== false, rememberOptions: st.remember_print_options !== false, bridge: st.bridge_enabled === true, bridgePort: Number(st.bridge_port) || 8765,
   cloud: st.cloud_enabled === true });
 const toSettings = (f: Form): Record<string, unknown> => ({
-  host: f.host.trim(), printer_name: f.name.trim() || DEFAULT_NAME, ffmpeg_path: f.ffmpeg.trim(), camera_enabled: f.camera,
+  host: f.host.trim(), printer_name: f.name.trim() || DEFAULT_NAME, ffmpeg_path: f.ffmpeg.trim(), camera_url: f.cameraUrl.trim(), camera_enabled: f.camera,
   auto_leveling: f.leveling, vibration_compensation: f.vibration, flow_calibration: f.flow, timelapse: f.timelapse, spoolman_url: f.spoolman.trim(),
   spoolman_auto: f.spoolmanAuto, spoolman_report_usage: f.usage, spoolman_tag_field: f.tagField.trim().toLowerCase(),
   print_dialog: f.printDialog, remember_print_options: f.rememberOptions, bridge_enabled: f.bridge, bridge_port: f.bridgePort,

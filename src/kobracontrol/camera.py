@@ -49,10 +49,13 @@ def argv(url, ffmpeg="ffmpeg"):
             or "://" in url and not url.split("://", 1)[1]:
         raise ValueError(tr("not a camera stream URL"))
     base = ["-fflags", "nobuffer", "-flags", "low_delay", "-timeout", "10000000"]
+    # Only the stream's own protocols: a redirect or a playlist in the stream never opens file:, pipe: or concat:
     if url.lower().startswith("rtsp://"):
-        base += ["-probesize", "32", "-analyzeduration", "0", "-rtsp_transport", "tcp"]
+        base += ["-protocol_whitelist", "rtsp,rtp,tcp,udp",
+                 "-probesize", "32", "-analyzeduration", "0", "-rtsp_transport", "tcp"]
     else:
-        base += ["-use_wallclock_as_timestamps", "1", "-probesize", "500000", "-analyzeduration", "500000"]
+        base += ["-protocol_whitelist", "http,https,tcp,tls",
+                 "-use_wallclock_as_timestamps", "1", "-probesize", "500000", "-analyzeduration", "500000"]
     return [ffmpeg, "-nostdin", "-hide_banner", "-loglevel", "warning", *base, "-i", url, "-an",
             "-vf", "fps=10,scale=640:-2", "-f", "image2pipe", "-vcodec", "mjpeg", "-q:v", "5",
             "-flush_packets", "1", "pipe:1"]

@@ -4,6 +4,20 @@ All notable changes are listed here, in the [Keep a Changelog](https://keepachan
 
 ## [Unreleased]
 
+### Added
+
+- **Camera stream URL** (Settings > Camera). Optional, per printer, blank by default. Set it to a Rinkhals `mjpg-streamer` stream, a go2rtc stream or an HTTPS proxy when that program holds the camera and the printer's own `:18088/flv` stream has no pictures. The printer's stream is unchanged while the field is blank. Thanks @compact161.
+- A printer reached by name accepts the camera URL it announces on its own IP. A stream the printer announces on any other host is still not opened.
+
+### Security
+
+- The camera's ffmpeg may open only the stream's own protocols (`-protocol_whitelist`), so a redirect or a playlist can't make it read a local file.
+- A user name and password in the camera stream URL are hidden in the page, in camera errors and in Save diagnostics.
+- The Device tab's page can't set a camera stream URL through Settings > Printers either; it is set in the Kobra Control tab, where OrcaSlicer asks about its host.
+- A printer reached by name can't point the camera at this computer's own address.
+- The camera's name lookup never holds up OrcaSlicer's window: it uses the last answer while the name is looked up again, and only one lookup runs per name at a time.
+- The Device tab's page is shown camera stream URLs without their user name and password.
+
 ## [0.31.2] - 2026-12-11
 
 ### Please test

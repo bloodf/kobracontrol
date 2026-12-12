@@ -46,6 +46,27 @@ class StoreTests(unittest.TestCase):
         st.update({"host": ""})   # a saved printer without an address or a cloud printer is not stored
         self.assertEqual(st.effective()["host"], "10.0.0.9")
 
+    def test_each_saved_printer_keeps_its_own_camera_stream(self):
+        st = settings.Store()
+        shop = "http://10.0.0.5:8080/?action=stream"
+        st.update({"printers": [A, B], "active_printer": "a", "camera_url": shop})
+        self.assertEqual(st.effective()["camera_url"], shop)
+        self.assertEqual(st.raw()["printers"][0]["camera_url"], shop)
+        self.assertNotIn("camera_url", st.raw()["printers"][1])
+        desk = "https://cam.example/webcam/?action=stream"
+        st.update({"active_printer": "b", "camera_url": desk})
+        self.assertEqual(st.effective()["camera_url"], desk)
+        self.assertEqual(st.raw()["printers"][0]["camera_url"], shop)
+        st.update({"camera_url": ""})
+        self.assertEqual(st.effective()["camera_url"], "")
+        self.assertNotIn("camera_url", st.raw()["printers"][1])
+        self.assertEqual(settings.clean_printers([dict(A, camera_url="file:///etc/passwd")]), None)
+        lone = settings.Store()
+        lone.update({"host": "10.0.0.5", "camera_url": shop})
+        lone.update({"printers": [A, B], "active_printer": "a"})   # the list did not carry the stream; the first keeps it
+        self.assertEqual(lone.raw()["printers"][0]["camera_url"], shop)
+        self.assertNotIn("camera_url", lone.raw()["printers"][1])
+
     def test_invalid_lists_are_refused(self):
         for bad in ([A, A], [dict(A, id="")], [dict(A, id="a/b")], [dict(A, host="", cloud="")], [dict(A, cloud="x1")],
                     [dict(A, host="a b")], [A] * 17, "a", [1]):

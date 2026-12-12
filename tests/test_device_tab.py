@@ -135,13 +135,42 @@ class DeviceTab(test_plugin.Base):
                                      {"type": "allow_hosts", "hosts": ["192.0.2.10"]}, {"type": "bridge_new_key"},
                                      {"type": "save_settings", "settings": {"bridge_port": self.port + 1}},
                                      {"type": "save_settings", "settings": {"bridge_enabled": False}},
-                                     {"type": "save_settings", "settings": {"ffmpeg_path": "/bin/sh"}}], start=10):
+                                     {"type": "save_settings", "settings": {"ffmpeg_path": "/bin/sh"}},
+                                     {"type": "save_settings", "settings": {"camera_url": "http://203.0.113.9/stream"}}], start=10):
             self.send({**message, "id": n})
             self.assertEqual(self.reply(n).get("error"), TAB_ONLY, message)
         self.assertEqual(plugin.bridge_key(create=False), old_key)
         self.assertEqual(plugin.get_store().effective()["bridge_port"], self.port)
+        self.assertEqual(plugin.get_store().effective()["camera_url"], "")
         self.send({"type": "preset_matches", "id": 20})   # the slot cards just show no preset line
         self.assertEqual(self.reply(20).get("error"), TAB_ONLY)
+
+    def test_the_device_tab_cannot_set_a_camera_stream_through_the_printer_list(self):
+        plugin._queue_on_main = None
+        shop = {"id": "a", "name": "KX", "host": "127.0.0.1", "cloud": ""}
+        self.send({"type": "save_settings", "id": 40, "settings": {
+            "printers": [dict(shop, camera_url="http://203.0.113.9/stream")], "active_printer": "a"}})
+        self.assertEqual(self.reply(40)["result"], {"saved": True})   # the list is saved; its camera URL is not
+        self.assertEqual(plugin.get_store().effective()["camera_url"], "")
+        self.assertFalse(any(p.get("camera_url") for p in plugin.get_store().effective()["printers"]))
+        mine = "http://127.0.0.1:8080/?action=stream"   # set in the tab: the Device tab may keep it on a printer
+        plugin.get_store().update({"camera_url": mine})
+        self.send({"type": "save_settings", "id": 41, "settings": {
+            "printers": [dict(shop, camera_url=mine)], "active_printer": "a"}})
+        self.assertEqual(self.reply(41)["result"], {"saved": True})
+        self.assertEqual(plugin.get_store().effective()["camera_url"], mine)
+        secret = "rtsp://admin:s3cret@127.0.0.1/live"   # the Device tab is shown the URL without its password
+        plugin.get_store().update({"camera_url": secret})
+        self.got.clear()
+        self.send({"type": "hello", "id": 42})
+        self.reply(42)
+        config = [m for m in self.got if m.get("type") == "config"][-1]["settings"]
+        self.assertEqual(config["camera_url"], "rtsp://[hidden]@127.0.0.1/live")
+        self.assertNotIn("s3cret", json.dumps(config))
+        self.send({"type": "save_settings", "id": 43, "settings": {   # and saving that list back keeps the real one
+            "printers": [dict(shop, camera_url=config["camera_url"])], "active_printer": "a"}})
+        self.assertEqual(self.reply(43).get("result"), {"saved": True}, self.reply(43))
+        self.assertEqual(plugin.get_store().effective()["camera_url"], secret)
 
     def test_with_printer_agents_on_reads_go_through_queue_on_main(self):
         queued = []
