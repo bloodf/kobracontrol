@@ -199,7 +199,7 @@ class Connect(Base):
         self.assertEqual(data["mode"], "ace_direct")
         self.assertEqual([s["tray"] for s in data["slots"]], [0, 1, 2, 3])
         self.assertEqual(data["can"], {"pause": False, "resume": False, "stop": False, "move": True, "heat": True,
-                                       "feed": True, "dry": True, "print": True, "console": False})
+                                       "feed": True, "dry": True, "print": True, "console": False, "skip": False})
         self.assertEqual(data["ace_units"][0]["auto_feed"], True)
         self.assertEqual(msg["gen"], self.svc.generation)
 
@@ -610,9 +610,35 @@ class PrintingCommands(Base):
                                          "data": {"objects_skip_parts": ["A"]}})
         wait(lambda: self.conn.view()["skipped_objects"])
         result = self.run_cmd("objects")["result"]
-        self.assertEqual(result, {"filename": "a.gcode", "objects": ["A", "B", "7"], "skipped": ["A"]})
+        self.assertEqual(result, {"filename": "a.gcode", "objects": ["A", "B", "7"], "skipped": ["A"], "shapes": {}, "bed": []})
         asked = self.sent("file", "fileDetails")[-1]["data"]
         self.assertEqual(asked["filename"], "a.gcode")
+
+    def test_objects_carry_the_outlines_kobra_control_sent(self):
+        """GitHub #205: the outlines read from the G-code this plugin uploaded (gcode_check.objects) come with the
+        printer's names; an object without one is still listed, and another printer's file of the same name has none."""
+        self.fake.reply("file", "fileDetails", {"root": "local", "filename": "/a.gcode",
+                                                "file_details": {"objects_skip_parts": ["obj_1_A", "B"]}})
+        square = {"center": [5, 5], "polygon": [[0, 0], [10, 0], [10, 10], [0, 10]]}
+        self.svc.object_shapes = {(self.fake.host, "a.gcode"): {"shapes": {"A": square}, "bed": [[0, 0], [250, 0], [250, 250]]},
+                                  ("10.9.9.9", "a.gcode"): {"shapes": {"B": square}, "bed": []}}
+        result = self.run_cmd("objects")["result"]
+        self.assertEqual(result["objects"], ["obj_1_A", "B"])
+        self.assertEqual(result["shapes"], {"obj_1_A": square})
+        self.assertEqual(result["bed"], [[0, 0], [250, 0], [250, 250]])
+
+    def test_objects_without_outlines(self):
+        self.fake.reply("file", "fileDetails", {"root": "local", "filename": "/a.gcode", "file_details": {"objects_skip_parts": ["A"]}})
+        result = self.run_cmd("objects")["result"]
+        self.assertEqual((result["shapes"], result["bed"]), ({}, []))
+
+    def test_skip_is_lan_only(self):
+        view = {**self.conn.view(), "state": "printing", "connected": True}
+        self.assertTrue(service.can_flags(view)["skip"])
+        self.assertTrue(service.can_flags({**view, "state": "paused"})["skip"])
+        self.assertFalse(service.can_flags({**view, "state": "free"})["skip"])
+        self.assertFalse(service.can_flags({**view, "transport": "cloud"})["skip"])
+        self.assertFalse(service.can_flags({**view, "transport": "rinkhals"})["skip"])
 
     def test_skip_checks_names_against_the_running_file(self):
         self.fake.reply("file", "fileDetails", {"root": "local", "filename": "/a.gcode", "file_details": {"objects_skip_parts": ["A", "B"]}})
@@ -726,6 +752,24 @@ class Jobs(Base):
         self.assertEqual(mapping[0]["paint_color"], [0x11, 0x22, 0x33, 255])
         self.assertEqual(glob.glob(os.path.join(self.tempdir, "kobracontrol-*")), [])   # temp G-code removed
         self.assertFalse(os.path.exists(os.path.join(os.path.dirname(self.tmp), "evil.gcode")))
+
+    def test_print_and_send_remember_the_outlines(self):
+        """GitHub #205: print_job and send_file read the plate's object outlines for the skip preview; a file without
+        them leaves nothing behind, and a G-code read failure never fails the print."""
+        gcode = (b"; EXECUTABLE_BLOCK_START\nEXCLUDE_OBJECT_DEFINE NAME=A CENTER=5,5 POLYGON=[[0,0],[10,0],[10,10]]\n"
+                 + GCODE + b"; printable_area = 0x0,250x0,250x250\n")
+        path = os.path.join(self.tmp, "o.gcode")
+        with open(path, "wb") as f:
+            f.write(gcode)
+        name = self.svc.print_job(self.fake.host, path, 1, "cube", [0], [{"colour": "#FF0000", "type": "PLA"}])
+        shapes = self.svc.object_shapes[(self.fake.host, name)]
+        self.assertEqual(shapes["shapes"], {"A": {"center": [5, 5], "polygon": [[0, 0], [10, 0], [10, 10]]}})
+        self.assertEqual(shapes["bed"], [[0, 0], [250, 0], [250, 250]])
+        sent = self.svc.send_file(self.fake.host, make_3mf(self.tmp), "plain")
+        self.assertNotIn((self.fake.host, sent), self.svc.object_shapes)
+        with mock.patch.object(jobs.gcode_check, "objects", side_effect=OSError("boom")):
+            self.svc.send_file(self.fake.host, path, "again")
+        self.assertNotIn((self.fake.host, "again.gcode"), self.svc.object_shapes)
 
     def test_print_job_records_usage(self):
         self.svc.print_job(self.fake.host, make_3mf(self.tmp), 1, "cube", [0, 1],

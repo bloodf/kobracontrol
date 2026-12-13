@@ -10,7 +10,7 @@ import * as bridge from '../core/bridge';
 import { s, run, tracker, controlsOff, link, printing, printerName, stale, bindings, whyId, whyText } from '../app/store';
 import { ask } from '../core/dialog';
 import { t, tMaybe, fmt } from '../core/i18n';
-import { finishAt, skippable } from '../core/logic';
+import { finishAt, platePreview, skippable, type PlateItem, type PlatePreview } from '../core/logic';
 import { figureSpools, modelLabel, printerKind } from '../core/figure';
 import { message } from '../core/tracker';
 
@@ -86,7 +86,9 @@ async function stop() {
 
 // ---------------------------------------------------------------- object skip: the plugin's `objects` command answers for the running print when opened
 const open = ref(false);
-const sk = reactive({ state: 'idle' as 'idle' | 'loading' | 'ok' | 'error', objects: [] as string[], error: '' });
+const sk = reactive({ state: 'idle' as 'idle' | 'loading' | 'ok' | 'error', objects: [] as string[], error: '', plate: null as PlatePreview | null });
+// skip/start is Anycubic's LAN MQTT (service.can_flags): over Anycubic Cloud or through Rinkhals the section says why.
+const skipOff = computed(() => (st.value?.can.skip !== false ? '' : st.value?.transport === 'rinkhals' ? t('skip.notRinkhals') : t('skip.notCloud')));
 const chosen = ref<string[]>([]);
 let seq = 0;
 async function loadObjects() {
@@ -96,6 +98,7 @@ async function loadObjects() {
     const r = await bridge.command('objects', {}, s.info?.generation);
     if (mine !== seq) return;
     sk.objects = skippable(r?.objects, r?.skipped);
+    sk.plate = platePreview(r?.objects, r?.skipped, r?.shapes, r?.bed);
     chosen.value = chosen.value.filter(n => sk.objects.includes(n));
     sk.state = 'ok';
   } catch (e) {
@@ -103,7 +106,14 @@ async function loadObjects() {
     sk.error = message(e); sk.state = 'error';
   }
 }
-function toggle() { open.value = !open.value; if (open.value) void loadObjects(); }
+function toggle() { open.value = !open.value; if (open.value && !skipOff.value) void loadObjects(); }
+// The plate picture (GitHub #205): a click, Space or Enter on an object marks it, again unmarks it; skipped ones are grey.
+function pick(o: PlateItem) {
+  if (o.skipped || !sk.objects.includes(o.name)) return;
+  chosen.value = chosen.value.includes(o.name) ? chosen.value.filter(n => n !== o.name) : [...chosen.value, o.name];
+}
+const objState = (o: PlateItem) => (o.skipped ? 'skipped' : chosen.value.includes(o.name) ? 'chosen' : undefined);
+const objLabel = (o: PlateItem) => `${o.n}. ${o.name}` + (o.skipped ? ` (${t('skip.skipped')})` : '');
 // A finished print or another printer closes the section: its list is no longer true.
 watch(() => [printing.value, s.epoch], () => { open.value = false; seq++; sk.state = 'idle'; chosen.value = []; });
 async function skip() {
@@ -154,16 +164,28 @@ async function skip() {
     <div v-if="open" id="skip-body" class="kc-skip" data-test="skip-body">
       <!-- the (i) beside the label, not inside it: a label is set in capitals, and its hint would be too -->
       <div class="kc-skip-head"><p class="oui-label">{{ t('skip.title') }}</p><OuiHint :label="t('skip.title')" :text="t('skip.help')" /></div>
-      <OuiEmpty v-if="sk.state === 'loading'" compact state="loading" :title="t('skip.loading')" role="status" />
+      <p v-if="skipOff" role="status" class="oui-meta" data-test="skip-unavailable">{{ skipOff }}</p>
+      <OuiEmpty v-else-if="sk.state === 'loading'" compact state="loading" :title="t('skip.loading')" role="status" />
       <div v-else-if="sk.state === 'error'" role="alert" class="oui-row" data-test="skip-error">
         <p class="kc-skip-err">{{ t('skip.error', { error: sk.error }) }}</p>
         <Button size="small" severity="secondary" :label="t('common.retry')" data-test="skip-retry" @click="loadObjects" />
       </div>
       <OuiEmpty v-else-if="!sk.objects.length" compact :title="t('skip.none')" role="status" />
       <template v-else>
+        <svg v-if="sk.plate" class="kc-plate" :viewBox="sk.plate.box.join(' ')" role="group" :aria-label="t('skip.preview')" data-test="skip-plate">
+          <polygon v-if="sk.plate.bed" class="kc-plate-bed" :points="sk.plate.bed" />
+          <g v-for="o in sk.plate.items" :key="o.name" class="kc-plate-obj" :data-state="objState(o)" :data-plate-object="o.name"
+             :role="o.skipped ? 'img' : 'checkbox'" :tabindex="o.skipped ? undefined : 0" :aria-checked="o.skipped ? undefined : chosen.includes(o.name)"
+             :aria-label="objLabel(o)" @click="pick(o)" @keydown.space.prevent="pick(o)" @keydown.enter.prevent="pick(o)">
+            <title>{{ objLabel(o) }}</title>
+            <polygon :points="o.points" />
+            <text :x="o.x" :y="o.y" :font-size="sk.plate.label" text-anchor="middle" dominant-baseline="central">{{ o.n }}</text>
+          </g>
+        </svg>
+        <p v-else class="oui-meta" data-test="skip-no-outlines">{{ t('skip.noOutlines') }}</p>
         <div class="kc-skip-objects" role="group" :aria-label="t('skip.title')">
           <label v-for="(n, i) in sk.objects" :key="n" class="kc-inline kc-skip-object" :for="`obj-${i}`">
-            <Checkbox v-model="chosen" :input-id="`obj-${i}`" :value="n" :data-object="n" />{{ n }}</label>
+            <Checkbox v-model="chosen" :input-id="`obj-${i}`" :value="n" :data-object="n" />{{ sk.plate ? `${sk.plate.numbers[n]}. ${n}` : n }}</label>
         </div>
         <div class="oui-row">
           <Button severity="danger" outlined size="small" :label="t('skip.go')" :disabled="!chosen.length" :loading="tracker.isBusy('skip')" data-test="skip" data-focus-key="skip" @click="skip">
@@ -195,4 +217,16 @@ async function skip() {
 .kc-skip-err { color: var(--oui-danger); }
 .kc-skip-objects { display: flex; flex-wrap: wrap; gap: var(--oui-s2) var(--oui-s5); }
 .kc-skip-object { color: var(--oui-text); font-size: var(--oui-text-md); }
+/* The plate picture: the bed faint, objects in the accent colour, marked ones red, skipped ones grey and dashed. */
+.kc-plate { width: 100%; max-width: 360px; max-height: 360px; justify-self: center; }
+.kc-plate-bed { fill: var(--oui-raised); stroke: var(--oui-border); stroke-width: 1px; vector-effect: non-scaling-stroke; }
+.kc-plate-obj { cursor: pointer; outline: none; }
+.kc-plate-obj polygon { fill: color-mix(in srgb, var(--oui-primary-mark) 35%, transparent); stroke: var(--oui-primary-mark); stroke-width: 1.5px; vector-effect: non-scaling-stroke; }
+.kc-plate-obj text { fill: var(--oui-text); font-weight: 700; pointer-events: none; }
+.kc-plate-obj:hover polygon { fill: color-mix(in srgb, var(--oui-primary-mark) 55%, transparent); }
+.kc-plate-obj:focus-visible polygon { stroke: var(--oui-text); stroke-width: 3px; }
+.kc-plate-obj[data-state="chosen"] polygon { fill: color-mix(in srgb, var(--oui-danger) 60%, transparent); stroke: var(--oui-danger); }
+.kc-plate-obj[data-state="skipped"] { cursor: default; }
+.kc-plate-obj[data-state="skipped"] polygon { fill: color-mix(in srgb, var(--oui-text) 12%, transparent); stroke: var(--oui-border); stroke-dasharray: 4 3; }
+.kc-plate-obj[data-state="skipped"] text { fill: var(--oui-muted); opacity: .6; }
 </style>

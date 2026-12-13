@@ -9,6 +9,7 @@ between `; CONFIG_BLOCK_START` and `; CONFIG_BLOCK_END` near the end of the file
 G-code config block" (`gcode_skip_config_block`) is on. That the screen needs those two blocks is inferred from that
 answer: a file without them has not been tried on a Kobra X, so the warnings say "probably"."""
 
+import math
 import re
 
 from i18n import lazy
@@ -72,3 +73,73 @@ def preset_problems(skip_config_block, thumbnails):
     if thumbnails is not None and not writes_png(thumbnails):
         problems.append((PRESET_NO_PNG, (str(thumbnails).strip() or "-",)))
     return problems
+
+
+# The skip preview (GitHub #205): OrcaSlicer writes one EXCLUDE_OBJECT_DEFINE line per object, right after
+# "; EXECUTABLE_BLOCK_START", when Process > Others > Exclude objects is on (Klipper's exclude_object syntax):
+#   EXCLUDE_OBJECT_DEFINE NAME=Cube.stl_id_0_copy_0 CENTER=100,110 POLYGON=[[90,100],[110,100],...]
+# The printer's own object names (file_details objects_skip_parts) come from the same file.
+OBJECTS_READ = 16 * 1024 * 1024   # the definitions follow the header and thumbnails: never past this
+OBJECTS_MAX = 256
+POINTS_MAX = 256
+DEFINE = b"EXCLUDE_OBJECT_DEFINE"
+_NAME = re.compile(r"NAME=(?:'([^']*)'|\"([^\"]*)\"|(\S*))")
+_CENTER = re.compile(r"CENTER=(\S+)")
+_POLYGON = re.compile(r"POLYGON=(\[\[.*?\]\])")
+_AREA = re.compile(rb"^;[ \t]*printable_area[ \t]*=[ \t]*(.+)$", re.M)
+
+
+def _point(text, sep=","):
+    try:
+        x, y = (float(v) for v in text.split(sep))
+    except ValueError:
+        return None
+    return [x, y] if math.isfinite(x) and math.isfinite(y) else None
+
+
+def _polygon(text):
+    points = [_point(p) for p in re.findall(r"\[([^\[\]]*)\]", text)] if text else []
+    return points if 3 <= len(points) <= POINTS_MAX and None not in points else []
+
+
+def _define(line):
+    """(name, {"center": [x, y] or None, "polygon": [[x, y], ...] or []}) of one definition, None without a name."""
+    text = line.decode("utf-8", "replace")
+    m = _NAME.search(text)
+    name = next((g for g in m.groups() if g), "") if m else ""
+    if not name:
+        return None
+    center, polygon = _CENTER.search(text), _POLYGON.search(text)
+    return name, {"center": _point(center.group(1)) if center else None, "polygon": _polygon(polygon and polygon.group(1))}
+
+
+def objects(source, size):
+    """{"shapes": {name: {"center", "polygon"}}, "bed": [[x, y], ...] or []} of a readable, seekable G-code stream
+    `size` bytes long. Only the first run of definitions counts; reads at most OBJECTS_READ + TAIL bytes."""
+    shapes, read = {}, 0
+    for line in iter(source.readline, b""):
+        read += len(line)
+        if line.startswith(DEFINE):
+            found = _define(line.strip())
+            if found and len(shapes) < OBJECTS_MAX:
+                shapes[found[0]] = found[1]
+        elif shapes or read > OBJECTS_READ:
+            break
+    source.seek(max(0, size - TAIL))   # the config block is at the end
+    area = _AREA.search(source.read())
+    bed = [_point(p, "x") for p in area.group(1).decode("ascii", "replace").strip().split(",")] if area else []
+    bed = bed if 3 <= len(bed) <= POINTS_MAX and None not in bed else []
+    return {"shapes": shapes, "bed": bed}
+
+
+def match_shapes(names, shapes):
+    """{printer object name: shape}: the same name, else the one shape whose name ends that name (Anycubic's firmware
+    may prefix it, "obj_1_<name>"); a shape two printer names end in is given to neither."""
+    out = {n: shapes[n] for n in names if n in shapes}
+    for key, shape in shapes.items():
+        if key in out:
+            continue
+        ends = [n for n in names if n not in out and n.endswith("_" + key)]
+        if len(ends) == 1:
+            out[ends[0]] = shape
+    return out

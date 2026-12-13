@@ -111,6 +111,15 @@ if (SCN === 'saved-printers-edit') { document.querySelectorAll('[data-test="prin
   await sleep(50); document.querySelector('[data-test="printer-edit-save"]').click(); await sleep(150); }
 // The dashboard in edit mode: grid dots, frames and handles, the camera's settings open.
 if (SCN === 'edit') { document.querySelector('[data-test="dash-edit"]').click(); await sleep(100); document.querySelector('[data-settings="camera"]')?.click(); await sleep(100); }
+// skip: the print's Skip objects section with the plate picture (GitHub #205): one object marked, one already skipped.
+if (SCN === 'skip') { document.querySelector('[data-test="skip-open"]').click(); await sleep(100);
+  const box = (x, y, w, h) => ({center: [x + w / 2, y + h / 2], polygon: [[x, y], [x + w, y], [x + w, y + h], [x, y + h]]});
+  const names = ['clip_1.stl_id_0_copy_0', 'clip_2.stl_id_1_copy_0', 'clip_3.stl_id_2_copy_0', 'tray.stl_id_3_copy_0', 'hook.stl_id_4_copy_0'];
+  ans('objects', {filename: VIEW.filename, objects: names, skipped: [names[2]], bed: [[0, 0], [256, 0], [256, 256], [0, 256]],
+    shapes: {[names[0]]: box(40, 150, 40, 40), [names[1]]: box(100, 150, 40, 40), [names[2]]: box(160, 150, 40, 40), [names[3]]: box(40, 50, 160, 70),
+      [names[4]]: {center: [220, 90], polygon: [[210, 60], [235, 75], [230, 120], [212, 110]]}}});
+  await sleep(100); document.querySelector('[data-plate-object="' + names[1] + '"]').dispatchEvent(new MouseEvent('click', {bubbles: true}));
+  document.querySelector('[data-test="skip-body"]').scrollIntoView({block: 'center'}); await sleep(100); }
 if (SCN === 'dialog') { document.querySelector('[data-test="stop"]').focus(); document.querySelector('[data-test="stop"]').click(); await until(() => document.querySelector('.p-dialog')); }
 // store-dash and store-status show the Dashboard as it comes: the default layout, two columns where the page is wide
 // enough, else one column in reading order. store-status has the camera on.

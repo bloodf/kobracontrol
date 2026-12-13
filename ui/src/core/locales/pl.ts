@@ -309,6 +309,11 @@ export const pl: Record<PolishKey, string> = {
   'skip.loading': 'Pobieranie listy obiektów tego wydruku z drukarki…',
   'skip.error': 'Nie udało się odczytać obiektów tego wydruku: {error}',
   'skip.none': 'Ten wydruk nie ma obiektów, które można pominąć.',
+  'skip.preview': "Podgląd płyty: wybierz obiekty do pominięcia",
+  'skip.skipped': "pominięty",
+  'skip.noOutlines': "Brak obrazu płyty dla tego pliku: obrysy pochodzą tylko z plików wysłanych z OrcaSlicera w tej sesji z włączonym Wykluczaniem obiektów (Proces > Inne). Wybierz z listy.",
+  'skip.notCloud': "Pomijanie obiektów wymaga połączenia LAN z drukarką; Anycubic Cloud nie ma polecenia pominięcia, które Kobra Control może wysłać.",
+  'skip.notRinkhals': "Pomijanie obiektów wymaga trybu LAN drukarki; przez Rinkhals nie jest jeszcze dostępne.",
 
   'cam.title': 'Kamera',
   'cam.offHint': "Włącz, aby obserwować wydruk.",

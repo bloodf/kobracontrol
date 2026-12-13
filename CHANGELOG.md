@@ -7,6 +7,7 @@ All notable changes are listed here, in the [Keep a Changelog](https://keepachan
 ### Added
 
 - **Camera stream URL** (Settings > Camera). Optional, per printer, blank by default. Set it to a Rinkhals `mjpg-streamer` stream, a go2rtc stream or an HTTPS proxy when that program holds the camera and the printer's own `:18088/flv` stream has no pictures. The printer's stream is unchanged while the field is blank. Thanks @compact161.
+- **Skip objects with a plate preview.** While a print runs, **Skip objects…** draws the plate from above with each object outlined and numbered. Click an object, or press Space or Enter on it, to mark it for skipping (it turns red); click again to unmark it. Objects already skipped are grey. The list under the picture carries the same numbers, and **Skip selected** asks first, naming the objects. The outlines come from files sent from OrcaSlicer in this session with Exclude objects on (Process > Others); other files list their objects by name. Over Anycubic Cloud and through Rinkhals the section says skipping is not available there. Not tried on a printer yet. GitHub #205, thanks @tamquy9999.
 - A printer reached by name accepts the camera URL it announces on its own IP. A stream the printer announces on any other host is still not opened.
 
 ### Security
