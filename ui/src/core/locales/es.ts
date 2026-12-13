@@ -99,6 +99,7 @@ export const es: Record<MessageKey, string> = {
   'msg.lateOk': "{action}: la impresora respondió tarde; se aplicó.",
   'msg.lateError': "{action}: la impresora respondió tarde: {error}",
   'msg.failed': "{action} falló: {error}",
+  'msg.noReply': "Kobra Control no respondió a tiempo. Inténtalo de nuevo.",
   'msg.plugin': "{error}",
 
   'act.pause': "Pausar",

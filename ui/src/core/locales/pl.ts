@@ -103,6 +103,7 @@ export const pl: Record<PolishKey, string> = {
   'msg.lateOk': '{action}: drukarka odpowiedziała z opóźnieniem; wykonano.',
   'msg.lateError': '{action}: drukarka odpowiedziała z opóźnieniem: {error}',
   'msg.failed': '{action} – błąd: {error}',
+  'msg.noReply': "Kobra Control nie odpowiedział na czas. Spróbuj ponownie.",
   'msg.plugin': "{error}",
 
   'act.pause': 'Wstrzymaj',

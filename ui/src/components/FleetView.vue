@@ -87,7 +87,7 @@ const labels = computed(() => ({ open: t('fleet.open'), inUse: t('fleet.inUse'),
 // unanswered one is said, never retried); the plugin refuses a printer that is not saved and checks the state itself.
 type Act = 'pause' | 'resume' | 'stop';
 // bridge.request as is: the Tracker owns the wait and says a late answer (ask20 inside it turned its own timeout into a late error)
-const actions = new Tracker((action, args) => bridge.request({ type: 'fleet', printer: args.id, action }), (key, params) => t(key, params), toast);
+const actions = new Tracker((action, args) => bridge.request({ type: 'fleet', printer: args.id, action }, 0), (key, params) => t(key, params), toast);
 /** The printer's own state ("printing", "paused"): the card's chip is coarser. */
 const raw = (p: OuiFleetPrinter) => { const c = byId.value.get(p.id); return c?.online ? c.state : 'offline'; };
 const busy = (p: OuiFleetPrinter, a: Act) => actions.isBusy(a + ' ' + p.id);

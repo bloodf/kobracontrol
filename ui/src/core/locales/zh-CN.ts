@@ -93,6 +93,7 @@ export const zhCN: Record<MessageKey, string> = {
   'msg.lateOk': "{action}：打印机应答较晚，命令已生效。",
   'msg.lateError': "{action}：打印机应答较晚：{error}",
   'msg.failed': "{action}失败：{error}",
+  'msg.noReply': "Kobra Control 未及时响应，请重试。",
   'msg.plugin': "{error}",
   'act.pause': "暂停",
   'act.resume': "继续",

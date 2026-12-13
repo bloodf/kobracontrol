@@ -103,6 +103,7 @@ export const ru: Record<RussianKey, string> = {
   'msg.lateOk': '{action}: принтер ответил с опозданием; команда выполнена.',
   'msg.lateError': '{action}: принтер ответил с опозданием: {error}',
   'msg.failed': '{action} — ошибка: {error}',
+  'msg.noReply': "Kobra Control не ответил вовремя. Попробуйте ещё раз.",
   'msg.plugin': '{error}',
 
   'act.pause': 'Пауза',

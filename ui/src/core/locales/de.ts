@@ -93,6 +93,7 @@ export const de: Record<MessageKey, string> = {
   'msg.lateOk': "{action}: Der Drucker hat verspätet geantwortet; es wurde ausgeführt.",
   'msg.lateError': "{action}: Der Drucker hat verspätet geantwortet: {error}",
   'msg.failed': "{action} fehlgeschlagen: {error}",
+  'msg.noReply': "Kobra Control hat nicht rechtzeitig geantwortet. Versuchen Sie es erneut.",
   'msg.plugin': "{error}",
   'act.pause': "Pausieren",
   'act.resume': "Fortsetzen",

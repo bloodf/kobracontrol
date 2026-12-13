@@ -100,6 +100,7 @@ export const en = {
   'msg.lateOk': '{action}: the printer answered late; it was applied.',
   'msg.lateError': '{action}: the printer answered late: {error}',
   'msg.failed': '{action} failed: {error}',
+  'msg.noReply': "No answer from Kobra Control in time. Try again.",
   'msg.plugin': "{error}",
 
   'act.pause': 'Pause',
@@ -1100,6 +1101,7 @@ export const ptBR: Record<MessageKey, string> = {
   'msg.lateOk': '{action}: a impressora respondeu com atraso; foi aplicado.',
   'msg.lateError': '{action}: a impressora respondeu com atraso: {error}',
   'msg.failed': '{action} falhou: {error}',
+  'msg.noReply': "O Kobra Control não respondeu a tempo. Tente de novo.",
   'msg.plugin': "{error}",
 
   'act.pause': 'Pausar',

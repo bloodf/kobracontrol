@@ -91,7 +91,7 @@ export function note(text: string, kind: LogLine['kind'] = 'out'): void {
   activity.value = [...activity.value, { id: ++logId, text: `${at}  ${text}`, kind }].slice(-LOG_MAX);
 }
 export const tracker = new Tracker(
-  (cmd, args) => bridge.command(cmd, args, s.info?.generation),
+  (cmd, args) => bridge.command(cmd, args, s.info?.generation, 0),   // the Tracker owns the wait (its unknown outcome, a late answer)
   (key, params) => t(key, params),
   toast,
 );
@@ -119,6 +119,7 @@ export function checkRequirements(): void {
   bridge.post({ type: 'check_requirements' });
 }
 bridge.setErrorSink(e => tracker.notify('error', t('msg.plugin', { error: message(e) })));
+bridge.setNoReplyText(() => t('msg.noReply'));
 
 export const printerName = computed(() => s.info?.printer || t('app.printer'));
 export const targetKnown = computed(() => s.phase === 'connected' || s.phase === 'unreachable');
@@ -243,7 +244,7 @@ async function allowFound(hosts: string[]): Promise<void> {
   const fresh = hosts.slice(0, 1);
   if (!fresh.length) return;
   try {
-    const r = await bridge.request({ type: 'allow_hosts', hosts: fresh, user: true });
+    const r = await bridge.request({ type: 'allow_hosts', hosts: fresh, user: true }, 0);   // OrcaSlicer's dialog: as long as the user takes
     if (r?.allowed?.length) { void hello(); return; }
     // Not allowed (refused, or no dialog came): say what to do instead of waiting for ever.
     s.error = t('fr.allow.fallback', { ip: fresh[0] });
