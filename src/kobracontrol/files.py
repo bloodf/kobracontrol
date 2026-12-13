@@ -188,6 +188,24 @@ def plan(details, slots, mode, model="", mode_id="20030"):
     return {"info": info, "materials": materials}
 
 
+def slot_choice(planned, data):
+    """What the Files tab's slot picker offers, the print setup's rows: {"filaments", "slots", "trays" ({filament: tray},
+    starting where print/start maps them without a choice), "colour_far"}. Over Anycubic Cloud (no file details) one
+    filament per tool the loaded slots print, as printsetup.printer_file_plate gives the print setup. None through
+    Rinkhals: its print start takes the file name only (rinkhals.MoonrakerPrinter.start_print)."""
+    if data.get("transport") == "rinkhals":
+        return None
+    slots, mode = data["slots"], data["mode"]
+    filaments = printsetup.job_filaments([], [], printsetup.printer_file_plate(planned, slots, mode))
+    start = {m["paint_index"]: m["slot"] for m in planned["materials"]} \
+        or ace.auto_mapping_slots(ace.select_loaded_slots_for_print(slots, mode)[0])
+    by_index = {s["global_index"]: s for s in slots}
+    trays = {f["index"]: ace.tray_id(by_index[start[f["index"]]]) if start.get(f["index"]) in by_index else -1
+             for f in filaments}
+    page = printsetup.page_data("", {}, filaments, data, {}, trays, [], None, False)
+    return {k: page[k] for k in ("filaments", "slots", "trays", "colour_far")}
+
+
 class FilesMixin:
     """For service.Service: needs _printer() (a connected kobra.Printer), _view() (slots and mode) and _require_idle()."""
 
@@ -229,8 +247,8 @@ class FilesMixin:
         with self._details_lock:   # cmd_files prunes the same dict
             cache[name] = details
         view = self._view()
-        return {"name": name, "thumbnail": _thumbnail(details),
-                **plan(details, view["slots"], view["mode"], view.get("model") or "", view.get("mode_id") or "20030")}
+        planned = plan(details, view["slots"], view["mode"], view.get("model") or "", view.get("mode_id") or "20030")
+        return {"name": name, "thumbnail": _thumbnail(details), **planned, "pick": slot_choice(planned, view)}
 
     def cmd_file_print(self, name, auto_leveling=False, vibration_compensation=False, flow_calibration=False,
                        timelapse=False, place="", pending=False, trays=None, filaments=None):

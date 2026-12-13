@@ -1,6 +1,6 @@
 // How the print setup names and colours a printer slot.
 import { t } from '../core/i18n';
-import type { PdSlot } from '../core/printsetup';
+import type { PdFilament, PdIssue, PdSlot } from '../core/printsetup';
 
 /** Readable text on a filament colour: dark ink on light colours, white on dark ones. */
 export function inkOn(hex: string): string {
@@ -22,3 +22,16 @@ export function slotName(s: PdSlot | undefined, _all?: readonly PdSlot[]): strin
   if (!s) return '?';
   return `${s.box_id < 0 ? t('ace.head') : t('ace.unit', { n: s.box_id + 1 })} · ${t('slot.name', { n: s.index + 1 })}`;
 }
+
+/** One line for a checkChoice issue, as the print setup and the Files tab show it. */
+export function issueText(i: PdIssue, filaments: readonly PdFilament[], slots: readonly PdSlot[]): string {
+  const f = filaments.find(x => x.index === i.f);
+  const at = slots.find(x => x.tray === i.tray);
+  const slot = slotName(at), b = at?.type ?? '';
+  if (i.kind === 'none') return t('pd.warn.none', { f: i.f + 1 });
+  if (i.kind === 'empty') return t('pd.warn.empty', { f: i.f + 1, slot });
+  if (i.kind === 'material') return t('pd.warn.material', { f: i.f + 1, a: f?.type ?? '', slot, b });
+  if (i.kind === 'variant') return t('pd.warn.variant', { f: i.f + 1, a: f?.type ?? '', slot, b });
+  return t('pd.hint.colour', { slot });
+}
+export const issueTone = (i: PdIssue) => (i.kind === 'colour' ? 'info' : i.kind === 'variant' ? 'warn' : 'danger');

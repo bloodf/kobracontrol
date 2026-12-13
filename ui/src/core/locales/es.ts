@@ -488,6 +488,7 @@ export const es: Record<MessageKey, string> = {
   'files.mat.differs': "El filamento {n} necesita {material}, pero {slot} tiene cargado {type}",
   'files.mat.missing': "El filamento {n} ({material}) no tiene ninguna ranura cargada desde la que imprimir",
   'files.mat.warn': "No coincide con el laminado: {list}.",
+  'files.pick.rinkhals': "A través de Rinkhals la impresora elige las ranuras: su inicio de impresión solo recibe el archivo.",
 
   'settings.notLoaded': "Los ajustes aún no se han cargado.",
   'settings.unsaved': "Cambios sin guardar",

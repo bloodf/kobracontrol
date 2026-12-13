@@ -89,6 +89,7 @@ once when it moved; Spooler does the same with Kobra Control's.
 | `files.py` | Printer file list, details, delete, print; time-lapse video list and delete | no |
 | `spoolman.py`, `peers.py`, `spooler_bridge.py`, `stockview.py`, `usage.py` | Spoolman, Spooler presence and stock, filament use | no |
 | `settings.py` | Settings store | no |
+| `carryover.py` | A new storage folder takes the newest earlier Kobra Control folder's files, once, never replacing one (file installs: `plugin_data/<wheel stem>`; Orca Cloud: `_subscribed/<Orca account>/<listing>`, which reads only that account's folders). A file install also takes an Orca Cloud folder's `settings.json`, `addresses.json` and `wizard.json`, never `cloud.json` or `bridge_key.txt`, and only when one Orca account has Kobra Control there | no |
 | `connection.py` | One connection and one state per printer address, with the reconnect loop; certificate search | no |
 | `locate.py` | Where the printer is: Settings address, remembered printer, preset address, SSDP search; the address book (`addresses.json`) | no |
 | `locating.py` | The service side: locate threads, printer switch on a new address, identity and certificate checks, relocation limits | no |
@@ -221,7 +222,7 @@ user-set Camera stream URL when one is set, otherwise the printer's own URL. Plu
 | `rename` | `name` (1-32 UTF-8 bytes, no quotes, backslashes or angle brackets); idle printer only | yes |
 | `files` | | |
 | `file_details` | `name` | |
-| `file_print` | `name`, `auto_leveling`, `vibration_compensation`, `flow_calibration`, `timelapse` | yes |
+| `file_print` | `name`, `auto_leveling`, `vibration_compensation`, `flow_calibration`, `timelapse`; `trays` and `filaments` (indexed by project filament, `-1` unused, `{colour, type}`) once a slot is picked in the Files tab, checked like the print setup (`printsetup.chosen_mapping`: another material family is refused) | yes |
 | `file_delete` | `names` | yes |
 | `bridge_start`, `bridge_cancel` | `id` (of `status.data.bridge_pending`); Start runs `file_print` with the Print defaults, idle printer only | the banner's Start is the confirmation |
 | `videos` | (the time-lapse videos; also while printing) | |
@@ -240,8 +241,8 @@ Replies:
 | `cmd` | `result` |
 |---|---|
 | `files` | `{files: [{name, size, timestamp, thumbnail}]}`; storage is in `status.data.storage` |
-| `file_details` | `{name, thumbnail, info, materials}`: thumbnail is a PNG data URL or `null`; `info` is `{estimated_s, layers, filament_g, layer_height, nozzle_temp, bed_temp, nozzle, printer_model, model_ok}` (numbers `null` when the file does not say); `materials` is one `{paint_index, material, colour, grams, slot, slot_type, slot_colour, check}` per filament, where `slot` is the `global_index` a print from the Files page would use (the same auto mapping as `file_print`, `null` when none) and `check` is `ok`, `differs` or `missing` (`files.plan`) |
-| `file_print` | `{started: name}`; uses the automatic slot mapping from the loaded slots |
+| `file_details` | `{name, thumbnail, info, materials}`: thumbnail is a PNG data URL or `null`; `info` is `{estimated_s, layers, filament_g, layer_height, nozzle_temp, bed_temp, nozzle, printer_model, model_ok}` (numbers `null` when the file does not say); `materials` is one `{paint_index, material, colour, grams, slot, slot_type, slot_colour, check}` per filament, where `slot` is the `global_index` a print from the Files page would use (the same auto mapping as `file_print`, `null` when none) and `check` is `ok`, `differs` or `missing` (`files.plan`); `pick` is the slot picker's rows (`files.slot_choice`): `{filaments, slots, trays, colour_far}` in the print setup's shapes, `trays` starting on the slots the automatic mapping uses, one filament per loaded tool over Anycubic Cloud (no file details there), and `null` through Rinkhals (its print start takes only the file) |
+| `file_print` | `{started: name}`; uses the slots picked (`trays`), else the automatic slot mapping from the loaded slots |
 | `videos` | `{videos: [{filename, name, created, duration, size, empty}]}`, newest first: `name` is the print, `created` unix seconds, `duration` seconds, `size` bytes, `empty` true when nothing was recorded (duration 0). No cover picture and no download: the printer has no known LAN route for either |
 | `video_delete` | `{deleted: name}`; the page then asks for `videos` again |
 | `objects` | `{filename, objects: [name], skipped: [name], shapes: {name: {center: [x, y] or null, polygon: [[x, y], ...]}}, bed: [[x, y], ...]}` for the running print; an error when none runs. `shapes` and `bed` (mm, printer coordinates) come from the G-code this plugin sent in this session (`gcode_check.objects`, kept in memory per printer and file name, the last 50); `{}` and `[]` otherwise. `status.data.can.skip` is false over Anycubic Cloud and through Rinkhals |

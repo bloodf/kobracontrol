@@ -496,6 +496,7 @@ export const pl: Record<PolishKey, string> = {
   'files.mat.differs': 'Filament {n} wymaga {material}, ale w: {slot} załadowano {type}',
   'files.mat.missing': 'Filament {n} ({material}) nie ma załadowanego slotu, z którego można drukować',
   'files.mat.warn': 'Niezgodne z cięciem: {list}.',
+  'files.pick.rinkhals': 'Przez Rinkhals drukarka sama wybiera sloty: start wydruku przyjmuje tylko plik.',
 
   'settings.notLoaded': 'Ustawienia nie zostały jeszcze wczytane.',
   'settings.unsaved': 'Niezapisane zmiany',

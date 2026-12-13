@@ -466,6 +466,7 @@ export const zhCN: Record<MessageKey, string> = {
   'files.mat.differs': "耗材丝 {n} 需要 {material}，但 {slot} 装的是 {type}",
   'files.mat.missing': "耗材丝 {n}（{material}）没有可用于打印的已装料槽位",
   'files.mat.warn': "与切片设置不符：{list}。",
+  'files.pick.rinkhals': "通过 Rinkhals 时由打印机选择槽位：其开始打印只接收文件。",
   'settings.notLoaded': "设置尚未加载。",
   'settings.unsaved': "有未保存的更改",
   'settings.saving': "正在保存…",

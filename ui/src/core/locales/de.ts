@@ -466,6 +466,7 @@ export const de: Record<MessageKey, string> = {
   'files.mat.differs': "Filament {n} braucht {material}, aber in {slot} ist {type} geladen",
   'files.mat.missing': "Für Filament {n} ({material}) gibt es keinen geladenen Slot",
   'files.mat.warn': "Nicht wie geslict: {list}.",
+  'files.pick.rinkhals': "Über Rinkhals wählt der Drucker die Slots: sein Druckstart nimmt nur die Datei.",
   'settings.notLoaded': "Die Einstellungen sind noch nicht geladen.",
   'settings.unsaved': "Ungespeicherte Änderungen",
   'settings.saving': "Wird gespeichert…",

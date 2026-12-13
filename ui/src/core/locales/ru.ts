@@ -496,6 +496,7 @@ export const ru: Record<RussianKey, string> = {
   'files.mat.differs': 'Филаменту {n} нужен {material}, а в слоте загружен {type} ({slot})',
   'files.mat.missing': 'Для филамента {n} ({material}) нет загруженного слота',
   'files.mat.warn': 'Не как при нарезке: {list}.',
+  'files.pick.rinkhals': 'Через Rinkhals слоты выбирает принтер: запуск печати принимает только файл.',
 
   'settings.notLoaded': 'Настройки ещё не загружены.',
   'settings.unsaved': 'Несохранённые изменения',
