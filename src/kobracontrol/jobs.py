@@ -162,9 +162,12 @@ class JobsMixin:
     object_shapes = {}
     SHAPES_KEPT = 50
 
-    def _learn_objects(self, host, path, plate_index, filename):
+    def _learn_objects(self, host, path, plate_index, filename, now=False):
         """On its own thread: the config block's bed is at the end, and reaching it inflates a whole .3mf member. Never
-        fails a print: a G-code that can't be read just has no outlines."""
+        fails a print: a G-code that can't be read just has no outlines. now: on the calling thread, for a caller that
+        removes `path` right after (the bridge: Windows can't remove a file another thread holds open, KBR-001)."""
+        if now:
+            return self._read_objects(host, path, plate_index, filename)
         threading.Thread(target=self._read_objects, args=(host, path, plate_index, filename), daemon=True,
                          name="kobracontrol-objects").start()
 
@@ -185,8 +188,9 @@ class JobsMixin:
         """Upload only (OrcaSlicer's Send): the plate's G-code goes to the printer's storage; returns its name."""
         return self._send(host, path, name, plate_index, progress, cancelled, keep=True)[0]
 
-    def _send(self, host, path, name, plate_index=1, progress=None, cancelled=None, keep=False):
-        """send_file -> (name, bytes sent). keep: stored, not printed right after (_upload)."""
+    def _send(self, host, path, name, plate_index=1, progress=None, cancelled=None, keep=False, outlines_now=False):
+        """send_file -> (name, bytes sent). keep: stored, not printed right after (_upload). outlines_now: read the
+        outlines before returning (_learn_objects)."""
         conn = self.ready(host)
         filename = remote_name(name or os.path.basename(path))
         data = self._data(conn)
@@ -195,7 +199,7 @@ class JobsMixin:
         self._forget_pending(host, filename)   # a waiting bridge print of that name would start this file instead
         with plate_source(path, plate_index) as (source, size, _):
             self._upload(conn, filename, source, size, progress, cancelled, keep)
-        self._learn_objects(host, path, plate_index, filename)
+        self._learn_objects(host, path, plate_index, filename, outlines_now)
         return filename, size
 
     def print_job(self, host, path, plate_index=1, name="", tray_ids=(), filaments=(), task=None, progress=None,
@@ -284,7 +288,7 @@ class JobsMixin:
                 raise bridge.Refused(409, tr("the printer is %s; nothing was sent") % tr(data["state"]))
             if data["state"] in ("printing", "paused") and data.get("filename") == name:
                 raise bridge.Refused(409, tr("%s is the file being printed; nothing was sent") % name)
-            name, size = self._send(target.host, path, filename, plate_index, keep=not start)
+            name, size = self._send(target.host, path, filename, plate_index, keep=not start, outlines_now=True)
         except kobra.KobraError as e:
             raise bridge.Refused(502, str(e)) from None
         if not start:

@@ -482,5 +482,8 @@ class _Handler(http.server.BaseHTTPRequestHandler):
             result = owner.on_upload(path, os.path.basename(filename.replace("\\", "/")),
                                      int(plate) if plate else 1, start)
         finally:
-            os.remove(path)
+            try:
+                os.remove(path)
+            except OSError as e:   # the file is on the printer: a leftover .part never fails it (start() sweeps it)
+                owner.log("kobracontrol: upload bridge could not remove %s: %s" % (os.path.basename(path), e))
         return {"done": True, "files": {"local": {"name": result["name"], "origin": "local"}}, **result}

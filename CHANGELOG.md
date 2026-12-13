@@ -11,6 +11,10 @@ All notable changes are listed here, in the [Keep a Changelog](https://keepachan
 - A printer reached by name accepts the camera URL it announces on its own IP. A stream the printer announces on any other host is still not opened.
 - **Web access** (Settings > Web access, off by default). Open the Kobra Control page in a browser on this computer, your network or a VPN such as Tailscale while OrcaSlicer runs, and sign in with an access token shown once in Settings. The browser sees the printer and uses its controls; Settings and accounts stay in OrcaSlicer. GitHub #206, thanks @tamquy9999.
 
+### Fixed
+
+- Windows: Print and Send through the upload bridge no longer reports "upload failed" for a file that reached the printer. The object outlines for Skip objects are read before the bridge removes its temporary file, and a temporary file that can't be removed is only logged.
+
 ### Security
 
 - The camera's ffmpeg may open only the stream's own protocols (`-protocol_whitelist`), so a redirect or a playlist can't make it read a local file.
