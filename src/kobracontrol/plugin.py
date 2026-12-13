@@ -1950,15 +1950,19 @@ def guide_before():
     def ask(host):
         grant_on_ui_thread(service(), host, user=True)
 
+    chosen = {}   # the connection step's choice: LAN opens no sign-in page (KBR-010)
+
     def cloud_on(args):   # OrcaSlicer asks about Anycubic's hosts here, as when Settings turn the cloud on
         values = args.get("values") if isinstance(args.get("values"), dict) else {}
+        chosen["how"] = values.get("how")
         if values.get("how") == guide.CLOUD:
             get_store().update({"cloud_enabled": True})
             sync_cloud(service(), ask=True)
     def sign_in_page(args):   # review r5: the browser only starts from the UI thread; guide.sign_in then says it is open
         args.pop("sign_in_page", None)   # only ever this hook's answer, never the page's
         values = args.get("values") if isinstance(args.get("values"), dict) else {}
-        if str(values.get("token") or "").strip() or not get_store().effective()["cloud_enabled"]:
+        if str(values.get("token") or "").strip() or not get_store().effective()["cloud_enabled"] \
+                or chosen.get("how") == guide.LAN:
             return
         try:
             svc = service()

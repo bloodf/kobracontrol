@@ -264,6 +264,21 @@ class Guide(Base):
             self.assertNotIn("sign_in_page", later)
         svc.cmd_cloud_open_sign_in.assert_called_once_with()
 
+    def test_lan_chosen_opens_no_sign_in_page(self):
+        """KBR-010: with LAN chosen in the connection step, the account step's hook opens no browser although the
+        cloud is on from before."""
+        self.register()
+        plugin.get_store().update({"cloud_enabled": True})
+        svc = mock.Mock()
+        svc.cmd_cloud_state.return_value = {"signed_in": False, "slicer_log": False}
+        with mock.patch.object(plugin, "service", return_value=svc):
+            before = plugin.make_guide().before
+            before["save_connection"]({"values": {"how": "lan"}})
+            args = {"values": {"token": ""}}
+            before["sign_in"](args)
+        self.assertNotIn("sign_in_page", args)
+        svc.cmd_cloud_open_sign_in.assert_not_called()
+
     def test_nothing_found_says_so(self):
         self.register()
         with mock.patch.object(plugin.locate, "search", return_value=[]):

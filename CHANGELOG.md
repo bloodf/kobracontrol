@@ -17,6 +17,7 @@ All notable changes are listed here, in the [Keep a Changelog](https://keepachan
 - Settings > Upload bridge in the Kobra Control tab no longer shows an empty API key after the Device tab or a web access browser loads.
 - Web access: two browsers signed in at the same time no longer turn each other's camera off and on every few seconds. Each browser page keeps its own claim on the camera and on printer updates.
 - A Kobra 3 or S1 that is slow to answer (still starting up, or a weak network) is no longer reported as "another app holds the printer". Only a refused login counts toward that message; other failures keep retrying on their own.
+- Setup guide: choosing Local network no longer gets stuck on the Anycubic account step when Anycubic Cloud was turned on before, and no longer opens Anycubic's sign-in page in your browser.
 
 ### Security
 
