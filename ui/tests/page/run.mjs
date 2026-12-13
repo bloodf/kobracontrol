@@ -34,6 +34,11 @@ const REMOTE = JSON.parse(execFileSync('python3', ['-c', PY_WEB + `cfg = {"type"
     "vibration_compensation": True, "spoolman_url": "http://box:7912", "spoolman_auto": True, "spoolman_report_usage": True, "printers": []},
   "certificate": {"found": True, "source": "bundled"}, "spooler": {"installed": True, "url": "https://example.org/spooler"}, "located": None}
 print(json.dumps({"role": webaccess.role(), "config": webaccess.outbound(cfg)}))`], { cwd: repo, encoding: 'utf8' }));
+// KBR-008: the print window's options over Anycubic Cloud, as the plugin's print_features gives them (all unsupported):
+// the Files tab must send the same, never a default the window would lock.
+const CLOUD_OPTIONS = JSON.parse(execFileSync('python3', ['-c', 'import sys, json; sys.path[:0] = ["src/kobracontrol", "tests"]; import fake_orca; fake_orca.install_orca(); '
+  + 'import plugin, printsetup; f = plugin.print_features("cloud:42", {"features": {}}); print(json.dumps({k: f[printsetup.FEATURES[k]] for k in printsetup.OPTIONS}))'],
+  { cwd: repo, encoding: 'utf8' }));
 const refusedByServer = sent => JSON.parse(execFileSync('python3', ['-c', PY_WEB + 'print(json.dumps([m for m in json.load(sys.stdin) if not webaccess.allowed(m)]))'],
   { cwd: repo, encoding: 'utf8', input: JSON.stringify(sent) }));
 
@@ -3476,8 +3481,11 @@ test('anycubic cloud: Files lists the cloud storage, prints without options, no 
   await reply(last('cmd', 'file_details'), {name: 'cover.gcode', thumbnail: null});
   await until(() => byTest('print-start'), 'print button');
   assert(byTest('print-options').disabled && text(byTest('options-cloud')) === 'Not available over Anycubic Cloud', 'print options off: the cloud order takes none');
+  eq(qa('[data-test="print-options"] [data-opt] input').filter(i => i.checked).map(i => i.closest('[data-opt]').dataset.opt), [], 'the switches show off: none applies');
   await click(byTest('print-start')); await yes();
   eq(cmds('file_print').map(m => m.args.name), ['cover.gcode'], 'printed by name');
+  const opts = ${JSON.stringify(CLOUD_OPTIONS)};
+  eq(Object.fromEntries(Object.keys(opts).map(k => [k, last('cmd', 'file_print').args[k]])), opts, 'every option off, as the print window has them over the cloud (print_features)');
   await reply(last('cmd', 'file_print'), {started: 'cover.gcode'});
   await click(q('[data-test="files-lists"] [data-list="usb"]'));
   await until(() => cmds('files').length === 2, 'the USB stick asked');

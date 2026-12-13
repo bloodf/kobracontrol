@@ -247,6 +247,8 @@ class FilesMixin:
         if any(t >= 0 for t in chosen):
             mapping, _ = printsetup.chosen_mapping(chosen, list(filaments or []), view["slots"], view["mode"])
         uploaded = getattr(printer, "uploaded", None)   # Anycubic Cloud's temporary upload: not in the storage list
+        if uploaded is not None:   # Anycubic Cloud: these two are unverified there and never go (cloud.task_settings)
+            auto_leveling = vibration_compensation = False
         cloud = uploaded is not None and where.get("place", "cloud") == "cloud"
         listed = [{"filename": name}] if pending and cloud and uploaded(name) else printer.list_files(**where)
         payload = print_payload(listed, name, mapping, auto_leveling, vibration_compensation,
