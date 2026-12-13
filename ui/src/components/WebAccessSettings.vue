@@ -12,7 +12,7 @@ import * as bridge from '../core/bridge';
 import { ask } from '../core/dialog';
 import { message } from '../core/tracker';
 import { tracker } from '../app/store';
-import { config, form } from '../app/settings';
+import { bad, config, form } from '../app/settings';
 import { t } from '../core/i18n';
 
 // Web access (src/kobracontrol/webaccess.py): this page in a browser on this computer, the LAN or a VPN, while OrcaSlicer
@@ -74,14 +74,14 @@ async function copyToken(): Promise<void> {
       <Select v-model="bindMode" input-id="c-web-bind" :options="bindOptions" option-label="label" option-value="value" size="small" :disabled="deviceTab" data-test="web-bind" />
     </OuiFormRow>
     <OuiFormRow v-if="bindMode === 'one'" :label="t('web.bindAddress')" for="c-web-addr" :hint="t('web.bindAddressHint')">
-      <InputText id="c-web-addr" v-model="form.webBind" class="oui-mono" placeholder="100.64.0.1" autocomplete="off" :spellcheck="false" :disabled="deviceTab" data-test="web-bind-address" />
+      <InputText id="c-web-addr" v-model="form.webBind" :invalid="bad('web_bind')" class="oui-mono" placeholder="100.64.0.1" autocomplete="off" :spellcheck="false" :disabled="deviceTab" data-test="web-bind-address" />
     </OuiFormRow>
     <p v-if="exposed" class="oui-meta kc-pad web-warn" role="note" data-test="web-warning">{{ t('web.warning') }}</p>
     <OuiFormRow :label="t('bridge.port')" for="c-web-port" :hint="t('bridge.portHint')">
-      <InputNumber v-model="form.webPort" input-id="c-web-port" :min="1024" :max="65535" :use-grouping="false" :allow-empty="false" size="small" :disabled="deviceTab" data-test="web-port" />
+      <InputNumber v-model="form.webPort" :invalid="bad('web_port')" input-id="c-web-port" :min="1024" :max="65535" :use-grouping="false" :allow-empty="false" size="small" :disabled="deviceTab" data-test="web-port" />
     </OuiFormRow>
     <OuiFormRow :label="t('web.hosts')" for="c-web-hosts" :hint="t('web.hostsHint')">
-      <InputText id="c-web-hosts" v-model="form.webHosts" class="oui-mono" placeholder="my-pc.tail1234.ts.net" autocomplete="off" :spellcheck="false" :disabled="deviceTab" data-test="web-hosts" />
+      <InputText id="c-web-hosts" v-model="form.webHosts" :invalid="bad('web_hosts')" class="oui-mono" placeholder="my-pc.tail1234.ts.net" autocomplete="off" :spellcheck="false" :disabled="deviceTab" data-test="web-hosts" />
     </OuiFormRow>
     <p v-if="deviceTab" class="oui-meta kc-pad">{{ t('devicetab.tabOnly') }}</p>
     <OuiFormRow :label="t('bridge.state')">

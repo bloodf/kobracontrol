@@ -471,6 +471,7 @@ export const zhCN: Record<MessageKey, string> = {
   'settings.saving': "正在保存…",
   'settings.savedBut': "设置已保存，但打印机未连接：{error}",
   'settings.notSaved': "设置未保存：{error}",
+  'settings.invalid': "请检查{fields}",
   'conn.title': "连接",
   'conn.host': "打印机地址",
   'conn.hostPh': "留空 = 自动查找",

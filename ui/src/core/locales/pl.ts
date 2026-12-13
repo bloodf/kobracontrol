@@ -502,6 +502,7 @@ export const pl: Record<PolishKey, string> = {
   'settings.saving': 'Zapisywanie…',
   'settings.savedBut': 'Zapisano ustawienia, ale drukarka się nie połączyła: {error}',
   'settings.notSaved': 'Nie zapisano ustawień: {error}',
+  'settings.invalid': "sprawdź: {fields}",
   'conn.title': 'Połączenie',
   'conn.host': 'Adres drukarki',
   'conn.hostPh': 'Puste = wykrywany automatycznie',

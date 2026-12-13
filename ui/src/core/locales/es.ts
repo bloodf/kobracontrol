@@ -494,6 +494,7 @@ export const es: Record<MessageKey, string> = {
   'settings.saving': "Guardando…",
   'settings.savedBut': "Ajustes guardados, pero la impresora no se conectó: {error}",
   'settings.notSaved': "Los ajustes no se guardaron: {error}",
+  'settings.invalid': "revisa {fields}",
   'conn.title': "Conexión",
   'conn.host': "Dirección de la impresora",
   'conn.hostPh': "En blanco = se busca sola",

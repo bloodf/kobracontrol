@@ -2711,6 +2711,32 @@ test('settings: a failed save keeps the typed values and says why', `
   eq(q('#c-host').value, '10.0.0.9', 'typed values stay');
 `);
 
+test('settings: a refused setting is named by its label in the page language and its field is marked (KBR-028)', `
+  await ready(VIEW());
+  await tab('settings');
+  await type(q('#c-cam-url'), 'ftp://x');
+  await click(byTest('save'));
+  eq(last('save_settings').settings, {camera_url: 'ftp://x'}, 'sent');
+  await fail(last('save_settings'), 'not a valid setting: camera_url; nothing was saved', {invalid: ['camera_url']});
+  assert(alerts().includes('weren’t saved: check Camera stream URL'), 'the field by its label, never the key: ' + alerts());
+  assert(!alerts().includes('camera_url'), 'no internal name');
+  eq(q('#c-cam-url').getAttribute('aria-invalid'), 'true', 'the field is marked');
+  assert(q('#c-cam-url').classList.contains('p-invalid'), 'visibly');
+  eq(q('#c-host').getAttribute('aria-invalid'), null, 'only that one');
+  await type(q('#c-cam-url'), 'http://cam/s');
+  await click(byTest('save'));
+  await reply(last('save_settings'), {});
+  eq(q('#c-cam-url').getAttribute('aria-invalid'), null, 'a save that goes through clears the mark');
+`);
+test('settings (de): a refused setting is named in German', `
+  await ready(VIEW());
+  await tab('settings');
+  await type(q('#c-host'), '10.0.0.9');
+  await click(byTest('save'));
+  await fail(last('save_settings'), 'x', {invalid: ['host', 'web_port']});
+  const want = ${JSON.stringify([de['settings.notSaved'].replace('{error}', de['settings.invalid'].split('{fields}')[0]), de['conn.host'], de['web.port']])};
+  assert(want.every(w => alerts().includes(w)) && !/host|web_port/.test(alerts()), 'want ' + want.join(' … ') + ' in ' + alerts());
+`, { lang: 'de' });
 test('settings: a save that could not connect says so', `
   await ready(VIEW());
   await tab('settings');

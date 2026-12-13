@@ -471,6 +471,7 @@ export const de: Record<MessageKey, string> = {
   'settings.saving': "Wird gespeichert…",
   'settings.savedBut': "Einstellungen gespeichert, aber der Drucker hat sich nicht verbunden: {error}",
   'settings.notSaved': "Die Einstellungen wurden nicht gespeichert: {error}",
+  'settings.invalid': "prüfen Sie {fields}",
   'conn.title': "Verbindung",
   'conn.host': "Druckeradresse",
   'conn.hostPh': "Leer = automatisch suchen",

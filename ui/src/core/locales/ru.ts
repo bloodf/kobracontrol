@@ -502,6 +502,7 @@ export const ru: Record<RussianKey, string> = {
   'settings.saving': 'Сохранение…',
   'settings.savedBut': 'Настройки сохранены, но принтер не подключился: {error}',
   'settings.notSaved': 'Настройки не сохранены: {error}',
+  'settings.invalid': "проверьте: {fields}",
   'conn.title': 'Подключение',
   'conn.host': 'Адрес принтера',
   'conn.hostPh': 'Пусто = найти автоматически',
