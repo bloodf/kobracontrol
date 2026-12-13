@@ -14,6 +14,8 @@ All notable changes are listed here, in the [Keep a Changelog](https://keepachan
 ### Fixed
 
 - A page request whose answer never comes (a laptop that slept, a dropped connection over web access) now gives up after a minute and says so, instead of waiting for ever: Connecting shows its Retry again, and saving settings, a slot's preset change, the skip list, the Files list, the web access token and the cloud camera stop waiting. Commands keep their own timeouts.
+- Web access: the Stock tab's Link works when Spoolman is set (it was always off with "No Spoolman address"); the browser is told only that an address is set, never the address.
+- Web access: controls that stay in OrcaSlicer are left out or off with one reason ("Open Kobra Control in OrcaSlicer for this") instead of failing after the click: Rename, Print Assist, a slot's preset Change, the cloud camera, Edit layout, the first-run search, printer choice and certificate, and the links to Settings. The page reads which messages are allowed from the web access server itself, so the two can't disagree.
 
 ### Security
 

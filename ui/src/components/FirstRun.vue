@@ -8,6 +8,7 @@ import CertFinder from './CertFinder.vue';
 import { s, openSettings, searchAgain, choosePrinter, tracker } from '../app/store';
 import { config, form, save, saving } from '../app/settings';
 import { t } from '../core/i18n';
+import { allowed, remote } from '../core/host';
 import art from '../assets/kobra-connect.webp';
 
 // First-run states: each is one clear task with its recovery. A printer found on the network is offered, never used by
@@ -16,6 +17,9 @@ import art from '../assets/kobra-connect.webp';
 const different = computed(() => s.candidates.some(c => c.different));
 const title = computed(() => (different.value ? t('fr.pick.different') : s.candidates.length > 1 ? t('fr.pick.title') : s.candidates.length ? t('fr.pick.one') : t('fr.target.title')));
 const address = ref('');
+// Over web access the printer is chosen in OrcaSlicer: the card says so instead of offering what the server refuses.
+const canCert = allowed('cmd', 'find_certificate'), canSave = allowed('save_settings'), canSearch = allowed('cmd', 'search_printer'),
+  canChoose = allowed('cmd', 'choose_printer') && allowed('allow_hosts');
 async function connect() {
   const host = address.value.trim();
   if (!host || !config.value || saving.value) return;
@@ -28,7 +32,8 @@ async function connect() {
   <OuiPanel v-if="s.phase === 'noCertificate'" class="kc-first" flush :aria-label="t('fr.cert.title')" data-test="first-run-cert">
     <!-- wrapped: OuiEmpty fills its parent's height (min-height: 100%), which would push the form out of the panel -->
     <div><OuiEmpty :image="art" :title="t('fr.cert.title')">{{ t('fr.cert.body') }}</OuiEmpty></div>
-    <div class="kc-first-form"><CertFinder id-prefix="fr" /></div>
+    <div v-if="canCert" class="kc-first-form"><CertFinder id-prefix="fr" /></div>
+    <p v-else class="oui-meta kc-first-form" data-test="web-in-orca">{{ t('web.inOrca') }}</p>
   </OuiPanel>
 
   <OuiPanel v-else-if="s.phase === 'noTarget'" class="kc-first" flush :aria-label="title" data-test="first-run-target">
@@ -39,21 +44,23 @@ async function connect() {
         <li v-for="c in s.candidates" :key="c.ip">
           <OuiIcon :icon="printer" :size="16" tile tone="cobalt" />
           <span class="kc-pick-id"><span class="oui-strong">{{ c.name || t('app.printer') }}</span><span class="oui-meta">{{ [c.model, c.ip].filter(Boolean).join(' · ') }}</span></span>
-          <Button size="small" :label="c.needs_allow ? t('fr.pick.allow') : t('fr.pick.use')" :loading="tracker.isBusy('choose')" :data-pick-ip="c.ip" @click="choosePrinter(c)" />
+          <Button v-if="canChoose" size="small" :label="c.needs_allow ? t('fr.pick.allow') : t('fr.pick.use')" :loading="tracker.isBusy('choose')" :data-pick-ip="c.ip" @click="choosePrinter(c)" />
         </li>
       </ul>
+      <p v-if="!canChoose" class="oui-meta kc-first-form" data-test="web-in-orca">{{ t('web.inOrca') }}</p>
       <div class="oui-row kc-first-more">
-        <Button severity="secondary" text size="small" :label="t('settings.searchAgain')" :loading="tracker.isBusy('search')" data-test="search-again" @click="searchAgain()"><template #icon><OuiIcon :icon="refresh" :size="14" /></template></Button>
-        <Button severity="secondary" text size="small" :label="t('banner.connSettings')" @click="openSettings('conn-h')"><template #icon><OuiIcon :icon="settings" :size="14" /></template></Button>
+        <Button v-if="canSearch" severity="secondary" text size="small" :label="t('settings.searchAgain')" :loading="tracker.isBusy('search')" data-test="search-again" @click="searchAgain()"><template #icon><OuiIcon :icon="refresh" :size="14" /></template></Button>
+        <Button v-if="!remote" severity="secondary" text size="small" :label="t('banner.connSettings')" @click="openSettings('conn-h')"><template #icon><OuiIcon :icon="settings" :size="14" /></template></Button>
       </div>
     </template>
     <template v-else>
       <div><OuiEmpty :image="art" :title="title">{{ t('fr.target.body') }}</OuiEmpty></div>
-      <form class="kc-first-form kc-first-address" @submit.prevent="connect">
+      <p v-if="!canSave" class="oui-meta kc-first-form" data-test="web-in-orca">{{ t('web.inOrca') }}</p>
+      <form v-else class="kc-first-form kc-first-address" @submit.prevent="connect">
         <label class="oui-sr" for="fr-host">{{ t('conn.host') }}</label>
         <InputText id="fr-host" v-model="address" :placeholder="t('conn.host')" autocomplete="off" autocorrect="off" autocapitalize="off" :spellcheck="false" data-test="fr-host" />
         <Button type="submit" :label="t('fr.target.connect')" :disabled="!address.trim() || !config" :loading="saving" data-test="fr-connect"><template #icon><OuiIcon :icon="linkIcon" :size="14" /></template></Button>
-        <Button severity="secondary" :label="t('settings.searchAgain')" :loading="tracker.isBusy('search')" data-test="search-again" @click="searchAgain()"><template #icon><OuiIcon :icon="refresh" :size="14" /></template></Button>
+        <Button v-if="canSearch" severity="secondary" :label="t('settings.searchAgain')" :loading="tracker.isBusy('search')" data-test="search-again" @click="searchAgain()"><template #icon><OuiIcon :icon="refresh" :size="14" /></template></Button>
       </form>
       <!-- What the search said, word for word: for the odd case (a preset pointing at another device), not for every first run. -->
       <OuiDisclosure v-if="s.error" class="kc-first-why" :title="t('alert.more')"><p class="oui-meta" data-test="fr-target-why">{{ s.error }}</p></OuiDisclosure>

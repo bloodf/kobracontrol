@@ -807,6 +807,7 @@ export const pl: Record<PolishKey, string> = {
   'web.signedOut.title': "Wylogowano",
   'web.signedOut.body': "Sesja tej przeglądarki się zakończyła (wylogowanie, nowy token dostępu lub ponowne uruchomienie OrcaSlicer). Zaloguj się ponownie tokenem dostępu.",
   'web.note': "Kobra Control w przeglądarce. Ustawienia i wybór drukarki zostają w OrcaSlicer.",
+  'web.inOrca': "Do tego otwórz Kobra Control w OrcaSlicer.",
   'bridge.newKeyDone': 'Utworzono nowy klucz API; stary już nie działa. Wklej nowy w OrcaSlicer.',
   'bridge.newKeyFailed': 'Brak nowego klucza: {error}',
   'bridge.steps': 'Konfiguracja OrcaSlicer',

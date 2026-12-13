@@ -766,6 +766,7 @@ export const de: Record<MessageKey, string> = {
   'web.signedOut.title': "Abgemeldet",
   'web.signedOut.body': "Die Sitzung dieses Browsers ist beendet (abgemeldet, neues Zugangstoken oder OrcaSlicer neu gestartet). Melde dich mit dem Zugangstoken erneut an.",
   'web.note': "Kobra Control im Webbrowser. Einstellungen und die Druckerwahl bleiben in OrcaSlicer.",
+  'web.inOrca': "Öffnen Sie dafür Kobra Control in OrcaSlicer.",
   'bridge.newKeyDone': "Neuer API-Schlüssel erstellt; der alte gilt nicht mehr. Fügen Sie den neuen in OrcaSlicer ein.",
   'bridge.newKeyFailed': "Kein neuer Schlüssel: {error}",
   'bridge.steps': "OrcaSlicer einrichten",

@@ -376,7 +376,7 @@ def page_html(language="auto", mode="app", data=None, ui=True, remote=False):
     boot = {"version": VERSION, "lang": _host_language(ui),
             "pref": language if language in settings.UI_LANGUAGES else "auto", "mode": mode, "data": data}
     if remote:   # web access (webaccess.py): the page hides Settings and the printer switch
-        boot["remote"] = True
+        boot["remote"], boot["role"] = True, webaccess.role()
     html = _asset("app.html").replace("__BOOT__", json_for_html(boot), 1)
     size = len(html.encode("utf-8"))
     if mode == "print" and size > WEBVIEW_PAGE_LIMIT and data.get("job", {}).get("thumbnail"):

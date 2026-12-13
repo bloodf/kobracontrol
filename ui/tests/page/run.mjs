@@ -25,6 +25,18 @@ async function pageWithIcons() {
     { cwd: repo, encoding: 'utf8', maxBuffer: 64 << 20 });
 }
 
+// Web access (KBR-033): the remote role as the server has it (webaccess.role, a config cut by webaccess.outbound), and
+// its own check of what a remote page sent. A scenario with { remote: true } runs with that boot data, and fails when
+// the page sent anything allowed() refuses: the page's gate and the server's table can't drift.
+const PY_WEB = 'import sys, json; sys.path.insert(0, "src/kobracontrol"); import webaccess; ';
+const REMOTE = JSON.parse(execFileSync('python3', ['-c', PY_WEB + `cfg = {"type": "config", "version": "0.1.0", "limits": {"nozzle_max": 300, "bed_max": 100},
+  "settings": {"host": "192.168.1.50", "printer_name": "Bench Kobra", "ui_language": "auto", "camera_enabled": False, "auto_leveling": True,
+    "vibration_compensation": True, "spoolman_url": "http://box:7912", "spoolman_auto": True, "spoolman_report_usage": True, "printers": []},
+  "certificate": {"found": True, "source": "bundled"}, "spooler": {"installed": True, "url": "https://example.org/spooler"}, "located": None}
+print(json.dumps({"role": webaccess.role(), "config": webaccess.outbound(cfg)}))`], { cwd: repo, encoding: 'utf8' }));
+const refusedByServer = sent => JSON.parse(execFileSync('python3', ['-c', PY_WEB + 'print(json.dumps([m for m in json.load(sys.stdin) if not webaccess.allowed(m)]))'],
+  { cwd: repo, encoding: 'utf8', input: JSON.stringify(sent) }));
+
 const PRELUDE = `
 const DRY0 = {status: 0, target_temp: 0, duration: 0, remain_time: 0, humidity: null, current_temp: null};
 const slot = (g, box, i, o) => ({global_index: g, box_id: box, box_pos: box < 0 ? 0 : box + 1, index: i, status: 5, type: 'PLA', color: [229, 72, 77], rfid: null, sku: null,
@@ -4381,6 +4393,94 @@ test('a hidden page lets go of its lease at once and takes it again when shown',
   eq(sent().filter(m => m.type === 'lease').length, n + 1, 'shown again: taken at once');
 `);
 
+// ------------------------------------------------------------------ web access: the remote role (KBR-005, KBR-006, KBR-033)
+// { remote: true }: the boot data and config a web access browser gets (webaccess.role, webaccess.outbound); the runner
+// fails a scenario whose page sent anything webaccess.allowed() refuses.
+test('web access: the Stock tab links spools when Spoolman is set, and its address never reaches the page', `
+  await connect();
+  await post(RCONFIG());
+  await post({type: 'status', data: VIEW()});
+  assert(RCONFIG().spoolman_set === true && !JSON.stringify(RCONFIG()).includes('box:7912'), 'whether, never where');
+  await reply(last('cmd', 'stock'), STOCK());
+  await reply(last('cmd', 'spools'), {spools: ROWS, bindings: {}});
+  await tab('stock');
+  await until(() => q('[data-stock="7"]'), 'the stock list');
+  assert(!q('[data-stock="7"]').disabled, 'Link is on');
+  assert(!text(q('[data-view="stock"]')).includes('No Spoolman address'), 'and nothing says Spoolman is missing: ' + text(q('[data-view="stock"]')));
+  await click(q('[data-stock="7"]'));
+  eq(cmds('stock_assign').map(m => m.args.spool_id), [7], 'linked');
+  await reply(last('cmd', 'stock_assign'), {});
+`, { remote: true });
+
+test('web access: without a Spoolman address the Stock tab says so', `
+  await connect();
+  await post(RCONFIG({spoolman_set: false}));
+  await post({type: 'status', data: VIEW()});
+  await reply(last('cmd', 'stock'), STOCK());
+  await tab('stock');
+  await until(() => q('[data-stock="7"]'), 'the stock list');
+  assert(q('[data-stock="7"]').disabled, 'Link is off');
+  assert(text(q('[data-view="stock"]')).includes('No Spoolman address'), 'and says why');
+  assert(!qa('[data-view="stock"] button').some(b => text(b) === 'Open settings'), 'with no way to a Settings tab this page has not got');
+`, { remote: true });
+
+test('web access: what stays in OrcaSlicer is hidden, or off with one reason', `
+  const WHY = 'Open Kobra Control in OrcaSlicer for this.';
+  await connect();
+  await post(RCONFIG());
+  await post({type: 'status', data: VIEW({assist: ASSIST})});
+  assert(!q('[data-tab="settings"]'), 'no Settings tab');
+  assert(!byTest('rename'), 'no Rename');
+  const sw = qa('[data-assist]');
+  assert(sw.length && sw.every(e => q('input', e).disabled && e.title === WHY), 'Print Assist shows the printer’s values, off, saying why: ' + sw.map(e => e.title).join('|'));
+  assert(!visible(byTest('dash-edit')) && !qa('.oui-dash-bar').some(visible), 'no Edit layout: the layout is OrcaSlicer’s');
+  eq(byTest('sync-project').title, WHY, 'Sync to project says why it is off');
+  assert(byTest('sync-project').disabled, 'and is off');
+  await until(() => last('preset_matches'), 'the slot presets are read');
+  const c = [{name: 'Generic PLA', score: 25, reasons: [['material', 'PLA']]}, {name: 'Polymaker PLA', score: 20, reasons: [['material', 'PLA']]}];
+  await reply(last('preset_matches'), {matches: [{slot: 2, name: 'Generic PLA', source: 'generic', score: 25, reasons: c[0].reasons, confident: true, candidates: c, remembered_key: ''}]});
+  await until(() => q('[data-match="2"] .oui-match-trigger'), 'slot 3 shows its preset');
+  assert(q('[data-match="2"] .oui-match-trigger').disabled, 'with no Change: preset_pick stays in OrcaSlicer');
+  await post({type: 'status', data: VIEW({transport: 'cloud'})});
+  await until(() => byTest('cam-remote'), 'the cloud camera says it is OrcaSlicer’s');
+  assert(text(byTest('cam-remote')).includes(WHY) && !q('[data-test="camera"]', q('.cam-card')), 'instead of a Turn on the server refuses');
+  for (const name of ['stock', 'files', 'dash']) await tab(name);
+`, { remote: true });
+
+test('web access: the first-run cards leave choosing the printer and the certificate to OrcaSlicer', `
+  await until(() => last('hello'), 'hello sent');
+  await post(RCONFIG());
+  await fail(last('hello'), 'Found a printer at 10.0.0.41.', {no_target: true, candidates: [{ip: '10.0.0.41', name: 'Kobra', model: 'Kobra X'}]});
+  await until(() => byTest('first-run-target'), 'the printer offered');
+  assert(!q('[data-pick-ip]') && !byTest('search-again'), 'no Use and no Search again');
+  assert(text(byTest('web-in-orca')).includes('Open Kobra Control in OrcaSlicer'), 'says where instead');
+  assert(!qa('button').some(b => text(b) === 'Connection settings'), 'and no way to Settings');
+  await post({type: 'selection_changed'});
+  await fail(last('hello'), 'No certificate', {no_certificate: true});
+  await until(() => byTest('first-run-cert'), 'the certificate card');
+  assert(!q('input', byTest('first-run-cert')) && text(byTest('web-in-orca')).includes('OrcaSlicer'), 'no certificate search here');
+`, { remote: true });
+
+test('web access: every control on every tab sends only what web access allows', `
+  await connect();
+  await post(RCONFIG());
+  await post({type: 'status', data: PRINTING({assist: ASSIST})});
+  await reply(last('cmd', 'stock'), STOCK());
+  await reply(last('cmd', 'spools'), {spools: ROWS, bindings: {}});
+  const skip = b => b.dataset.test === 'web-sign-out' || !visible(b) || b.disabled;
+  for (const name of ['dash', 'stock', 'files']) {
+    await tab(name);
+    if (name === 'files') await reply(last('cmd', 'files'), {files: [{name: 'benchy.gcode', size: 1, timestamp: 1700000000}]});
+    for (const b of qa('[data-view="' + name + '"] button')) {
+      if (!b.isConnected || skip(b)) continue;
+      b.click(); await settle();
+      if (dialogOpen()) await no();
+      document.activeElement?.dispatchEvent(new KeyboardEvent('keydown', {key: 'Escape', bubbles: true})); await settle();
+    }
+  }
+  assert(sent().filter(m => m.type === 'cmd').length > 3, 'the controls were used: ' + sent().filter(m => m.type === 'cmd').map(m => m.cmd).join(','));
+`, { remote: true });
+
 // ------------------------------------------------------------------ runner
 const workers = poolSize();   // WORKERS, default 2, 1..4: pages of one browser
 const filter = process.argv[2];
@@ -4394,7 +4494,7 @@ try {
   await Promise.all(Array.from({ length: Math.min(workers, chosen.length) }, async (_, worker) => {
     for (let k = worker; k < chosen.length; k += workers) {
       const sc = chosen[k];
-      const boot = { version: 'test', lang: sc.lang ?? 'en', pref: sc.pref ?? 'auto', ...(sc.boot ?? {}) };
+      const boot = { version: 'test', lang: sc.lang ?? 'en', pref: sc.pref ?? 'auto', ...(sc.remote ? { remote: true, role: REMOTE.role } : {}), ...(sc.boot ?? {}) };
       const file = join(dir, `p${k}.html`);
       await writeFile(file, preparePage(page, boot));
       const p = await browser.newPage();
@@ -4409,17 +4509,21 @@ try {
         // A scenario may return { carry }; its `after` runs on the same page loaded again (what the plugin stored, CARRY).
         const body = (code, carry) => `(async () => { ${HELPERS} ${PRELUDE}
           const CARRY = ${JSON.stringify(carry ?? null)};
+          const RCONFIG = extra => ({...${JSON.stringify(REMOTE.config)}, ...extra});
           await until(() => document.querySelector('#app > *'), 'app mounted');
           const __r = await (async () => { ${code} })();
           await settle();
-          return { carry: __r && __r.carry, violations: __t.violations, rejections: __t.rejections, errors: __t.errors };
+          return { carry: __r && __r.carry, violations: __t.violations, rejections: __t.rejections, errors: __t.errors, sent: __t.sent };
         })()`;
         let probe = await p.evaluate(body(sc.body));
-        if (probe.violations.length || probe.rejections.length || probe.errors.length) throw new Error('page problems: ' + JSON.stringify(probe));
+        const { sent: _sent, ...problems } = probe;
+        if (probe.violations.length || probe.rejections.length || probe.errors.length) throw new Error('page problems: ' + JSON.stringify(problems));
+        const refused = sc.remote ? refusedByServer(probe.sent) : [];
+        if (refused.length) throw new Error('sent what web access refuses: ' + JSON.stringify(refused));
         if (sc.after) {
           await p.goto(pathToFileURL(file).href);
           probe = await p.evaluate(body(sc.after, probe.carry));
-          if (probe.violations.length || probe.rejections.length || probe.errors.length) throw new Error('page problems after reload: ' + JSON.stringify(probe));
+          if (probe.violations.length || probe.rejections.length || probe.errors.length) throw new Error('page problems after reload: ' + JSON.stringify({ ...probe, sent: undefined }));
         }
         results.push({ name: sc.name, ok: true, ms: Date.now() - started });
         console.log(`ok   ${sc.name}`);

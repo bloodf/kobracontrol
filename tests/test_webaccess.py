@@ -376,6 +376,25 @@ class Role(unittest.TestCase):
         self.assertFalse(out["settings"]["console_enabled"])
         self.assertTrue(out["remote"])
         self.assertEqual(out["certificate"], {"found": True})
+        self.assertIs(out["spoolman_set"], True)   # KBR-005: the Stock tab's Link works; the address stays out
+
+    def test_remote_config_says_whether_spoolman_is_set(self):
+        base = {"type": "config", "settings": {**settings.DEFAULTS, "spoolman_url": ""}}
+        self.assertIs(webaccess.outbound(base)["spoolman_set"], False)
+        self.assertIs(webaccess.outbound({**base, "located": {"spoolman_url": "http://spooler:7912"}})["spoolman_set"], True)
+        self.assertIs(webaccess.outbound({**base, "settings": {"spoolman_url": "http://s:7912"}})["spoolman_set"], True)
+
+    def test_role_is_the_allowed_table(self):
+        """KBR-006: the page's remote gate reads this (boot data), so it can't drift from allowed()."""
+        role = webaccess.role()
+        self.assertEqual(set(role["kinds"]), set(webaccess.KINDS))
+        self.assertEqual(set(role["commands"]), set(webaccess.COMMANDS))
+        for kind in role["kinds"]:
+            if kind != "cmd":
+                self.assertTrue(webaccess.allowed({"type": kind}), kind)
+        for cmd in role["commands"]:
+            self.assertTrue(webaccess.allowed({"type": "cmd", "cmd": cmd}), cmd)
+        json.dumps(role)
 
     def test_outbound_passes_only_status_like_messages(self):
         for kind in ("status", "offline", "frame", "video", "camera_error", "notice", "selection_changed", "printers_changed"):
@@ -453,6 +472,7 @@ class Plugin(test_plugin.Base):
         status, data, _ = self.c.request("GET", "/", headers={"Origin": None})
         self.assertEqual(status, 200)
         self.assertIn(b'"remote": true', data.replace(b'"remote":true', b'"remote": true'))
+        self.assertIn(b'"commands": [', data.replace(b'"commands":[', b'"commands": ['))   # the role table for the page's gate
         self.send({"type": "hello", "id": 1})
         self.assertEqual(self.reply(1)["result"]["address"], "127.0.0.1")
         configs = [m for m in self.got if m.get("type") == "config"]

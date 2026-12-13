@@ -82,6 +82,7 @@ export interface Config {
   settings: Record<string, any>; certificate: Certificate; spooler: { installed?: boolean; url?: string; dismissed?: boolean };
   version: string; limits: Limits; located?: Located | null; agent_id?: string; bridge?: BridgeState; web?: WebState;
   /** Sent to a web access browser: the config cut down to what the page shows (webaccess.remote_config). */ remote?: boolean;
+  /** Web access: a Spoolman address is set (the address itself is not sent). */ spoolman_set?: boolean;
   /** How the selected printer preset reaches the printer (plugin.preset_setup): the Dashboard's setup hints. */
   setup?: { kobra?: boolean; agent?: string; host_type?: string; host?: string; bridged?: boolean };
   /** Where the plugin found ffmpeg ('' = not found); absent from a plugin that does not look. */ ffmpeg?: string;

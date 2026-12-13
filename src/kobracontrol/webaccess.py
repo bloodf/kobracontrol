@@ -82,6 +82,12 @@ def allowed(message):
     return message["type"] != "cmd" or message.get("cmd") in COMMANDS
 
 
+def role():
+    """The remote role as the page reads it (boot data): its controls whose messages are not in here are off, so
+    the page and allowed() go by one table."""
+    return {"kinds": sorted(KINDS), "commands": sorted(COMMANDS)}
+
+
 def remote_config(message):
     """A config message for a remote browser: the settings the page shows, saved printers by name, no secrets."""
     cfg = message.get("settings") if isinstance(message.get("settings"), dict) else {}
@@ -91,10 +97,12 @@ def remote_config(message):
                             for p in cfg.get("printers") or () if isinstance(p, dict)]
     cert = message.get("certificate") if isinstance(message.get("certificate"), dict) else {}
     spooler = message.get("spooler") if isinstance(message.get("spooler"), dict) else {}
+    located = message.get("located") if isinstance(message.get("located"), dict) else {}
     return {"type": "config", "settings": settings, "certificate": {"found": bool(cert.get("found"))},
             "spooler": {"installed": bool(spooler.get("installed")), "dismissed": True},
             "version": message.get("version", ""), "limits": message.get("limits") or {}, "located": None,
-            "agent_id": message.get("agent_id", ""), "setup": {}, "remote": True}
+            "agent_id": message.get("agent_id", ""), "setup": {}, "remote": True,
+            "spoolman_set": bool(cfg.get("spoolman_url") or located.get("spoolman_url"))}   # whether, never where
 
 
 def outbound(message):

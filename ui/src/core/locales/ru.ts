@@ -807,6 +807,7 @@ export const ru: Record<RussianKey, string> = {
   'web.signedOut.title': "Вы вышли",
   'web.signedOut.body': "Сеанс этого браузера завершён (выход, новый токен доступа или перезапуск OrcaSlicer). Войдите снова с токеном доступа.",
   'web.note': "Kobra Control в веб-браузере. Настройки и выбор принтера остаются в OrcaSlicer.",
+  'web.inOrca': "Для этого откройте Kobra Control в OrcaSlicer.",
   'bridge.newKeyDone': 'Создан новый API-ключ; старый больше не работает. Вставьте новый в OrcaSlicer.',
   'bridge.newKeyFailed': 'Новый ключ не создан: {error}',
   'bridge.steps': 'Настройка OrcaSlicer',

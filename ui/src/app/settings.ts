@@ -17,7 +17,8 @@ export const form = reactive({ host: '', name: DEFAULT_NAME, ffmpeg: '', cameraU
   bridge: false, bridgePort: 8765, cloud: false, web: false, webBind: '127.0.0.1', webPort: 8780, webHosts: '' });
 export const saving = ref(false);
 /** A Spoolman address is set here or comes from Spooler: linking spools to slots needs one. */
-export const spoolmanSet = computed(() => !!(config.value?.settings.spoolman_url || s.located?.spoolman_url));
+// Over web access the address stays in OrcaSlicer: the config says only whether one is set (webaccess.remote_config).
+export const spoolmanSet = computed(() => !!(config.value?.settings.spoolman_url || s.located?.spoolman_url || config.value?.spoolman_set));
 let cameraApplied = false;
 
 type Form = typeof form;
