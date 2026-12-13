@@ -80,7 +80,9 @@ and kobracontrol cannot add any:
   frames. It stops when the page is idle. OrcaSlicer asks for permission to run that exact command
   when it starts, and again whenever the printer's stream address changes.
 - **Files:** the plugin keeps its settings and its print ledger in its own storage folder. It
-  uploads the G-code you print to the printer. It downloads nothing.
+  uploads the G-code you print to the printer. It downloads nothing. A camera stream URL you set may carry a user
+  name and password (`rtsp://user:password@host/...`); it is stored as typed in `settings.json` and its backup
+  `settings.json.bak` in that folder, and hidden in the page, in errors and in Save diagnostics.
 - **Spooler:** it reads Spooler's files and never writes them.
 
 ### Someone on your network answering the search
