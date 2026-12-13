@@ -930,9 +930,12 @@ def device_page():
     return html
 
 
-def page_name(browser):
-    """The service lease of a page: the Kobra Control tab, the page in the Device tab, or web access pages."""
-    return "web" if browser == "web" else "device" if browser else "tab"
+def page_name(browser, data=None):
+    """The service lease of a page: the Kobra Control tab, the page in the Device tab, or web access pages; with the
+    message (data), each web access page its own (its page session, KBR-003)."""
+    if browser == "web":
+        return "web:" + str(data.get("page_session") or "") if isinstance(data, dict) else "web"
+    return "device" if browser else "tab"
 
 
 def device_message(data):
@@ -2099,7 +2102,7 @@ class KobraControlPage(orca.pages.PagesPluginCapabilityBase):
             if kind == "hello" and browser:
                 target = _target(on_main("page-hints", ui_preset_hints, _last_hints))
                 svc.set_target(target)
-                svc.touch(camera=False, page=page_name(browser))
+                svc.touch(camera=False, page=page_name(browser, data))
                 svc.submit(data.get("id"), "connect", {"retry": data.get("retry") is True})
                 self._requirements(svc, self._post_config(browser), browser=browser)
             elif kind == "hello":
@@ -2132,7 +2135,7 @@ class KobraControlPage(orca.pages.PagesPluginCapabilityBase):
                 self._requirements(svc, self._post_config(browser), force=True, browser=browser)
             elif kind == "lease":
                 svc.touch(camera=data.get("camera"), stock=data.get("stock") is True, mse=data.get("mse") is True,
-                          page=page_name(browser),
+                          page=page_name(browser, data),
                           hidden=data.get("hidden") is True)
             elif kind == "fleet":   # the Printers tab: every saved printer at once, asked while it shows
                 self._fleet(svc, data, browser)
@@ -2145,13 +2148,13 @@ class KobraControlPage(orca.pages.PagesPluginCapabilityBase):
             elif kind == "video_error":   # the page's player cannot play this stream: fall back to ffmpeg
                 svc.video_error()
             elif kind == "cmd" and data.get("cmd") in OPENERS:   # the browser or file manager: from the UI thread
-                svc.touch(page=page_name(browser))
+                svc.touch(page=page_name(browser, data))
                 try:
                     ui_call(browser, "open", lambda: svc.run_here(data.get("id"), data.get("cmd"), data.get("args") or {}))
                 except TabOnly:   # no way to the UI thread from the Device tab: OrcaSlicer may still allow it
                     svc.submit(data.get("id"), data.get("cmd"), data.get("args") or {})
             elif kind == "cmd":
-                svc.touch(page=page_name(browser))
+                svc.touch(page=page_name(browser, data))
                 gen = data.get("gen")
                 svc.submit(data.get("id"), data.get("cmd"), data.get("args") or {},
                            gen if isinstance(gen, int) and not isinstance(gen, bool) else None)

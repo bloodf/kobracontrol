@@ -338,7 +338,7 @@ class Service(LocatingMixin, FilesMixin, JobsMixin, StockMixin, UsageMixin, Clou
         self.lease_until, self.camera_on = 0.0, False
         self.last_frame = None       # the tab's camera's latest JPEG while it runs (ffmpeg): the Printers tab reuses it
         self.camera_mse = False      # the page plays H.264 itself (lease `mse`): Relay, no ffmpeg
-        self._leases = {}            # page ("tab", "device") -> [until, camera, mse]: lease_until & co are their union
+        self._leases = {}            # page ("tab", "device", "web:<page session>") -> [until, camera, mse]: lease_until & co are their union
         self._relay_refused = {}   # stream URL -> (times refused, until): Relay or the page could not play it
         self._told_no_ffmpeg = False   # the ffmpeg path is needed but ffmpeg is missing: told the page once
         self.ledger = usage.Ledger(usage.LedgerStore(ledger_path, log) if ledger_path else None)
@@ -558,6 +558,8 @@ class Service(LocatingMixin, FilesMixin, JobsMixin, StockMixin, UsageMixin, Clou
             self.want_stock()
         with self.lock:
             now = time.monotonic()
+            self._leases = {k: v for k, v in self._leases.items()   # browsers that went away (KBR-003)
+                            if k == page or not k.startswith("web:") or v[0] > now}
             lease = self._leases.setdefault(page, [0.0, False, False])
             lease[0] = 0.0 if hidden else now + LEASE_SECONDS
             if camera is not None:

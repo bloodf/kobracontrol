@@ -465,6 +465,18 @@ class Plugin(test_plugin.Base):
         self.assertIn("not available in a web browser", self.reply(3)["error"])
         self.assertEqual(plugin.get_store().effective(), before)
 
+    def test_each_browser_page_holds_its_own_lease(self):
+        """KBR-003: the lease is the page session's ("web:" + X-Orca-Session), not one shared by every browser."""
+        self.c.login(self.new_token())
+        other = "fedcba9876543210fedcba9876543210"
+        self.send({"type": "lease", "camera": True})
+        self.assertEqual(self.c.request("POST", "/orca/message", {"type": "lease", "camera": False},
+                                        headers={"X-Orca-Session": other})[0], 204)
+        svc = plugin._service
+        wait(lambda: {"web:" + SID, "web:" + other} <= set(svc._leases))
+        self.assertTrue(svc.camera_on)
+        self.assertNotIn("web", svc._leases)
+
     def test_a_new_token_signs_remote_pages_out(self):
         self.c.login(self.new_token())
         self.page.posted.clear()
