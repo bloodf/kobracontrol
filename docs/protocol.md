@@ -245,6 +245,34 @@ and the settings in the config block at the end. A file without either has not b
 screen shows then is not known; the plugin warns before sending such a file (`gcode_check.py`,
 [setup.md](setup.md) section 7) and sends it unchanged.
 
+## Skipping objects
+
+| Message | Data | State |
+|---|---|---|
+| `skip/start` | `{objects_skip_parts: [name, ...]}` | from Anycubic Slicer Next; not tried on a printer by this plugin |
+| `skip/query_obj` | none | answered with `{objects_skip_parts: []}` in tests/kobra_print_capture.json |
+| `skip/report` | `objects_skip_parts` (or `skipped`, `skipped_parts`): the objects skipped so far | read from the printer |
+
+The printer names a file's objects in `file/fileDetails` (`objects_skip_parts`, for example
+`obj_1_Object_1.stl_id_0_copy_0` on firmware 2.0.2.8) and skips them by those names. It gives no outline for them:
+`fileDetails` also carries `svg_image`, whose content is not known (anycubic_ha_local could not display it either), so
+it is not used. The Dashboard's plate picture (GitHub #205) draws the outlines from the G-code itself instead: with
+OrcaSlicer's Process > Others > **Exclude objects** on, the sliced file has one Klipper-style line per object right
+after `; EXECUTABLE_BLOCK_START`:
+
+```text
+EXCLUDE_OBJECT_DEFINE NAME=Cube.stl_id_0_copy_0 CENTER=100,110 POLYGON=[[90,100],[110,100],[110,120],[90,120]]
+```
+
+`gcode_check.objects` reads those lines (the first run of them, at most 16 MiB in, 256 objects of at most 256 points)
+and the bed from the config block's `printable_area`, as Print or Send upload the file. A printer name is matched to
+the same `NAME`, or to the one `NAME` it ends in after `_` (the `obj_1_` prefix). Only files sent from this
+OrcaSlicer session have outlines; any other file's objects are listed by name only.
+
+`skip/*` is Anycubic's LAN MQTT. Over Anycubic Cloud no skip order is known, and Rinkhals' Moonraker is not asked for
+Klipper's `EXCLUDE_OBJECT` (whether Anycubic's Klipper build carries it is not known), so `can.skip` is false for both
+and the page says why instead of offering the skip.
+
 ## Files on the printer
 
 | Message | Data | State |

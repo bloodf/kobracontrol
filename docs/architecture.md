@@ -244,7 +244,7 @@ Replies:
 | `file_print` | `{started: name}`; uses the automatic slot mapping from the loaded slots |
 | `videos` | `{videos: [{filename, name, created, duration, size, empty}]}`, newest first: `name` is the print, `created` unix seconds, `duration` seconds, `size` bytes, `empty` true when nothing was recorded (duration 0). No cover picture and no download: the printer has no known LAN route for either |
 | `video_delete` | `{deleted: name}`; the page then asks for `videos` again |
-| `objects` | `{filename, objects: [name], skipped: [name]}` for the running print; an error when none runs |
+| `objects` | `{filename, objects: [name], skipped: [name], shapes: {name: {center: [x, y] or null, polygon: [[x, y], ...]}}, bed: [[x, y], ...]}` for the running print; an error when none runs. `shapes` and `bed` (mm, printer coordinates) come from the G-code this plugin sent in this session (`gcode_check.objects`, kept in memory per printer and file name, the last 50); `{}` and `[]` otherwise. `status.data.can.skip` is false over Anycubic Cloud and through Rinkhals |
 | `find_certificate` | `{found, source}` |
 | `checkup` | `[{id, state, reason, detail, action}]`: `id` `printer`, `login`, `certificate`, `printer_agents`, `spoolman`, `cloud`; `state` `pass`, `fail`, `off` (not configured); `reason` picks the page's fix text; `action` `allow_printer` / `allow_spoolman` when OrcaSlicer's permission is missing |
 | `spools` | `{spools, bindings}` |

@@ -387,6 +387,55 @@ test('object skip: the objects command runs when the section opens; list, confir
   eq(qa('[data-object]').map(e => e.getAttribute('data-object')), ['cube_1'], 'list refreshed');
 `);
 
+test('object skip (GitHub #205): the plate picture marks objects by click or key, lists them in the question, greys skipped ones', `
+  await ready(PRINTING());
+  await click(byTest('skip-open'));
+  const sq = (x, y) => ({center: [x + 5, y + 5], polygon: [[x, y], [x + 10, y], [x + 10, y + 10], [x, y + 10]]});
+  await reply(last('cmd', 'objects'), {filename: 'benchy.gcode', objects: ['cube_1', 'cube_2', 'cube_3', 'cone'], skipped: ['cube_3'],
+    shapes: {cube_1: sq(10, 10), cube_2: sq(40, 10), cube_3: sq(70, 10)}, bed: [[0, 0], [100, 0], [100, 100], [0, 100]]});
+  const plate = byTest('skip-plate');
+  assert(plate && plate.getAttribute('aria-label').includes('Plate preview'), 'the picture is drawn');
+  assert(!byTest('skip-no-outlines'), 'no outline hint with a picture');
+  const obj = n => q('[data-plate-object="' + n + '"]');
+  eq(qa('[data-plate-object]').map(e => e.getAttribute('data-plate-object')), ['cube_1', 'cube_2', 'cube_3'], 'outlined objects only');
+  eq(obj('cube_3').getAttribute('data-state'), 'skipped', 'a skipped object is grey');
+  assert(!obj('cube_3').hasAttribute('tabindex') && obj('cube_3').getAttribute('role') === 'img', 'and not offered');
+  eq(obj('cube_1').getAttribute('role'), 'checkbox', 'objects are checkboxes');
+  eq(obj('cube_1').getAttribute('aria-label'), '1. cube_1', 'numbered in the printer order');
+  eq(q('#obj-2').closest('label').textContent.trim(), '4. cone', 'the list carries the same numbers');
+  const hit = async (el, init) => { el.dispatchEvent(init ? new KeyboardEvent('keydown', {key: init, bubbles: true, cancelable: true}) : new MouseEvent('click', {bubbles: true})); await settle(); };
+  await hit(obj('cube_1'));
+  eq(obj('cube_1').getAttribute('data-state'), 'chosen', 'a click marks it');
+  eq(obj('cube_1').getAttribute('aria-checked'), 'true', 'checked for a screen reader');
+  assert(q('#obj-0').checked, 'the list follows the picture');
+  await hit(obj('cube_1'));
+  assert(!obj('cube_1').hasAttribute('data-state'), 'a second click unmarks it');
+  await hit(obj('cube_2'), ' ');
+  await hit(obj('cube_1'), 'Enter');
+  await hit(obj('cube_3'));
+  eq([...['cube_1', 'cube_2', 'cube_3']].map(n => obj(n).getAttribute('data-state')), ['chosen', 'chosen', 'skipped'], 'Space and Enter mark; a skipped one cannot be');
+  await click(byTest('skip'));
+  assert(dialogOpen() && dialogText().includes('cube_2') && dialogText().includes('cube_1'), 'the question names them: ' + dialogText());
+  await yes();
+  eq(cmds('skip_objects').map(m => m.args), [{names: ['cube_2', 'cube_1']}], 'skip sent');
+`);
+
+test('object skip (GitHub #205): no outlines says how to get them; over the cloud or Rinkhals it says why and asks nothing', `
+  await ready(PRINTING());
+  await click(byTest('skip-open'));
+  await reply(last('cmd', 'objects'), {filename: 'benchy.gcode', objects: ['a'], skipped: [], shapes: {}, bed: []});
+  assert(!byTest('skip-plate') && text(byTest('skip-no-outlines')).includes('Exclude objects'), 'hint: ' + text(byTest('skip-no-outlines')));
+  await click(byTest('skip-open'));
+  await post({type: 'status', data: PRINTING({transport: 'cloud', can: {...PRINTING().can, skip: false}})});
+  await click(byTest('skip-open'));
+  eq(cmds('objects').length, 1, 'nothing asked over the cloud');
+  assert(text(byTest('skip-unavailable')).includes('Anycubic Cloud'), 'cloud: ' + text(byTest('skip-unavailable')));
+  await click(byTest('skip-open'));
+  await post({type: 'status', data: PRINTING({transport: 'rinkhals', can: {...PRINTING().can, skip: false}})});
+  await click(byTest('skip-open'));
+  assert(text(byTest('skip-unavailable')).includes('Rinkhals'), 'Rinkhals: ' + text(byTest('skip-unavailable')));
+`);
+
 test('object skip: an error is shown with a retry; an empty list says so; the section closes with the print', `
   await ready(PRINTING());
   await click(byTest('skip-open'));

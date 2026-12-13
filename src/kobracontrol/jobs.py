@@ -6,6 +6,7 @@ import contextlib
 import os
 import re
 import secrets
+import threading
 import time
 import types
 import xml.etree.ElementTree as ET
@@ -155,6 +156,31 @@ class JobsMixin:
             self.log("kobracontrol: G-code check: " + text)
         return warnings
 
+    # The skip preview's outlines (GitHub #205), per (host, printer file name), read from the G-code as it is sent.
+    # ponytail: kept in memory only: after an OrcaSlicer restart a running print's objects are listed without outlines;
+    # store them beside the ledger if that matters.
+    object_shapes = {}
+    SHAPES_KEPT = 50
+
+    def _learn_objects(self, host, path, plate_index, filename):
+        """On its own thread: the config block's bed is at the end, and reaching it inflates a whole .3mf member. Never
+        fails a print: a G-code that can't be read just has no outlines."""
+        threading.Thread(target=self._read_objects, args=(host, path, plate_index, filename), daemon=True,
+                         name="kobracontrol-objects").start()
+
+    def _read_objects(self, host, path, plate_index, filename):
+        try:
+            with plate_source(path, plate_index) as (source, size, _):
+                found = gcode_check.objects(source, size)
+        except Exception as e:
+            self.log("kobracontrol: object outlines not read: %s" % e)
+            found = {"shapes": {}}
+        with self.lock:
+            kept = {k: v for k, v in self.object_shapes.items() if k != (host, filename)}
+            if found["shapes"]:
+                kept[(host, filename)] = found
+            self.object_shapes = dict(list(kept.items())[-self.SHAPES_KEPT:])
+
     def send_file(self, host, path, name, plate_index=1, progress=None, cancelled=None):
         """Upload only (OrcaSlicer's Send): the plate's G-code goes to the printer's storage; returns its name."""
         return self._send(host, path, name, plate_index, progress, cancelled, keep=True)[0]
@@ -169,6 +195,7 @@ class JobsMixin:
         self._forget_pending(host, filename)   # a waiting bridge print of that name would start this file instead
         with plate_source(path, plate_index) as (source, size, _):
             self._upload(conn, filename, source, size, progress, cancelled, keep)
+        self._learn_objects(host, path, plate_index, filename)
         return filename, size
 
     def print_job(self, host, path, plate_index=1, name="", tray_ids=(), filaments=(), task=None, progress=None,
@@ -188,6 +215,7 @@ class JobsMixin:
             weights = sliced or weights or {}
             stage and stage("upload")
             self._upload(conn, filename, source, size, progress, cancelled)
+        self._learn_objects(host, path, plate_index, filename)
         if cancelled and cancelled():
             raise kobra.Cancelled(tr("print cancelled; the file stays on the printer"))
         stage and stage("start")

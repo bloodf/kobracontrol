@@ -145,5 +145,66 @@ class CheckGcode(unittest.TestCase):
         self.assertIn("not checked", self.logged[-1])
 
 
+OBJECTS_GCODE = (b"; HEADER_BLOCK_START\n; thumbnail begin 2x2 8\n; AAAA\n; thumbnail end\n; EXECUTABLE_BLOCK_START\n"
+                 b"EXCLUDE_OBJECT_DEFINE NAME=Cube.stl_id_0_copy_0 CENTER=100,110 POLYGON=[[90,100],[110,100],[110,120],[90,120]]\n"
+                 b"EXCLUDE_OBJECT_DEFINE NAME='Cyl inder_id_1_copy_0' CENTER=150.5,60 POLYGON=[[140,50],[161,50],[150.5,70.25]]\n"
+                 b"M190 S60\nEXCLUDE_OBJECT_DEFINE NAME=late CENTER=1,1 POLYGON=[[0,0],[1,0],[1,1]]\n"
+                 b"G1 X1\n; CONFIG_BLOCK_START\n; printable_area = 0x0,250x0,250x250,0x250\n; CONFIG_BLOCK_END\n")
+
+
+def objects(data):
+    return gcode_check.objects(io.BytesIO(data), len(data))
+
+
+class Objects(unittest.TestCase):
+    """gcode_check.objects: the plate's object outlines (OrcaSlicer's EXCLUDE_OBJECT_DEFINE lines, written with
+    Process > Others > Exclude objects on) and the bed (printable_area of the config block) for the skip preview."""
+
+    def test_outlines_and_bed(self):
+        found = objects(OBJECTS_GCODE)
+        self.assertEqual(found["bed"], [[0, 0], [250, 0], [250, 250], [0, 250]])
+        self.assertEqual(found["shapes"], {
+            "Cube.stl_id_0_copy_0": {"center": [100, 110], "polygon": [[90, 100], [110, 100], [110, 120], [90, 120]]},
+            "Cyl inder_id_1_copy_0": {"center": [150.5, 60], "polygon": [[140, 50], [161, 50], [150.5, 70.25]]}})
+
+    def test_only_the_first_run_of_definitions(self):
+        self.assertNotIn("late", objects(OBJECTS_GCODE)["shapes"])
+
+    def test_nothing_without_definitions(self):
+        self.assertEqual(objects(fixture("good.gcode"))["shapes"], {})
+        self.assertEqual(objects(b""), {"shapes": {}, "bed": []})
+
+    def test_bad_values_are_left_out(self):
+        bad = (b"EXCLUDE_OBJECT_DEFINE NAME=a CENTER=1,1 POLYGON=[[0,0],[1,nan],[1,1]]\n"
+               b"EXCLUDE_OBJECT_DEFINE NAME=b CENTER=x POLYGON=[[0,0],[1,0],[1,1]]\n"
+               b"EXCLUDE_OBJECT_DEFINE NAME=c CENTER=1,1 POLYGON=[[0,0],[1,0]]\n"
+               b"EXCLUDE_OBJECT_DEFINE NAME= CENTER=1,1 POLYGON=[[0,0],[1,0],[1,1]]\n"
+               b"EXCLUDE_OBJECT_DEFINE NAME=d CENTER=1,1 POLYGON=[[0,0],[1,0],[1,1]]\n"
+               b"EXCLUDE_OBJECT_DEFINE NAME=e\n"
+               b"; printable_area = 0x0,250\n")
+        found = objects(bad)
+        self.assertEqual(sorted(found["shapes"]), ["a", "b", "c", "d", "e"])   # named: listed, outline or not
+        self.assertEqual(found["shapes"]["a"]["polygon"], [])
+        self.assertEqual(found["shapes"]["c"]["polygon"], [])
+        self.assertEqual(found["shapes"]["b"], {"center": None, "polygon": [[0, 0], [1, 0], [1, 1]]})
+        self.assertEqual(found["shapes"]["e"], {"center": None, "polygon": []})
+        self.assertEqual(found["bed"], [])
+
+    def test_caps(self):
+        many = b"".join(b"EXCLUDE_OBJECT_DEFINE NAME=o%d CENTER=1,1 POLYGON=[[0,0],[1,0],[1,1]]\n" % i
+                        for i in range(gcode_check.OBJECTS_MAX + 5))
+        self.assertEqual(len(objects(many)["shapes"]), gcode_check.OBJECTS_MAX)
+        points = ",".join("[%d,0]" % i for i in range(gcode_check.POINTS_MAX + 5)).encode()
+        found = objects(b"EXCLUDE_OBJECT_DEFINE NAME=p CENTER=1,1 POLYGON=[" + points + b"]\n")
+        self.assertEqual(found["shapes"]["p"]["polygon"], [])
+
+    def test_match_names(self):
+        shapes = {"Cube.stl_id_0_copy_0": {"center": [1, 1], "polygon": []}, "B": {"center": [2, 2], "polygon": []}}
+        matched = gcode_check.match_shapes(["obj_1_Cube.stl_id_0_copy_0", "B", "Z"], shapes)
+        self.assertEqual(matched, {"obj_1_Cube.stl_id_0_copy_0": shapes["Cube.stl_id_0_copy_0"], "B": shapes["B"]})
+        self.assertEqual(gcode_check.match_shapes(["x_A", "y_A"], {"A": {}}), {})   # two printer names end in A: none
+        self.assertEqual(gcode_check.match_shapes([], shapes), {})
+
+
 if __name__ == "__main__":
     unittest.main()
