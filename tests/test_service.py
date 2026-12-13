@@ -2081,6 +2081,7 @@ class ForeignFileDetails(Base):
 
 class RemoteName(unittest.TestCase):
     def test_suffixes(self):   # PrintJob appends ".gcode.3mf" to the project name for LAN prints
+        self.assertEqual(jobs.remote_name("a" * 119 + " b"), "a" * 119 + ".gcode")   # KBR-041: cut, then strip
         for name, want in (("cube.gcode.3mf", "cube.gcode"), ("cube.3mf", "cube.gcode"), ("cube.GCODE", "cube.gcode"),
                            ("cube", "cube.gcode"), ("", "kobracontrol.gcode")):
             self.assertEqual(jobs.remote_name(name), want, name)

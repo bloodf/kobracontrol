@@ -32,8 +32,8 @@ def remote_name(name):
     """A printer file name from a job name: safe characters only, ending in .gcode."""
     base = str(name or "")
     base = re.sub(r"(\.(gcode|3mf))+$", "", base, flags=re.I)   # PrintJob sends "<name>.gcode.3mf"
-    base = re.sub(r"[^\w .()+-]", "_", base).strip(" .") or "kobracontrol"
-    return base[:120] + ".gcode"
+    base = re.sub(r"[^\w .()+-]", "_", base)[:120].strip(" .") or "kobracontrol"   # cut, then strip (KBR-041)
+    return base + ".gcode"
 
 
 DENIED_READ = lazy("OrcaSlicer did not let kobracontrol read the sliced file %s. Allow kobracontrol to read %s in "
