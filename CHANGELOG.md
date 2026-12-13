@@ -19,6 +19,7 @@ All notable changes are listed here, in the [Keep a Changelog](https://keepachan
 - A Kobra 3 or S1 that is slow to answer (still starting up, or a weak network) is no longer reported as "another app holds the printer". Only a refused login counts toward that message; other failures keep retrying on their own.
 - Setup guide: choosing Local network no longer gets stuck on the Anycubic account step when Anycubic Cloud was turned on before, and no longer opens Anycubic's sign-in page in your browser.
 - Kobra X head hub: a spool loaded without tapping its tag no longer stays linked to the previous spool in Spoolman. When the colour no longer matches, the slot is linked by colour as usual, so the next print is booked against the right spool.
+- A camera stream URL set in Settings that the built-in player can't read now stays with ffmpeg until you change the URL. Before, the built-in player tried it again after a minute, five minutes and so on, and the picture stopped each time.
 
 ### Security
 

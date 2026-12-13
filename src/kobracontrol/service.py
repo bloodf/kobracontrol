@@ -572,7 +572,8 @@ class Service(LocatingMixin, FilesMixin, JobsMixin, StockMixin, UsageMixin, Clou
             self.camera_mse = bool(watching) and all(v[2] for v in watching)
             camera_off = camera is False and not watching
         if camera_off:
-            self._relay_refused = {}   # turned off by the user: the next Turn on tries the built-in player again
+            # turned off by the user: the next Turn on tries the built-in player again (a Settings stream: not)
+            self._relay_refused = {k: v for k, v in self._relay_refused.items() if v[1] == math.inf}
             _background(self.stop_cameras, "camera-stop")
 
     def ack_frame(self):
@@ -859,6 +860,14 @@ class Service(LocatingMixin, FilesMixin, JobsMixin, StockMixin, UsageMixin, Clou
         return time.monotonic() < self._relay_refused.get(url, (0, 0.0))[1]
 
     def _refuse(self, url, why):
+        """The printer's own stream may still be booting: tried again later. A stream set in Settings is not FLV:
+        ffmpeg keeps it for the session, until the URL changes (KBR-015)."""
+        with self.lock:
+            target = self.target
+        if url and url == connection.clean_camera_url(getattr(target, "camera_url", "") or ""):
+            self._relay_refused = {**self._relay_refused, url: (1, math.inf)}
+            self.log("kobracontrol camera: %s; using ffmpeg for this stream" % why)
+            return
         times = self._relay_refused.get(url, (0, 0.0))[0] + 1
         wait = min(RELAY_RETRY_S[0] * 5 ** (times - 1), RELAY_RETRY_S[1])
         self._relay_refused = {**self._relay_refused, url: (times, time.monotonic() + wait)}
