@@ -2347,6 +2347,24 @@ test('files: the slot picker maps each filament to a slot and Start printing sen
   eq([args.name, args.trays, args.filaments.map(f => f.type)], ['benchy.gcode', [0, -1, -1, -1, 2], ['PETG', '', '', '', 'PLA']], 'the chosen slots sent');
 `);
 
+test('files: another printer answering reads the file details again, for that printer', `
+  await openDetails(DETAILS({pick: PICK()}));
+  const first = last('cmd', 'file_details').gen;
+  await post({type: 'selection_changed'});   // the printer in use changed: its slots are other slots
+  await until(() => sent().filter(m => m.type === 'hello').length === 2, 'hello again');
+  await reply(last('hello'), {address: '192.0.2.60', printer: 'Other Kobra', generation: 7});
+  await post({type: 'status', data: VIEW()});
+  if (last('cmd', 'files').gen === 7) await reply(last('cmd', 'files'), {files: [{name: 'benchy.gcode', size: 4200000, timestamp: 1700000000}]});
+  if (!fileRow('benchy.gcode')?.getAttribute('aria-selected')) await click(fileRow('benchy.gcode'));
+  await until(() => last('cmd', 'file_details').gen === 7, 'details asked of the new printer');
+  assert(first !== 7, 'first asked of the earlier printer');
+  eq(cmds('file_details').filter(m => m.gen == null).length, 0, 'never asked with no printer');
+  assert(!byTest('slot-pick'), 'no picker until the new printer answers');
+  await reply(last('cmd', 'file_details'), DETAILS({pick: PICK({trays: {0: 0, 4: 2}})}));
+  await until(() => byTest('slot-pick'), 'picker for the new printer');
+  assert(text(q('[data-test="slot-pick"] [data-test="slot-4"]')).includes('ACE 1 · Slot 3'), 'its own starting slot');
+`);
+
 test('files: through Rinkhals the slot picker says why it is not offered', `
   await ready(VIEW({transport: 'rinkhals', lan_mode: true}));
   await tab('files');

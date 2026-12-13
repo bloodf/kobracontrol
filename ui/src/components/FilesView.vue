@@ -99,16 +99,20 @@ const options = ref({ leveling: true, vibration: true, flow: false, timelapse: f
 const canFlow = computed(() => s.status?.features?.flow_calibration_support !== false);
 const canTimelapse = computed(() => s.status?.features?.camera_timelapse_support !== false);
 let detailSeq = 0;
-// Another printer with the same file name selected has other slots: its details are read again.
-watch(() => [one.value, s.epoch] as const, async ([name]) => {
-  details.value = null; detailsError.value = ''; trays.value = {}; picked.value = false;
-  const mine = ++detailSeq;
-  if (!name) return;
+// The print options start from the settings for each file chosen (not again when only the printer answers anew).
+watch(one, () => {
   const st = config.value?.settings;
   options.value = { leveling: st?.auto_leveling !== false, vibration: st?.vibration_compensation !== false, flow: st?.flow_calibration === true,
     timelapse: st?.timelapse === true };
+});
+// Another printer with the same file name selected has other slots: its details are read again once it answers
+// (a new generation), never from the printer being left.
+watch(() => [one.value, s.info?.generation] as const, async ([name, generation]) => {
+  details.value = null; detailsError.value = ''; trays.value = {}; picked.value = false;
+  const mine = ++detailSeq;
+  if (!name || generation == null) return;
   try {
-    const r: FileDetails = (await bridge.command('file_details', { name }, s.info?.generation)) ?? {};
+    const r: FileDetails = (await bridge.command('file_details', { name }, generation)) ?? {};
     if (mine !== detailSeq) return;
     details.value = r;
     trays.value = { ...(r.pick?.trays ?? {}) };

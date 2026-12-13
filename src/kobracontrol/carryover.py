@@ -80,10 +80,15 @@ def recover(folder, log=print):
              if os.path.normcase(os.path.abspath(path)) != own for stamp in [_saved(path)] if stamp is not None]
     if not found:
         return ""
-    _, source, files = max(found, key=lambda f: (f[0], f[1]))
+    found.sort(key=lambda f: (f[0], f[1]), reverse=True)
+    _, source, given = found[0]
+    # an Orca Cloud folder gives a file install only SHARED_FILES: the sign-in and the key it keeps back come from
+    # the newest earlier file install instead (wheel, Orca Cloud, wheel again), never from another account
+    rest = next((path for _, path, files in found if files is FILES), "")
     os.makedirs(folder, exist_ok=True)
-    for name in files:   # settings.json first: the printers are what a copy cut short must not lose
-        if os.path.isfile(os.path.join(source, name)) and not os.path.exists(os.path.join(folder, name)):
-            shutil.copy2(os.path.join(source, name), os.path.join(folder, name))
+    for name in FILES:   # settings.json first: the printers are what a copy cut short must not lose
+        path = source if name in given else rest
+        if path and os.path.isfile(os.path.join(path, name)) and not os.path.exists(os.path.join(folder, name)):
+            shutil.copy2(os.path.join(path, name), os.path.join(folder, name))
     log("kobracontrol: settings carried over from an earlier install (%s)" % os.path.basename(source))
     return source

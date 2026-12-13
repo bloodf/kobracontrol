@@ -83,6 +83,25 @@ class CarryOver(unittest.TestCase):
         with open(os.path.join(self.data, "kobracontrol_any (1)", "settings.json"), encoding="utf-8") as f:
             self.assertEqual(json.load(f)["printer_name"], "cloud")
 
+    def test_wheel_cloud_wheel_keeps_the_sign_in_of_the_earlier_wheel(self):
+        """The Orca Cloud copy gives the printers; the sign-in and key it can't give come from the newest file install."""
+        self.kobra("kobracontrol_any", settings={**PRINTERS, "printer_name": "wheel"}, age=3600,
+                   extra={"cloud.json": {"token": "wheel"}, "bridge_key.txt": "wheel-key"})
+        cloud = self.kobra("_subscribed", "user1", "listing", settings={**PRINTERS, "printer_name": "cloud"}, age=60,
+                           extra={"cloud.json": {"token": "cloud"}, "bridge_key.txt": "cloud-key"})
+        new = self.folder("kobracontrol_any (1)")
+        self.assertEqual(carryover.recover(new), cloud)
+        read = lambda name: open(os.path.join(new, name), encoding="utf-8").read()  # noqa: E731
+        self.assertEqual(json.loads(read("settings.json"))["printer_name"], "cloud")
+        self.assertEqual((json.loads(read("cloud.json")), read("bridge_key.txt")), ({"token": "wheel"}, "wheel-key"))
+
+    def test_a_sign_out_in_the_newest_install_stays_signed_out(self):
+        self.kobra("kobracontrol_any", age=3600, extra={"cloud.json": {"token": "old"}})
+        newest = self.kobra("kobracontrol_any (1)", age=60)   # signed out: no cloud.json
+        new = self.folder("kobracontrol_any (2)")
+        self.assertEqual(carryover.recover(new), newest)
+        self.assertFalse(os.path.exists(os.path.join(new, "cloud.json")))
+
     def test_file_install_never_guesses_between_two_orca_accounts(self):
         """Kobra Control can't tell which Orca account is signed in, so with two accounts' copies it takes neither."""
         self.kobra("_subscribed", "user1", "listing", age=60)
