@@ -13,6 +13,9 @@ import { t, tn, fmt } from '../core/i18n';
 import { message } from '../core/tracker';
 import { clipLength, thumbSrc } from '../core/logic';
 import type { FileDetails, FileEntry, FileMaterial, FilesResult, VideoEntry, VideosResult } from '../app/types';
+import { checkChoice, trayList } from '../core/printsetup';
+import SlotPicker from '../print/SlotPicker.vue';
+import { issueText, issueTone } from '../print/slots';
 
 // The Files tab, on the shared file browser: what is on the printer, with multi-select and delete, and one file's
 // details and print options beside the list. It is mounted while its tab is open, so the printer is asked for its
@@ -96,8 +99,9 @@ const options = ref({ leveling: true, vibration: true, flow: false, timelapse: f
 const canFlow = computed(() => s.status?.features?.flow_calibration_support !== false);
 const canTimelapse = computed(() => s.status?.features?.camera_timelapse_support !== false);
 let detailSeq = 0;
-watch(one, async name => {
-  details.value = null; detailsError.value = '';
+// Another printer with the same file name selected has other slots: its details are read again.
+watch(() => [one.value, s.epoch] as const, async ([name]) => {
+  details.value = null; detailsError.value = ''; trays.value = {}; picked.value = false;
   const mine = ++detailSeq;
   if (!name) return;
   const st = config.value?.settings;
@@ -107,6 +111,7 @@ watch(one, async name => {
     const r: FileDetails = (await bridge.command('file_details', { name }, s.info?.generation)) ?? {};
     if (mine !== detailSeq) return;
     details.value = r;
+    trays.value = { ...(r.pick?.trays ?? {}) };
     const src = thumbSrc(r.thumbnail);
     if (src) thumbs.value = { ...thumbs.value, [name]: src };
   } catch (e) {
@@ -114,6 +119,20 @@ watch(one, async name => {
   }
 });
 const info = computed(() => details.value?.info ?? null);
+// The slot picker (KBR-038): the print setup's rows, starting where the print maps each filament without a choice.
+// Until a slot is picked the print goes as before (the plugin maps the loaded slots); once one is, every filament's
+// slot is sent (trays, filaments) and checked like the print setup: another material blocks, a variant warns.
+const pick = computed(() => details.value?.pick ?? null);
+const trays = ref<Record<string, number>>({});
+const picked = ref(false);
+const choice = computed(() => (pick.value ? checkChoice(pick.value.filaments, pick.value.slots, trays.value, pick.value.colour_far) : null));
+const issues = computed(() => (choice.value ? [...choice.value.blocking, ...choice.value.warnings, ...choice.value.hints] : []));
+const issueLine = (i: (typeof issues.value)[number]) => issueText(i, pick.value!.filaments, pick.value!.slots);
+const pickBlocked = computed(() => picked.value && !!choice.value?.blocking.length);
+function choose(f: number, tray: number) { trays.value = { ...trays.value, [String(f)]: tray }; picked.value = true; }
+/** file_print's trays and filaments once a slot is picked; nothing before (the plugin maps the loaded slots). */
+const chosen = () => (pick.value && picked.value ? trayList(pick.value.filaments, trays.value) : {});
+const onRinkhals = computed(() => s.status?.transport === 'rinkhals');
 const materials = computed(() => details.value?.materials ?? []);
 function slotLabel(g: number | null): string {
   const sl = g == null ? null : s.status?.slots.find(x => x.global_index === g);
@@ -138,18 +157,19 @@ const facts = computed(() => {
     { label: t('files.info.nozzle'), value: i.nozzle != null ? `${n0(i.nozzle, 1)} mm` : '—' },
   ];
 });
-const printOff = computed(() => !!controlsOff.value || busy.value.print || tracker.isBusy('print'));
+const printOff = computed(() => !!controlsOff.value || busy.value.print || tracker.isBusy('print') || pickBlocked.value);
 async function print() {
   const name = one.value;
   if (!name || printOff.value) return;
   const flow = canFlow.value && options.value.flow, timelapse = canTimelapse.value && options.value.timelapse;
-  const warn = [mismatch.value ? t('files.mat.warn', { list: mismatch.value }) : '',
+  const slotWarn = pick.value ? [...choice.value!.blocking, ...choice.value!.warnings].map(issueLine).join('\n') : mismatch.value ? t('files.mat.warn', { list: mismatch.value }) : '';
+  const warn = [slotWarn,
     info.value && !info.value.model_ok ? t('files.modelOther', { model: info.value.printer_model }) : ''].filter(Boolean).join('\n');
   // The options are the switches right above the button: the question does not read them back, only what is wrong.
   if (!await ask({ title: t('confirm.print.title'), text: t('confirm.print.text', { name, printer: printerName.value }) + (warn ? '\n' + warn : ''),
     yes: t('confirm.print.yes'), no: t('common.cancel'), danger: !!warn })) return;
   const r = await run({ key: 'print', label: t('act.print'), cmd: 'file_print', args: { name, auto_leveling: options.value.leveling, vibration_compensation: options.value.vibration,
-    flow_calibration: flow, timelapse, ...where() },
+    flow_calibration: flow, timelapse, ...chosen(), ...where() },
     okText: t('ok.print'), timeoutMs: 60000 });
   if (r.ok) files.selected = [];
 }
@@ -234,7 +254,22 @@ const labels = computed<OuiFileBrowserLabels>(() => {
         <p v-if="detailsError" class="kc-err" role="alert">{{ t('files.detailsError', { error: detailsError }) }}</p>
         <OuiEmpty v-else-if="!details && !onCloud" compact state="loading" :title="t('files.detailsLoading')" role="status" />
         <p v-if="info && !info.model_ok" class="fv-warn" role="alert" data-test="model-warn">{{ t('files.modelOther', { model: info.printer_model }) }}</p>
-        <div v-if="materials.length" class="fv-mats">
+        <div v-if="pick && pick.filaments.length" class="fv-mats" data-test="slot-pick">
+          <p class="oui-label">{{ t('files.mat.title') }}</p>
+          <ul>
+            <li v-for="f in pick.filaments" :key="f.index" :data-mat="f.index">
+              <span class="fv-mat oui-muted">{{ t('files.mat.name', { n: f.index + 1 }) }}<template v-if="f.grams"> · {{ fmt.grams(f.grams) }}</template></span>
+              <SlotPicker :filament="f" :slots="pick.slots" :tray="trays[String(f.index)] ?? -1" :disabled="!!controlsOff"
+                          :invalid="!!choice?.blocking.some(i => i.f === f.index)" @pick="v => choose(f.index, v)" />
+            </li>
+          </ul>
+          <ul v-if="issues.length" class="fv-issues" role="list" aria-live="polite" data-test="pick-issues">
+            <li v-for="i in issues" :key="i.id" class="fv-note" :data-tone="issueTone(i)" :data-kind="i.kind">{{ issueLine(i) }}</li>
+          </ul>
+          <p v-if="pickBlocked" class="fv-warn" role="alert" data-test="pick-blocked">{{ t('pd.blocked') }}</p>
+        </div>
+        <p v-else-if="details && onRinkhals" class="oui-meta" data-test="pick-rinkhals">{{ t('files.pick.rinkhals') }}</p>
+        <div v-if="materials.length && !pick" class="fv-mats">
           <p class="oui-label">{{ t('files.mat.title') }}</p>
           <ul>
             <li v-for="m in materials" :key="m.paint_index" :data-mat="m.paint_index" :data-check="m.check">
@@ -266,6 +301,9 @@ const labels = computed<OuiFileBrowserLabels>(() => {
 .fv-print > .p-button { justify-self: start; }
 .fv-warn { font-size: var(--oui-text-sm); font-weight: 600; color: var(--oui-warning); }
 .fv-mats ul { list-style: none; margin: var(--oui-s1) 0 0; padding: 0; display: grid; gap: var(--oui-s1); }
+.fv-issues { display: grid; gap: 2px; margin: 0; padding: 0; list-style: none; }
+.fv-note { font-size: var(--oui-text-sm); color: var(--oui-tone); }
+.fv-note[data-tone="info"] { color: var(--oui-muted); }
 .fv-mats li { display: flex; flex-wrap: wrap; align-items: center; gap: 2px var(--oui-s2); }
 .fv-mat { display: inline-flex; align-items: center; gap: 6px; min-width: 0; }
 .fv-mats li[data-check='differs'], .fv-mats li[data-check='missing'] { color: var(--oui-warning); }

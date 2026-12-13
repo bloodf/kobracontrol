@@ -61,7 +61,45 @@ class CarryOver(unittest.TestCase):
         """Its folder holds that account's Anycubic sign-in (cloud.json)."""
         self.kobra("_subscribed", "user2", "5d572581-28dc-4c72-a044-36a3d26f7982", extra={"cloud.json": "{}"})
         self.assertEqual(carryover.recover(self.folder("_subscribed", "user1", "5d572581-28dc-4c72-a044-36a3d26f7982")), "")
-        self.assertEqual(carryover.recover(self.folder("kobracontrol_any")), "")
+
+    def test_file_install_takes_the_orca_cloud_install_without_its_sign_ins(self):
+        """KBR-039: moving from the Orca Cloud copy back to a sideloaded wheel keeps the printers. A file install's
+        folder is not keyed by Orca account, so it never takes cloud.json (the Anycubic sign-in) or bridge_key.txt."""
+        cloud = self.kobra("_subscribed", "user1", "5d572581-28dc-4c72-a044-36a3d26f7982",
+                           extra={"addresses.json": {"p": "192.0.2.5"}, "cloud.json": {"token": "t"},
+                                  "bridge_key.txt": "k", "wizard.json": {"done": True}})
+        new = self.folder("kobracontrol_any")
+        self.assertEqual(carryover.recover(new), cloud)
+        with open(os.path.join(new, "settings.json"), encoding="utf-8") as f:
+            self.assertEqual(json.load(f)["printers"], PRINTERS["printers"])
+        self.assertTrue(os.path.exists(os.path.join(new, "addresses.json")))
+        for name in ("cloud.json", "bridge_key.txt"):
+            self.assertFalse(os.path.exists(os.path.join(new, name)), name)
+
+    def test_file_install_takes_the_newest_of_file_and_cloud_installs(self):
+        self.kobra("kobracontrol_any", settings={**PRINTERS, "printer_name": "old"}, age=3600)
+        cloud = self.kobra("_subscribed", "user1", "listing", settings={**PRINTERS, "printer_name": "cloud"}, age=60)
+        self.assertEqual(carryover.recover(self.folder("kobracontrol_any (1)")), cloud)
+        with open(os.path.join(self.data, "kobracontrol_any (1)", "settings.json"), encoding="utf-8") as f:
+            self.assertEqual(json.load(f)["printer_name"], "cloud")
+
+    def test_file_install_never_guesses_between_two_orca_accounts(self):
+        """Kobra Control can't tell which Orca account is signed in, so with two accounts' copies it takes neither."""
+        self.kobra("_subscribed", "user1", "listing", age=60)
+        self.kobra("_subscribed", "user2", "listing", age=30)
+        self.folder("_subscribed", "user3", "other-plugin", files={"settings.json": PRINTERS})   # not Kobra Control
+        new = self.folder("kobracontrol_any")
+        self.assertEqual(carryover.recover(new), "")
+        self.assertFalse(os.path.exists(os.path.join(new, "settings.json")))
+        old = self.kobra("kobracontrol_old", age=3600)   # file installs are still taken
+        self.assertEqual(carryover.recover(new), old)
+
+    def test_file_install_never_overwrites_its_own_files(self):
+        self.kobra("_subscribed", "user1", "listing", extra={"addresses.json": {"p": "192.0.2.5"}})
+        new = self.folder("kobracontrol_any", files={"addresses.json": {"mine": "198.51.100.1"}})
+        self.assertTrue(carryover.recover(new))
+        with open(os.path.join(new, "addresses.json"), encoding="utf-8") as f:
+            self.assertEqual(json.load(f), {"mine": "198.51.100.1"})
 
     def test_other_plugins_and_empty_settings_are_never_taken(self):
         self.folder("u1control_any", files={"u1control-icon.png": "x", "settings.json": PRINTERS})

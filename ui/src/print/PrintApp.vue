@@ -17,7 +17,7 @@ import { fmt, t, tMaybe } from '../core/i18n';
 import type { MessageKey } from '../core/messages';
 import { checkChoice, issueKey, type PdFilament, type PdIssue, type PdSlot } from '../core/printsetup';
 import SlotPicker from './SlotPicker.vue';
-import { slotName } from './slots';
+import { issueText as issueTextOf, issueTone, slotName } from './slots';
 
 interface Option { key: string; on: boolean; lock: '' | 'setting' | 'unsupported' }
 interface Data {
@@ -71,22 +71,12 @@ const OPTION_LABEL: Record<string, MessageKey> = { auto_leveling: 'files.autoLev
 const ORDER = ['auto_leveling', 'vibration_compensation', 'timelapse', 'flow_calibration'];
 const shownOptions = computed(() => [...D.options].sort((a, b) => ORDER.indexOf(a.key) - ORDER.indexOf(b.key)));
 
-const byTray = (tray: number) => slots.value.find(s => s.tray === tray);
 const choice = computed(() => checkChoice(D.filaments, slots.value, trays, D.colour_far ?? []));
 const issues = computed(() => [...choice.value.blocking, ...choice.value.warnings, ...choice.value.hints]);
 const invalid = (f: number) => choice.value.blocking.some(i => i.f === f);
 
-function issueText(i: PdIssue): string {
-  const f = D.filaments.find(x => x.index === i.f);
-  const slot = slotName(byTray(i.tray));
-  const b = byTray(i.tray)?.type ?? '';
-  if (i.kind === 'none') return t('pd.warn.none', { f: i.f + 1 });
-  if (i.kind === 'empty') return t('pd.warn.empty', { f: i.f + 1, slot });
-  if (i.kind === 'material') return t('pd.warn.material', { f: i.f + 1, a: f?.type ?? '', slot, b });
-  if (i.kind === 'variant') return t('pd.warn.variant', { f: i.f + 1, a: f?.type ?? '', slot, b });
-  return t('pd.hint.colour', { slot });
-}
-const tone = (i: PdIssue) => (i.kind === 'colour' ? 'info' : i.kind === 'variant' ? 'warn' : 'danger');
+const issueText = (i: PdIssue) => issueTextOf(i, D.filaments, slots.value);
+const tone = issueTone;
 
 // "Use anyway" belongs to one exact set of same-family warnings: another choice or a slot change clears it.
 const ackFor = ref('');

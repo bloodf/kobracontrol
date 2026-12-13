@@ -295,6 +295,55 @@ class MixinTests(unittest.TestCase):
         self.assertEqual((h.printer.started, h.printer.deleted), ([], []))
 
 
+class SlotPickTests(unittest.TestCase):
+    """KBR-038: the Files tab maps a file's filaments to slots with the print setup's rows (file_details' "pick"), and
+    file_print sends the choice as the print setup does (trays, filaments)."""
+
+    def host(self, slots, details, transport=None):
+        h = Host(slots=slots)
+        h.printer.details = details
+        view = h._view()
+        h._view = lambda: {**view, **({"transport": transport} if transport else {})}
+        return h
+
+    @staticmethod
+    def slots():
+        return [{**loaded_slot(0), "usable": True}, {**loaded_slot(1, type_="PETG", color=(0, 255, 0)), "usable": True},
+                {**loaded_slot(2), "status": 0, "type": "", "usable": False}]
+
+    def test_details_offer_the_files_filaments_starting_on_the_auto_mapping(self):
+        details = {"paint_infos": [{"paint_index": 0, "material_type": "PLA", "paint_color": [255, 0, 0], "filament_used": 5},
+                                   {"paint_index": 1, "material_type": "PLA", "paint_color": [0, 255, 0], "filament_used": 2}]}
+        pick = self.host(self.slots(), details).cmd_file_details("a.gcode")["pick"]
+        self.assertEqual([(f["index"], f["type"], f["family"], f["colour"]) for f in pick["filaments"]],
+                         [(0, "PLA", "PLA", "#FF0000"), (1, "PLA", "PLA", "#00FF00")])
+        self.assertEqual([(s["tray"], s["type"], s["usable"]) for s in pick["slots"]],
+                         [(0, "PLA", True), (1, "PETG", True), (2, "", False)])
+        self.assertEqual(pick["trays"], {"0": 0, "1": 1})   # where print/start maps them without a choice
+        self.assertIn("1:0", pick["colour_far"])
+        json.dumps(pick, allow_nan=False)
+
+    def test_anycubic_cloud_offers_one_filament_per_loaded_tool(self):
+        """No file details over the cloud: as the print setup does for a printer file (printsetup.printer_file_plate)."""
+        pick = self.host(self.slots(), {}, "cloud").cmd_file_details("a.gcode")["pick"]
+        self.assertEqual([(f["index"], f["type"]) for f in pick["filaments"]], [(0, "PLA"), (1, "PETG")])
+        self.assertEqual(pick["trays"], {"0": 0, "1": 1})
+
+    def test_rinkhals_offers_no_choice(self):
+        """Its print start takes the file name only (rinkhals.MoonrakerPrinter.start_print): a choice would be lost."""
+        self.assertIsNone(self.host(self.slots(), {}, "rinkhals").cmd_file_details("a.gcode")["pick"])
+
+    def test_print_sends_the_chosen_slots_and_refuses_another_material(self):
+        h = self.host(self.slots(), {})
+        h.cmd_file_print("a.gcode", trays=[1, 0], filaments=[{"colour": "#00FF00", "type": "PETG"},
+                                                            {"colour": "#FF0000", "type": "PLA"}])
+        mapping = h.printer.started[0]["ams_settings"]["ams_box_mapping"]
+        self.assertEqual([(e["paint_index"], e["ams_index"]) for e in mapping], [(0, 1), (1, 0)])
+        with self.assertRaises(kobra.KobraError):
+            h.cmd_file_print("a.gcode", trays=[1], filaments=[{"colour": "#FF0000", "type": "PLA"}])
+        self.assertEqual(len(h.printer.started), 1)
+
+
 def loaded_slot(i, box=0, type_="PLA", color=(255, 0, 0)):
     return {"global_index": box * 4 + i, "box_id": box, "box_pos": box, "index": i, "status": 5, "type": type_,
             "color": list(color), "rfid": None, "sku": None, "activity": ""}
