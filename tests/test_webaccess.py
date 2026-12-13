@@ -125,6 +125,38 @@ class Server(unittest.TestCase):
         self.assertEqual(status, 429)
         self.assertFalse(self.c.cookie)
 
+    def test_wrong_tokens_lock_out_only_their_own_address(self):
+        for _ in range(5):
+            self.web.sign_in("x" * 43, ip="192.0.2.66")
+        self.assertTrue(self.web.limiter("192.0.2.66").locked())
+        self.assertEqual(self.c.login(self.token)[0], 303)   # 127.0.0.1 is not locked by another device
+
+    def test_a_client_not_signed_in_has_the_header_deadline_for_the_whole_request(self):
+        import socket
+        with mock.patch.object(webaccess.bridge, "HEADER_DEADLINE", 0.5):
+            s = socket.create_connection(("127.0.0.1", self.web.port), timeout=10)
+            self.addCleanup(s.close)
+            s.sendall(b"POST /login HTTP/1.1\r\nHost: 127.0.0.1\r\nOrigin: http://127.0.0.1\r\n"
+                      b"Content-Type: application/x-www-form-urlencoded\r\nContent-Length: 4000\r\n\r\ntoken=")
+            start = time.monotonic()
+            data = s.recv(4096)   # the server cuts it short instead of waiting for 4000 bytes
+            self.assertLess(time.monotonic() - start, 5)
+            self.assertNotIn(b"303", data)
+
+    def test_at_most_per_client_connections_from_one_address(self):
+        import socket
+        held = [socket.create_connection(("127.0.0.1", self.web.port), timeout=10) for _ in range(webaccess.PER_CLIENT)]
+        for c in held:
+            self.addCleanup(c.close)
+        wait(lambda: sum(self.web.server.clients.values()) == webaccess.PER_CLIENT)
+        extra = socket.create_connection(("127.0.0.1", self.web.port), timeout=10)
+        self.addCleanup(extra.close)
+        self.assertEqual(extra.recv(10), b"")   # closed at once
+        for c in held:
+            c.close()
+        wait(lambda: not self.web.server.clients)   # every slot given back
+        self.assertEqual(self.c.request("GET", "/", headers={"Origin": None})[0], 200)
+
     def test_an_empty_token_counts_as_wrong(self):
         for _ in range(5):
             self.c.login("")
@@ -205,6 +237,8 @@ class Server(unittest.TestCase):
         self.assertTrue(anyip.host_ok("10.0.0.9"))
         self.assertFalse(anyip.host_ok("rebind.example:1"))
         self.assertFalse(anyip.host_ok("[fe80::1]:1"))
+        for odd in ("0.0.0.0:1", "255.255.255.255:1", "224.0.0.1:1"):
+            self.assertFalse(anyip.host_ok(odd), odd)
 
     def test_cross_site_requests_are_refused(self):
         self.c.login(self.token)
@@ -283,6 +317,7 @@ class Server(unittest.TestCase):
 class Role(unittest.TestCase):
     def test_allowed(self):
         for ok in ({"type": "hello"}, {"type": "lease", "camera": True}, {"type": "cmd", "cmd": "set_temp"},
+                   {"type": "fleet", "printer": "p2", "action": "pause"},
                    {"type": "cmd", "cmd": "file_print"}, {"type": "fleet"}, {"type": "video_ack"}):
             self.assertTrue(webaccess.allowed(ok), ok)
         for no in ({"type": "save_settings"}, {"type": "ui_language"}, {"type": "dashboard"}, {"type": "preset_pick"},
@@ -294,7 +329,7 @@ class Role(unittest.TestCase):
                    {"type": "cmd", "cmd": "open_diagnostics"}, {"type": "cmd", "cmd": "open_link"},
                    {"type": "cmd", "cmd": "printers_found"}, {"type": "cmd", "cmd": "checkup"},
                    {"type": "cmd", "cmd": "choose_printer"}, {"type": "cmd", "cmd": "search_printer"},
-                   {"type": "cmd"}, "hello", None, []):
+                   {"type": "cmd"}, {"type": "fleet", "printer": "p2", "use": True}, "hello", None, []):
             self.assertFalse(webaccess.allowed(no), no)
 
     def test_remote_config_keeps_no_secret(self):

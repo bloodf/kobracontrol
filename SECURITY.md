@@ -168,16 +168,22 @@ Anycubic's cloud. Turning it on changes what leaves your computer:
   plain form can't send. There are no CORS headers; the page runs under the same strict CSP with a fresh
   script nonce as in the Device tab, and can't be framed.
 - **What a signed-in browser can do.** Monitoring, the camera, and the printer controls the page
-  offers, with the same confirmations and the same refusals by the printer's state. It can't change
-  Settings or the printer in use, read or change the certificate, the bridge key or Anycubic Cloud's
-  sign-in, save diagnostics, use the G-code console, rename the printer or change its Print Assist
-  switches, search the network, or answer OrcaSlicer's permission prompts. The configuration it is sent
-  has no addresses, URLs, paths or keys. Heating, print settings during a print and drying over Anycubic
-  Cloud stay off as everywhere else.
+  offers, with the same confirmations and the same refusals by the printer's state; the Printers tab's
+  pause, resume and stop reach every saved printer, as in the tab. It can't change Settings or the
+  printer in use, read or change the certificate, the bridge key or Anycubic Cloud's sign-in, save
+  diagnostics, use the G-code console, rename the printer or change its Print Assist switches, search the
+  network, or answer OrcaSlicer's permission prompts. The configuration it is sent has no credentials,
+  keys, Spoolman or camera URLs, certificate paths or printer addresses; the printer's status and the
+  Printers tab still show printer addresses, as in the tab. Heating, print settings during a print and
+  drying over Anycubic Cloud stay off as everywhere else.
+- **Limits.** A device that is not signed in has 10 seconds for a whole request and at most 4
+  connections at once; wrong tokens are counted per address, so one device can't lock others out.
 - **What it does not protect.** The traffic is plain HTTP. On a network you share, anyone who can read
   it can read the token at sign-in and the session cookie afterwards. Reach the page through Tailscale,
   WireGuard or another VPN (they encrypt), or an SSH tunnel to `127.0.0.1`, and never forward the port
-  on your router. A signed-in browser can stop a print or start one: treat the token like a password.
+  on your router. Browsers send a cookie to every port of a host, so another web service on this
+  computer's address or name also receives the session cookie. A signed-in browser can stop a print or
+  start one: treat the token like a password.
 
 ## What asks first
 

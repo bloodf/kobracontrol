@@ -42,6 +42,9 @@ SESSION_S = 7 * 24 * 3600
 SESSIONS_MAX = 16
 FORM_MAX = 4096
 REPLY_PREFIX = "webaccess:"   # this server's page replies, apart from the Device tab's (pagehost.REPLY_PREFIX)
+POLLS = 4                     # long polls waiting at once: pagehost's channel keeps 4 pages
+PER_CLIENT = 4                # connections at once from one address (bridge's cap is 8 in all)
+LIMITERS_MAX = 256            # addresses whose wrong tokens are counted
 LOOPBACK = "127.0.0.1"
 ANY = "0.0.0.0"
 
@@ -70,8 +73,11 @@ SAFE_SETTINGS = ("printer_name", "ui_language", "camera_enabled", "auto_leveling
 
 
 def allowed(message):
-    """Whether a remote browser may send this page message."""
+    """Whether a remote browser may send this page message. The Printers tab's Open (fleet with use) changes the
+    printer this computer uses: OrcaSlicer's."""
     if not isinstance(message, dict) or message.get("type") not in KINDS:
+        return False
+    if message["type"] == "fleet" and message.get("use") is not None:
         return False
     return message["type"] != "cmd" or message.get("cmd") in COMMANDS
 
@@ -171,6 +177,38 @@ class _Channel(pagehost.Channel):
 
 
 class _Server(bridge._Server):
+    """The bridge's server (at most CONNECTIONS_MAX connections), at most PER_CLIENT of them from one address: a device
+    that only opens connections can't take every slot from a signed-in browser."""
+
+    def __init__(self, *args, **kwargs):
+        self.clients, self.owner, self.clients_lock = {}, {}, threading.Lock()   # address -> count, request -> address
+        super().__init__(*args, **kwargs)
+
+    def process_request(self, request, client_address):
+        ip = client_address[0] if client_address else ""
+        with self.clients_lock:
+            if self.clients.get(ip, 0) >= PER_CLIENT:
+                refused = True
+            else:
+                refused = False
+                self.clients[ip] = self.clients.get(ip, 0) + 1
+                self.owner[request] = ip
+        if refused:
+            bridge.socketserver.TCPServer.shutdown_request(self, request)   # closed at once, never counted
+            return
+        super().process_request(request, client_address)
+
+    def shutdown_request(self, request):   # every counted request ends here (its thread, or the bridge's own cap)
+        super().shutdown_request(request)
+        with self.clients_lock:
+            ip = self.owner.pop(request, None)
+            if ip is not None:
+                left = self.clients.get(ip, 0) - 1
+                if left > 0:
+                    self.clients[ip] = left
+                else:
+                    self.clients.pop(ip, None)
+
     def server_bind(self):
         bridge.socketserver.TCPServer.server_bind(self)   # no getfqdn lookup
         self.server_name, self.server_port = self.server_address[0], self.server_address[1]
@@ -185,19 +223,29 @@ class WebAccess:
         self.bind, self.port, self.folder, self.page, self.on_message, self.refuse = bind, port, folder, page, on_message, refuse
         self.hosts, self.log, self.clock = hosts, log, clock
         self.channel = _Channel(clock)
-        self.polls = threading.BoundedSemaphore(pagehost.POLLS_MAX)
-        self.limiter = bridge._Limiter(clock)
+        self.polls = threading.BoundedSemaphore(POLLS)
+        self.limiters = {}   # client address -> bridge._Limiter: wrong tokens counted per address
         self.sessions = {}   # session id -> expiry (monotonic)
         self.lock = threading.Lock()
         self.server = self.thread = None
 
     # sessions -----------------------------------------------------------------------------------------------------
 
-    def sign_in(self, token):
-        """A new session id for the right token, else None (counted towards the lockout)."""
+    def limiter(self, ip=""):
+        """The sign-in limiter of one client address: a device sending wrong tokens locks only itself out."""
+        with self.lock:
+            limiter = self.limiters.get(ip)
+            if limiter is None:
+                if len(self.limiters) >= LIMITERS_MAX:   # ponytail: the oldest address forgotten; enough for a home LAN
+                    del self.limiters[next(iter(self.limiters))]
+                limiter = self.limiters[ip] = bridge._Limiter(self.clock)
+            return limiter
+
+    def sign_in(self, token, ip=""):
+        """A new session id for the right token, else None (counted towards that address's lockout)."""
         stored = _stored(self.folder)
         if not stored or not hmac.compare_digest(_digest(token).encode(), stored.encode()):
-            self.limiter.wrong_key()
+            self.limiter(ip).wrong_key()
             return None
         sid = secrets.token_urlsafe(32)
         with self.lock:
@@ -239,7 +287,9 @@ class WebAccess:
         name = m.group(1).strip("[]")
         ip = _ip(name)
         if ip is not None:
-            return ip.version == 4 and (self.bind == ANY or str(ip) in (self.bind, LOOPBACK))
+            if ip.version != 4 or ip.is_unspecified or ip.is_multicast or str(ip) == "255.255.255.255":
+                return False
+            return self.bind == ANY or str(ip) in (self.bind, LOOPBACK)
         return name == "localhost" or name in (self.hosts() or [])
 
     # lifecycle ----------------------------------------------------------------------------------------------------
@@ -355,9 +405,13 @@ class _Handler(bridge._Handler):
         if post and site and site != "same-origin":   # a link from elsewhere may open the page (no cookie: SameSite=Strict)
             self._refused(403, "site")
             return False
+        return True
+
+    def _admit(self):
+        """A signed-in request: the whole-request deadline ends (a long poll waits, the page is large). Before this,
+        a client that is not signed in has HEADER_DEADLINE for everything, sign-in included."""
         self._deadline.cancel()
         self.connection.settimeout(bridge.SOCKET_TIMEOUT)
-        return True
 
     def do_GET(self):
         path = self.path.split("?", 1)[0]
@@ -367,6 +421,7 @@ class _Handler(bridge._Handler):
             return self._send(404, {"error": "not found"})
         if not self.web.valid(self._session()):
             return self._login_page()
+        self._admit()
         html, csp = pagehost.page_with_nonce(self.web.page())
         self._send(200, html.encode("utf-8"), "text/html; charset=utf-8", csp)
 
@@ -384,6 +439,7 @@ class _Handler(bridge._Handler):
             return self._refused(404, "path")
         if not self.web.valid(self._session()):
             return self._refused(401, "session")
+        self._admit()
         sid = (self.headers.get("X-Orca-Session") or "").strip()
         if not pagehost.SESSION_RE.fullmatch(sid):
             return self._refused(400, "page session")
@@ -417,8 +473,9 @@ class _Handler(bridge._Handler):
         self._send(status, body.encode("utf-8"), "text/html; charset=utf-8", LOGIN_CSP)
 
     def _login(self):
-        web = self.web
-        if web.limiter.locked() or not web.limiter.allow():
+        web, ip = self.web, self.client_address[0] if self.client_address else ""
+        limiter = web.limiter(ip)
+        if limiter.locked() or not limiter.allow():
             self._drain()
             return self._login_page(429, "locked")
         try:
@@ -433,10 +490,10 @@ class _Handler(bridge._Handler):
         token = (form.get("token") or [""])[0].strip()
         if not _stored(web.folder):
             return self._login_page(503, "none")
-        sid = web.sign_in(token) if token else None
+        sid = web.sign_in(token, ip) if token else None
         if sid is None:
             if not token:
-                web.limiter.wrong_key()
+                limiter.wrong_key()
             web.log("kobracontrol: web access sign-in refused")
             return self._login_page(403, "wrong")
         web.log("kobracontrol: web access sign-in")
