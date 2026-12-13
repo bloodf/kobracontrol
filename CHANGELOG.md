@@ -30,6 +30,7 @@ All notable changes are listed here, in the [Keep a Changelog](https://keepachan
 - Resetting a slot card's preset to automatic forgets only this printer's choice. The choice made in Spooler or on another printer for the same filament stays, and no `spooler` folder is created on a computer without Spooler.
 - A preset picked for a tagged spool is found again when the printer reports the tag with other upper/lower case or spacing.
 - A sliced file with a filament weight that is not a number, infinite or negative no longer sends that weight to Spoolman (a negative one added filament back to the spool).
+- Malformed data no longer breaks a whole read: a Spooler stock row whose colours are not a list, a deeply nested answer from Anycubic Cloud, and an ACE box report whose id is a list or an object.
 
 ## [0.31.2] - 2026-12-11
 

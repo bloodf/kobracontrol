@@ -2,7 +2,9 @@
 malformed remote data. Run: python3 -m unittest tests.test_fable_data"""
 
 import os
+import shutil
 import sys
+import tempfile
 import unittest
 from unittest import mock
 
@@ -12,8 +14,11 @@ sys.path[:0] = [os.path.join(ROOT, "src", "kobracontrol"), os.path.join(ROOT, "t
 import io  # noqa: E402
 import zipfile  # noqa: E402
 
+import cloud  # noqa: E402
 import diagnostics  # noqa: E402
 import jobs  # noqa: E402
+import kobra  # noqa: E402
+import peers  # noqa: E402
 import usage  # noqa: E402
 from test_usage import FakeSpoolman, LedgerCase  # noqa: E402
 
@@ -100,6 +105,30 @@ class SliceWeightTests(LedgerCase):
                                                                  {"index": 2, "weight": 1.5}])
         self.assertEqual(job.per_slot, {0: 1.5})
         self.assertIsNone(host.remember_job("q.gcode", {0: 0}, [{"index": 0, "weight": float("inf")}]))
+
+
+class MalformedRemoteDataTests(unittest.TestCase):
+    """KBR-023: malformed data from Spooler, Anycubic Cloud or the printer is handled, not raised."""
+
+    def test_a_stock_row_with_colours_not_a_list(self):
+        self.assertEqual(peers._row({"id": 4, "colours": 5})["colours"], [])
+
+    def test_deeply_nested_cloud_json(self):
+        nested = "[" * 200000
+        self.assertEqual(cloud._obj("{" * 200000), {})
+        account = cloud.Account(os.path.join(self.tmp(), "cloud.json"), http=lambda *a, **k: (200, nested.encode()))
+        with self.assertRaises(cloud.CloudError):
+            account._call("GET", "/x", None, False, 5)
+
+    def test_a_box_whose_id_is_unhashable(self):
+        old = [{"id": 0, "slots": []}]
+        merged = kobra._merge_boxes(old, [{"id": [1], "slots": []}, {"id": {"a": 1}, "slots": []}])
+        self.assertEqual(len(merged), 3)
+
+    def tmp(self):
+        folder = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, folder, True)
+        return folder
 
 
 if __name__ == "__main__":
