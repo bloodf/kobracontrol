@@ -337,13 +337,13 @@ class Role(unittest.TestCase):
                   "settings": {**settings.DEFAULTS, "host": "192.168.1.9", "camera_url": "http://u:pw@cam/s",
                                "spoolman_url": "http://u:pw@spool:7912", "console_enabled": True, "web_hosts": ["x.ts.net"],
                                "printers": [{"id": "p1", "name": "KX", "host": "192.168.1.9", "cloud": "", "camera_url": "http://u:pw@c"}]},
-                  "certificate": {"found": True, "source": "/Users/me/Library/AnycubicSlicerNext/cert.pem"},
+                  "certificate": {"found": True, "source": "/opt/slicer-data/cert.pem"},
                   "spooler": {"installed": True, "url": "http://127.0.0.1:7913"},
                   "located": {"address": "192.168.1.9", "spoolman_url": "http://u:pw@spool"},
                   "bridge": {"key": "secret-key", "port": 8765}, "web": {"has_token": True}, "setup": {"host": "192.168.1.9"}}
         out = webaccess.outbound(config)
         text = json.dumps(out)
-        for secret in ("192.168.1.9", "pw@", "secret-key", "/Users/me", "7913", "x.ts.net", "8765", "spool:", "spoolman_url"):
+        for secret in ("192.168.1.9", "pw@", "secret-key", "/opt/slicer-data", "7913", "x.ts.net", "8765", "spool:", "spoolman_url"):
             self.assertNotIn(secret, text)
         self.assertEqual(out["settings"]["printers"], [{"id": "p1", "name": "KX", "cloud": ""}])
         self.assertFalse(out["settings"]["console_enabled"])
