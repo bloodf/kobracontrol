@@ -15,6 +15,7 @@ All notable changes are listed here, in the [Keep a Changelog](https://keepachan
 
 - The camera's ffmpeg may open only the stream's own protocols (`-protocol_whitelist`), so a redirect or a playlist can't make it read a local file.
 - A user name and password in the camera stream URL are hidden in the page, in camera errors and in Save diagnostics.
+- Save diagnostics also hides host names in links and in `host=`/`Host:` values (a `.local` or Tailscale printer name, the Spoolman host), IPv6 addresses, whole UUIDs and quoted passwords that contain spaces. The README and setup guide list what is hidden.
 - The Device tab's page can't set a camera stream URL through Settings > Printers either; it is set in the Kobra Control tab, where OrcaSlicer asks about its host.
 - A printer reached by name can't point the camera at this computer's own address.
 - The camera's name lookup never holds up OrcaSlicer's window: it uses the last answer while the name is looked up again, and only one lookup runs per name at a time. A name not answered yet is no longer logged as a stream "not on the printer".

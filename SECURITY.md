@@ -115,8 +115,9 @@ Anycubic's cloud. Turning it on changes what leaves your computer:
   moves it, and the light stays off: those commands are refused in the plugin before anything is sent. The
   Files tab lists, prints and deletes files in the account's cloud storage.
 - **Save diagnostics** (Settings > General) writes a text file into the plugin's own storage folder and sends it
-  nowhere. Tokens, keys, e-mail and MAC addresses, serial numbers, cloud printer ids, IP addresses and the user
-  name in folder paths are replaced before it is written.
+  nowhere. Tokens, keys, passwords (also quoted ones with spaces), e-mail and MAC addresses, serial numbers and other
+  long ids, UUIDs, cloud printer ids, IPv4 and IPv6 addresses, host names in links and in `host=`/`Host:` values,
+  and the user name in folder paths are replaced before it is written. File names and printer names stay.
 - **Your sign-in:** the plugin never asks for your password. **Sign in at Anycubic** opens Anycubic's own
   sign-in page (`uc.makeronline.com`) in your system browser (`open`, `xdg-open` or the Windows shell, only for
   that exact host; OrcaSlicer may ask you to allow it), with a random `state`. Anycubic then sends the browser to

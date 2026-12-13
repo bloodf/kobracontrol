@@ -304,7 +304,7 @@ More than one copy of Kobra Control is installed, and OrcaSlicer runs only one o
 <details>
 <summary>Where are Kobra Control's logs? What do I send with a bug report?</summary>
 
-Press **Settings > General > Save diagnostics**. It writes a text file into a `diagnostics` folder inside the plugin's own storage folder, shows its full path and has **Open folder**. The file holds the versions, how the printer is reached, the last log lines and more, with passwords, tokens, e-mail addresses, serial numbers and addresses hidden. Attach that file to the issue. There is no separate Kobra Control log file to look for, and no Python is needed.
+Press **Settings > General > Save diagnostics**. It writes a text file into a `diagnostics` folder inside the plugin's own storage folder, shows its full path and has **Open folder**. The file holds the versions, how the printer is reached, the last log lines and more, with passwords, tokens, e-mail addresses, IP and MAC addresses, the host names in links and `host=` values, serial numbers and other long ids hidden (file names and printer names stay; read it before you post it). Attach that file to the issue. There is no separate Kobra Control log file to look for, and no Python is needed.
 </details>
 
 <details>

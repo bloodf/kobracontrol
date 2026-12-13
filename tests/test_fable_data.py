@@ -9,6 +9,7 @@ from unittest import mock
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path[:0] = [os.path.join(ROOT, "src", "kobracontrol"), os.path.join(ROOT, "tests")]
 
+import diagnostics  # noqa: E402
 import usage  # noqa: E402
 from test_usage import FakeSpoolman, LedgerCase  # noqa: E402
 
@@ -50,6 +51,30 @@ class UnexpectedBookingErrorTests(LedgerCase):
         self.assertEqual(host.ledger.pending(), [])
         self.assertEqual(sorted((u["slot"], u["grams"]) for u in host.ledger.unconfirmed), [(0, 2.0), (1, 3.0)])
         self.assertEqual(sorted((u["slot"], u["grams"]) for u in self.saved()["unconfirmed"]), [(0, 2.0), (1, 3.0)])
+
+
+class DiagnosticsMaskTests(unittest.TestCase):
+    """KBR-018: one line per class of identifier the docs say is hidden."""
+
+    def test_mask_table(self):
+        for raw, masked in [
+            ("GET http://kobra-x.local:18910/info", "GET http://[host-1]:18910/info"),
+            ("spoolman at https://spool.tail1234.ts.net/api", "spoolman at https://[host-1]/api"),
+            ("rtsp://[hidden]@cam.lan/live", "rtsp://[hidden]@[host-1]/live"),
+            ("http://localhost:7912 and http://127.0.0.1:7912", "http://localhost:7912 and http://[ip-1]:7912"),
+            ('"host": "printer.home", host=box', '"host": "[host-1]", host=[host-2]'),
+            ("Host: kobra.example:8780", "Host: [host-1]:8780"),
+            ("host=10.0.0.5", "host=[ip-1]"),
+            ("from fe80::1c2b:3a4d%en0 and 2001:db8:0:0:0:0:0:7", "from [ip-1] and [ip-2]"),
+            ("at http://[fd7a:115c::1]:8780/", "at http://[[ip-1]]:8780/"),
+            ("12:34:56 started", "12:34:56 started"),
+            ("printer 0f8fad5b-d9cb-469f-a165-70867728950e", "printer [id]"),
+            ('"password": "correct horse battery"', '"password": "[hidden]"'),
+            ("{'secret': 'two words'}", "{'secret': '[hidden]'}"),
+            ('"token": "a\\"b c"', '"token": "[hidden]"'),
+        ]:
+            with self.subTest(raw=raw):
+                self.assertEqual(diagnostics.mask(raw), masked)
 
 
 if __name__ == "__main__":
