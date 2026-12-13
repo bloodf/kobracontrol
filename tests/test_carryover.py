@@ -86,7 +86,79 @@ class CarryOver(unittest.TestCase):
         """Its folder holds that account's Anycubic sign-in (cloud.json)."""
         self.kobra("_subscribed", "user2", "5d572581-28dc-4c72-a044-36a3d26f7982", extra={"cloud.json": "{}"})
         self.assertEqual(carryover.recover(self.folder("_subscribed", "user1", "5d572581-28dc-4c72-a044-36a3d26f7982")), "")
-        self.assertEqual(carryover.recover(self.folder("kobracontrol_any")), "")
+
+    def test_file_install_takes_the_orca_cloud_install_without_its_sign_ins(self):
+        """KBR-039: moving from the Orca Cloud copy back to a sideloaded wheel keeps the printers. A file install's
+        folder is not keyed by Orca account, so it never takes cloud.json (the Anycubic sign-in) or bridge_key.txt."""
+        cloud = self.kobra("_subscribed", "user1", "5d572581-28dc-4c72-a044-36a3d26f7982",
+                           extra={"addresses.json": {"p": "192.0.2.5"}, "cloud.json": {"token": "t"},
+                                  "bridge_key.txt": "k", "wizard.json": {"done": True}})
+        new = self.folder("kobracontrol_any")
+        self.assertEqual(carryover.recover(new), cloud)
+        with open(os.path.join(new, "settings.json"), encoding="utf-8") as f:
+            self.assertEqual(json.load(f)["printers"], PRINTERS["printers"])
+        self.assertTrue(os.path.exists(os.path.join(new, "addresses.json")))
+        for name in ("cloud.json", "bridge_key.txt"):
+            self.assertFalse(os.path.exists(os.path.join(new, name)), name)
+
+    def test_file_install_never_takes_tls_ledger_or_web_token_from_an_orca_cloud_install(self):
+        """Like cloud.json: an Orca Cloud copy gives a file install SHARED_FILES only; the web token digest, tls/ and the
+        ledger come from the newest file install, or not at all."""
+        cloud = self.kobra("_subscribed", "user1", "listing", extra={"web_access.json": {"digest": "d"},
+                                                                   "holder.json": {"h": 1}})
+        usage.LedgerStore(os.path.join(cloud, "usage_ledger.json")).save([usage.Job("192.0.2.5", "a.gcode", {0: 1.0})], [])
+        os.makedirs(os.path.join(cloud, "tls"))
+        with open(os.path.join(cloud, "tls", "client.key"), "w", encoding="utf-8") as f:
+            f.write("k")
+        new = self.folder("kobracontrol_any")
+        self.assertEqual(carryover.recover(new), cloud)
+        self.assertTrue(os.path.exists(os.path.join(new, "holder.json")))
+        for name in ("web_access.json", "tls", "usage_ledger.json"):
+            self.assertFalse(os.path.exists(os.path.join(new, name)), name)
+
+    def test_file_install_takes_the_newest_of_file_and_cloud_installs(self):
+        self.kobra("kobracontrol_any", settings={**PRINTERS, "printer_name": "old"}, age=3600)
+        cloud = self.kobra("_subscribed", "user1", "listing", settings={**PRINTERS, "printer_name": "cloud"}, age=60)
+        self.assertEqual(carryover.recover(self.folder("kobracontrol_any (1)")), cloud)
+        with open(os.path.join(self.data, "kobracontrol_any (1)", "settings.json"), encoding="utf-8") as f:
+            self.assertEqual(json.load(f)["printer_name"], "cloud")
+
+    def test_wheel_cloud_wheel_keeps_the_sign_in_of_the_earlier_wheel(self):
+        """The Orca Cloud copy gives the printers; the sign-in and key it can't give come from the newest file install."""
+        self.kobra("kobracontrol_any", settings={**PRINTERS, "printer_name": "wheel"}, age=3600,
+                   extra={"cloud.json": {"token": "wheel"}, "bridge_key.txt": "wheel-key"})
+        cloud = self.kobra("_subscribed", "user1", "listing", settings={**PRINTERS, "printer_name": "cloud"}, age=60,
+                           extra={"cloud.json": {"token": "cloud"}, "bridge_key.txt": "cloud-key"})
+        new = self.folder("kobracontrol_any (1)")
+        self.assertEqual(carryover.recover(new), cloud)
+        read = lambda name: open(os.path.join(new, name), encoding="utf-8").read()  # noqa: E731
+        self.assertEqual(json.loads(read("settings.json"))["printer_name"], "cloud")
+        self.assertEqual((json.loads(read("cloud.json")), read("bridge_key.txt")), ({"token": "wheel"}, "wheel-key"))
+
+    def test_a_sign_out_in_the_newest_install_stays_signed_out(self):
+        self.kobra("kobracontrol_any", age=3600, extra={"cloud.json": {"token": "old"}})
+        newest = self.kobra("kobracontrol_any (1)", age=60)   # signed out: no cloud.json
+        new = self.folder("kobracontrol_any (2)")
+        self.assertEqual(carryover.recover(new), newest)
+        self.assertFalse(os.path.exists(os.path.join(new, "cloud.json")))
+
+    def test_file_install_never_guesses_between_two_orca_accounts(self):
+        """Kobra Control can't tell which Orca account is signed in, so with two accounts' copies it takes neither."""
+        self.kobra("_subscribed", "user1", "listing", age=60)
+        self.kobra("_subscribed", "user2", "listing", age=30)
+        self.folder("_subscribed", "user3", "other-plugin", files={"settings.json": PRINTERS})   # not Kobra Control
+        new = self.folder("kobracontrol_any")
+        self.assertEqual(carryover.recover(new), "")
+        self.assertFalse(os.path.exists(os.path.join(new, "settings.json")))
+        old = self.kobra("kobracontrol_old", age=3600)   # file installs are still taken
+        self.assertEqual(carryover.recover(new), old)
+
+    def test_file_install_never_overwrites_its_own_files(self):
+        self.kobra("_subscribed", "user1", "listing", extra={"addresses.json": {"p": "192.0.2.5"}})
+        new = self.folder("kobracontrol_any", files={"addresses.json": {"mine": "198.51.100.1"}})
+        self.assertTrue(carryover.recover(new))
+        with open(os.path.join(new, "addresses.json"), encoding="utf-8") as f:
+            self.assertEqual(json.load(f), {"mine": "198.51.100.1"})
 
     def test_other_plugins_and_empty_settings_are_never_taken(self):
         self.folder("u1control_any", files={"u1control-icon.png": "x", "settings.json": PRINTERS})

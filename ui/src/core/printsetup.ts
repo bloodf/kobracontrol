@@ -32,3 +32,12 @@ export function checkChoice(filaments: readonly PdFilament[], slots: readonly Pd
 
 /** One key for a set of warnings: a confirmation belongs to exactly that set. */
 export const issueKey = (issues: readonly PdIssue[]): string => issues.map(i => i.id).sort().join('|');
+
+/** file_print's trays and filaments, indexed by project filament (printsetup.tray_list's shape); -1 where none is chosen. */
+export function trayList(filaments: readonly PdFilament[], trays: Record<string, number>) {
+  const size = Math.max(0, ...filaments.map(f => f.index + 1));
+  const ids: number[] = Array.from({ length: size }, () => -1);
+  const fils = Array.from({ length: size }, () => ({ colour: '#FFFFFF', type: '' }));
+  for (const f of filaments) { ids[f.index] = trays[String(f.index)] ?? -1; fils[f.index] = { colour: f.colour, type: f.type }; }
+  return { trays: ids, filaments: fils };
+}
