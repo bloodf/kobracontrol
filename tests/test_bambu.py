@@ -1,4 +1,4 @@
-"""Run: python3 -m unittest tests/test_bambu.py -v"""
+"""Run: python3 -m unittest tests.test_bambu -v"""
 
 import json
 import os
@@ -6,7 +6,7 @@ import sys
 import unittest
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-sys.path[:0] = [os.path.join(ROOT, "src", "kobracontrol")]
+sys.path[:0] = [os.path.join(ROOT, "src", "kobracontrol"), os.path.join(ROOT, "tests")]
 
 import ace  # noqa: E402
 import bambu  # noqa: E402
