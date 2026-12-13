@@ -922,6 +922,20 @@ class ServiceCommands(unittest.TestCase):
                 self.call("skip_objects", names=names)
         self.printer.skip_objects.assert_not_called()
 
+    def test_an_object_named_none_can_be_skipped_and_skipped_ones_are_not_sent_again(self):
+        """KBR-044: None (no name) is dropped before str(); an object really named "None" stays; names already
+        skipped are left out of the request."""
+        self.conn._view = {**ace_view(), "state": "printing", "filename": "a.gcode", "skipped_objects": ["A"]}
+        self.printer.file_details.return_value = {"objects_skip_parts": ["None", None, "", "A", {"name": None}]}
+        self.assertEqual(self.call("objects")["objects"], ["None", "A"])
+        self.printer.skip_objects.return_value = {"state": "done", "code": 200}
+        with mock.patch.object(service.kobra, "check_reply"):
+            self.call("skip_objects", names=["None", "A"])
+            self.printer.skip_objects.assert_called_once_with(["None"])
+            self.printer.skip_objects.reset_mock()
+            self.assertEqual(self.call("skip_objects", names=["A"]), {"confirmed": True})
+        self.printer.skip_objects.assert_not_called()
+
     def test_slot_edits_check_slot_material_and_colour(self):
         for slot, typ, colour in ((True, "PLA", "#FF0000"), ("1", "PLA", "#FF0000"), (99, "PLA", "#FF0000"),
                                   (0, "PLA!", "#FF0000"), (0, "", "#FF0000"), (0, "X" * 21, "#FF0000"),

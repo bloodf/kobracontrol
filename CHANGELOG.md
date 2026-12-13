@@ -22,6 +22,7 @@ All notable changes are listed here, in the [Keep a Changelog](https://keepachan
 - A camera stream URL set in Settings that the built-in player can't read now stays with ffmpeg until you change the URL. Before, the built-in player tried it again after a minute, five minutes and so on, and the picture stopped each time.
 - A printer model Kobra Control does not know yet stays status-only for the fan and the camera light too. Before, a fan or light command was still sent to it.
 - A very long job name no longer leaves a space or a dot before ".gcode" in the printer's file name.
+- Skip objects: an object named "None" can be skipped, and objects already skipped are not sent to the printer again.
 
 ### Security
 

@@ -1345,9 +1345,8 @@ class Service(LocatingMixin, FilesMixin, JobsMixin, StockMixin, UsageMixin, Clou
         if data["state"] not in ("printing", "paused") or not data["filename"]:
             raise kobra.KobraError(tr("no print is running"))
         raw = self._printer().file_details(data["filename"]).get("objects_skip_parts")
-        names = [str(o.get("name") if isinstance(o, dict) else o) for o in raw if o not in (None, "")] \
-            if isinstance(raw, list) else []
-        return data, [n for n in names if n and n != "None"]
+        names = [o.get("name") if isinstance(o, dict) else o for o in raw] if isinstance(raw, list) else []
+        return data, [str(n) for n in names if n not in (None, "")]   # None before str(): "None" may be a name (KBR-044)
 
     def cmd_objects(self):
         data, names = self._running_objects()
@@ -1362,6 +1361,9 @@ class Service(LocatingMixin, FilesMixin, JobsMixin, StockMixin, UsageMixin, Clou
         unknown = [n for n in names if n not in objects]
         if unknown:
             raise ValueError(tr("not in %s: %s; nothing was skipped") % (data["filename"], ", ".join(unknown)))
+        names = [n for n in names if n not in data["skipped_objects"]]   # already skipped: not sent again (KBR-044)
+        if not names:
+            return {"confirmed": True}
         return self._answer(self._printer().skip_objects(names), tr("the skip"))
 
     # slots and ACE -----------------------------------------------------------------------------------
