@@ -691,7 +691,8 @@ export const en = {
   'pd.headSlot': 'H{n}',
   'pd.printerLabel': 'Printer',
   'pd.refresh': 'Read the slots again',
-  'pd.slots': 'Slots on the printer',
+  'pd.slotsAria': "Slots on the printer: {list}",
+  'pd.slotItem': "{slot} {what}",
   'pd.warn.material': 'Filament {f} is {a}, but {slot} holds {b}. Only the same material can be selected.',
   'pd.warn.variant': 'Filament {f} is {a}; {slot} holds {b}, the same family but another kind.',
   'pd.warn.empty': 'Filament {f}: {slot} is empty or can’t be used. Choose another slot.',
@@ -1000,6 +1001,11 @@ export const en = {
   'fleet.noAnswer': "The printers didn’t answer in time; trying again.",
   'fleet.summary': "Printers by state",
   'fleet.live': "Live",
+  'fleet.on': "{name}: {text}",
+  'fleet.liveOn': "Live view of {name}",
+  'fleet.pauseOn': "Pause the print on {name}",
+  'fleet.resumeOn': "Resume the print on {name}",
+  'fleet.stopOn': "Stop print on {name}",
 } as const;
 
 export type MessageKey = keyof typeof en;
@@ -1693,7 +1699,8 @@ export const ptBR: Record<MessageKey, string> = {
   'pd.headSlot': 'S{n}',
   'pd.printerLabel': 'Impressora',
   'pd.refresh': 'Ler os slots de novo',
-  'pd.slots': 'Slots na impressora',
+  'pd.slotsAria': "Slots na impressora: {list}",
+  'pd.slotItem': "{slot} {what}",
   'pd.warn.material': 'O filamento {f} é {a}, mas o {slot} tem {b}. Só é possível escolher o mesmo material.',
   'pd.warn.variant': 'O filamento {f} é {a}; o {slot} tem {b}, da mesma família, mas de outro tipo.',
   'pd.warn.empty': 'Filamento {f}: o {slot} está vazio ou não pode ser usado. Escolha outro slot.',
@@ -2002,4 +2009,9 @@ export const ptBR: Record<MessageKey, string> = {
   'fleet.noAnswer': "As impressoras não responderam a tempo; tentando de novo.",
   'fleet.summary': "Impressoras por estado",
   'fleet.live': "Ao vivo",
+  'fleet.on': "{name}: {text}",
+  'fleet.liveOn': "Ao vivo de {name}",
+  'fleet.pauseOn': "Pausar a impressão em {name}",
+  'fleet.resumeOn': "Retomar a impressão em {name}",
+  'fleet.stopOn': "Parar a impressão em {name}",
 };

@@ -3078,6 +3078,25 @@ test('printers tab: every saved printer with state, file, temperatures and pictu
   await post(CONFIG({settings: {...SETTINGS, printers: L.slice(0, 1), active_printer: 'aa1'}}));
   await until(() => !q('[data-tab="fleet"]'), 'the tab goes with the second printer');
 `);
+test('printers tab: a job still preparing (busy) can be stopped; labels name the printer through the catalogue', `
+  await ready(VIEW());
+  await post(CONFIG({settings: {...SETTINGS, printers: [{id: 'aa1', name: 'Bench Kobra', host: '192.168.1.50', cloud: ''}, {id: 'c42', name: 'Garage K2', host: '', cloud: '42'}], active_printer: 'aa1'}}));
+  await until(() => q('[data-tab="fleet"]'), 'the Printers tab');
+  await tab('fleet');
+  await until(() => last('fleet'), 'asked');
+  const card = (o) => ({host: '', active: false, cloud: false, online: true, error: '', state: 'idle', filename: '', progress: null, left: null, nozzle: null, bed: null, image: null, ...o});
+  await reply(last('fleet'), {printers: [card({id: 'aa1', name: 'Bench Kobra', active: true}), card({id: 'c42', name: 'Garage K2', cloud: true, state: 'busy', filename: 'cube.gcode'})]});
+  await until(() => q('[data-printer="c42"]'), 'cards');
+  const c = q('[data-printer="c42"]');
+  assert(q('[data-test="fleet-stop"]', c), 'Stop for a cloud job that is still preparing, as on the Dashboard');
+  assert(!q('[data-test="fleet-pause"]', c), 'Pause waits until it prints');
+  eq(q('[data-test="fleet-stop"]', c).getAttribute('aria-label'), 'Stop print on Garage K2', 'Stop names its printer');
+  eq(q('[data-test="fleet-live"]', c).getAttribute('aria-label'), 'Live view of Garage K2', 'Live names its printer');
+  await click(q('[data-test="fleet-stop"]', c)); await yes();
+  eq([last('fleet').printer, last('fleet').action], ['c42', 'stop'], 'stopped');
+  await reply(last('fleet'), {id: 'c42', action: 'stop'});
+  await until(() => toasts().includes('Garage K2: Stop sent.'), 'said, naming the printer: ' + toasts());
+`);
 test('printers: edit name and address (errors inline), a cloud printer keeps its cloud id, remove with a confirm, quick adds skip saved ones', `
   const L = [{id: 'aa1', name: 'Bench Kobra', host: '192.168.1.50', cloud: ''}, {id: 'bb2', name: 'Desk', host: '192.168.1.60', cloud: ''},
     {id: 'cc3', name: 'Garage', host: '', cloud: '42'}];

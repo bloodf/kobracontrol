@@ -18,6 +18,8 @@ All notable changes are listed here, in the [Keep a Changelog](https://keepachan
 - Web access: controls that stay in OrcaSlicer are left out or off with one reason ("Open Kobra Control in OrcaSlicer for this") instead of failing after the click: Rename, Print Assist, a slot's preset Change, the cloud camera, Edit layout, the first-run search, printer choice and certificate, and the links to Settings. The page reads which messages are allowed from the web access server itself, so the two can't disagree.
 - Anycubic Cloud prints no longer carry auto-leveling or vibration compensation: no reference sends them over the cloud, so they stay out of every cloud order. The Files tab shows its options off over the cloud and sends them off. Correction to 0.31.0's "Cloud prints now carry the print window's options": the print window locks every option for a cloud printer, so none of them was ever chosen there; only the Files tab sent its defaults.
 - Web access: opening the page at a name that is not allowed (or signing in through a proxy) shows a short page saying to add the name under Kobra Control > Settings > Web access > Host names, instead of a bare `{"error": "refused"}`. The name the browser used is not repeated.
+- Printers tab: a cloud job that is still preparing has a Stop button, as on the Dashboard.
+- Translations: the Printers tab's button labels and the print setup's slot summary are whole sentences with the printer's name in them, so every language can order the words its own way.
 
 ### Security
 
