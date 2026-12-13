@@ -17,6 +17,7 @@ can't tell that print from a later one).
 
 import contextlib
 import json
+import math
 import os
 import threading
 import time
@@ -660,8 +661,9 @@ class UsageMixin:
         per_slot = {}
         for f in filaments:
             slot = mapping.get(f["index"])
-            if slot is not None and f.get("weight"):
-                per_slot[slot] = per_slot.get(slot, 0) + f["weight"]
+            weight = f.get("weight")
+            if slot is not None and isinstance(weight, (int, float)) and math.isfinite(weight) and weight > 0:
+                per_slot[slot] = per_slot.get(slot, 0) + weight   # never NaN, inf or negative (KBR-022)
         with self.lock:
             target, bindings = self.target, dict(self.bindings)
         ident = printer_ident(host) if host else (target.ident if target else "")

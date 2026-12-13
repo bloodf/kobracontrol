@@ -9,7 +9,11 @@ from unittest import mock
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path[:0] = [os.path.join(ROOT, "src", "kobracontrol"), os.path.join(ROOT, "tests")]
 
+import io  # noqa: E402
+import zipfile  # noqa: E402
+
 import diagnostics  # noqa: E402
+import jobs  # noqa: E402
 import usage  # noqa: E402
 from test_usage import FakeSpoolman, LedgerCase  # noqa: E402
 
@@ -75,6 +79,27 @@ class DiagnosticsMaskTests(unittest.TestCase):
         ]:
             with self.subTest(raw=raw):
                 self.assertEqual(diagnostics.mask(raw), masked)
+
+
+class SliceWeightTests(LedgerCase):
+    """KBR-022: NaN, infinite and negative slice weights are never booked."""
+
+    def test_plate_weights_keep_only_finite_non_negative_grams(self):
+        buf = io.BytesIO()
+        with zipfile.ZipFile(buf, "w") as z:
+            z.writestr("Metadata/slice_info.config", '<config><plate><metadata key="index" value="1"/>'
+                       '<filament id="1" used_g="nan"/><filament id="2" used_g="-5"/><filament id="3" used_g="inf"/>'
+                       '<filament id="4" used_g="2.5"/></plate></config>')
+        with zipfile.ZipFile(buf) as z:
+            self.assertEqual(jobs._plate_weights(z, 1), {3: 2.5})
+
+    def test_remember_job_skips_bad_weights(self):
+        host = self.start()
+        job = host.remember_job("p.gcode", {0: 0, 1: 1, 2: 0}, [{"index": 0, "weight": float("nan")},
+                                                                 {"index": 1, "weight": -5.0},
+                                                                 {"index": 2, "weight": 1.5}])
+        self.assertEqual(job.per_slot, {0: 1.5})
+        self.assertIsNone(host.remember_job("q.gcode", {0: 0}, [{"index": 0, "weight": float("inf")}]))
 
 
 if __name__ == "__main__":

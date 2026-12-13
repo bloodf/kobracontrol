@@ -29,6 +29,7 @@ All notable changes are listed here, in the [Keep a Changelog](https://keepachan
 - A new storage folder (a second download of the wheel, or a new Orca Cloud listing) now also takes the earlier install's prints waiting to be booked and its Filament use list (added to, never replacing, what is there), the certificate found with Find certificate and the pinned printer certificates, the web access token and the spool holder materials. The Anycubic sign-in, the bridge key, the web access token and the certificate files are created readable by you only.
 - Resetting a slot card's preset to automatic forgets only this printer's choice. The choice made in Spooler or on another printer for the same filament stays, and no `spooler` folder is created on a computer without Spooler.
 - A preset picked for a tagged spool is found again when the printer reports the tag with other upper/lower case or spacing.
+- A sliced file with a filament weight that is not a number, infinite or negative no longer sends that weight to Spoolman (a negative one added filament back to the spool).
 
 ## [0.31.2] - 2026-12-11
 
