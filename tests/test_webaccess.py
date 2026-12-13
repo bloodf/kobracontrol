@@ -247,6 +247,23 @@ class Server(unittest.TestCase):
             status, *_ = Client(self.web.port, host).request("GET", "/", headers={"Origin": None, "Sec-Fetch-Site": "none"})
             self.assertEqual(status, 200, host)
 
+    def test_a_refused_navigation_or_sign_in_names_the_setting_in_a_page(self):
+        """KBR-013: a browser opening an address that is not allowed (or signing in through a proxy) gets a page that
+        says where to fix it, not bare JSON; the Host it sent is never echoed. Channel requests stay JSON."""
+        host = "my-pc.local:%d" % self.web.port
+        for method, path, body, ctype in (("GET", "/", None, "application/json"),
+                                          ("POST", "/login", {"token": "x"}, "application/x-www-form-urlencoded")):
+            status, data, resp = Client(self.web.port, host).request(method, path, body, ctype=ctype,
+                                                                    headers={"Origin": None, "Sec-Fetch-Site": "none"} if method == "GET" else None)
+            self.assertEqual(status, 403, path)
+            self.assertTrue(resp.getheader("Content-Type").startswith("text/html"), path)
+            self.assertIn(b"Settings &gt; Web access &gt; Host names", data)
+            self.assertNotIn(b"my-pc", data)
+            self.assertNotIn(b"<script", data.lower())
+            self.assertIn("default-src 'none'", resp.getheader("Content-Security-Policy"))
+        status, data, resp = Client(self.web.port, host).request("POST", "/orca/message", {"type": "hello"})
+        self.assertEqual((status, resp.getheader("Content-Type")), (403, "application/json"))
+
     def test_a_settings_host_name_is_let_in(self):
         self.hosts.append("printer-pc.tail1234.ts.net")
         c = Client(self.web.port, "printer-pc.tail1234.ts.net")

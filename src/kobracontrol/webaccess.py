@@ -345,17 +345,22 @@ h1 { font-size: 1.25rem; margin: 0; } p { margin: 0; font-size: .9rem; } .err { 
 input, button { font: inherit; padding: .5rem .6rem; border-radius: .4rem; }
 button { cursor: pointer; }
 </style></head>
-<body><form method="post" action="/login">
+<body>%(body)s</body></html>"""
+LOGIN_FORM = """<form method="post" action="/login">
 <h1>Kobra Control</h1>
 <p>%(help)s</p>%(error)s
 <label for="token">%(label)s</label>
 <input id="token" name="token" type="password" autocomplete="current-password" required autofocus maxlength="200">
 <button type="submit">%(button)s</button>
-</form></body></html>"""
+</form>"""
+# A browser refused by its Host or Origin (an address that is not allowed, a proxy's own name): where to fix it, never
+# the name it sent.
+REFUSED_BODY = '<form><h1>Kobra Control</h1><p class="err" role="alert">%(refused)s</p></form>'
 LOGIN_TEXT = {"help": lazy("Enter the access token from Kobra Control > Settings > Web access in OrcaSlicer."),
               "label": lazy("Access token"), "button": lazy("Sign in"), "wrong": lazy("That token is not right."),
               "locked": lazy("Too many wrong tokens: wait a minute, then try again."),
-              "none": lazy("No access token yet: create one in Kobra Control > Settings > Web access in OrcaSlicer.")}
+              "none": lazy("No access token yet: create one in Kobra Control > Settings > Web access in OrcaSlicer."),
+              "refused": lazy("This address is not allowed. Add the name you use under Kobra Control > Settings > Web access > Host names in OrcaSlicer.")}
 
 
 def _html(text):
@@ -393,6 +398,8 @@ class _Handler(bridge._Handler):
         self.web.log("kobracontrol: web access refused a request (%s)" % reason)
         if self.command == "POST":
             self._drain()
+        if reason in ("host", "origin", "site") and (self.command == "GET" or self.path.split("?", 1)[0] == "/login"):
+            return self._page(status, REFUSED_BODY, "")   # a browser navigating, or the sign-in form: say where to fix it
         self._send(status, {"error": "refused"})
 
     def _session(self):
@@ -483,9 +490,13 @@ class _Handler(bridge._Handler):
         return "%s=%s; Path=/; HttpOnly; SameSite=Strict; Max-Age=%d" % (COOKIE, value, max_age)
 
     def _login_page(self, status=200, error=""):
+        self._page(status, LOGIN_FORM, error)
+
+    def _page(self, status, form, error):
         text = {k: _html(tr(v)) for k, v in LOGIN_TEXT.items()}
-        body = LOGIN_HTML % {**text, "lang": i18n.language(), "error": '<p class="err" role="alert">%s</p>' % text[error] if error else ""}
-        self._send(status, body.encode("utf-8"), "text/html; charset=utf-8", LOGIN_CSP)
+        body = form % {**text, "error": '<p class="err" role="alert">%s</p>' % text[error] if error else ""}
+        html = LOGIN_HTML % {"lang": i18n.language(), "body": body}
+        self._send(status, html.encode("utf-8"), "text/html; charset=utf-8", LOGIN_CSP)
 
     def _login(self):
         web, ip = self.web, self.client_address[0] if self.client_address else ""

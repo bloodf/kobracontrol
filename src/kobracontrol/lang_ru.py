@@ -457,6 +457,7 @@ TEXT = {
     'That token is not right.': 'Неверный токен.',
     'Too many wrong tokens: wait a minute, then try again.': 'Слишком много неверных токенов: подождите минуту и попробуйте снова.',
     'No access token yet: create one in Kobra Control > Settings > Web access in OrcaSlicer.': 'Токена доступа ещё нет: создайте его в Kobra Control > Настройки > Веб-доступ в OrcaSlicer.',
+    'This address is not allowed. Add the name you use under Kobra Control > Settings > Web access > Host names in OrcaSlicer.': 'Этот адрес не разрешён. Добавьте используемое имя в Kobra Control > Настройки > Веб-доступ > Имена хостов в OrcaSlicer.',
     'This is not available in a web browser; use Kobra Control in OrcaSlicer.': 'В браузере это недоступно; используйте Kobra Control в OrcaSlicer.',
     'no storage folder for the access token': 'нет папки хранения для токена доступа',
 }

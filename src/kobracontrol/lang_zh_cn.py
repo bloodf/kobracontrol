@@ -455,6 +455,7 @@ TEXT = {
     'That token is not right.': '令牌不正确。',
     'Too many wrong tokens: wait a minute, then try again.': '错误令牌过多：请等待一分钟后重试。',
     'No access token yet: create one in Kobra Control > Settings > Web access in OrcaSlicer.': '尚无访问令牌：请在 OrcaSlicer 的 Kobra Control > 设置 > 网页访问 中创建。',
+    'This address is not allowed. Add the name you use under Kobra Control > Settings > Web access > Host names in OrcaSlicer.': '此地址不被允许。请在 OrcaSlicer 的 Kobra Control > 设置 > 网页访问 > 主机名 中添加你使用的名称。',
     'This is not available in a web browser; use Kobra Control in OrcaSlicer.': '网页浏览器中不可用；请在 OrcaSlicer 中使用 Kobra Control。',
     'no storage folder for the access token': '没有用于保存访问令牌的存储文件夹',
 }

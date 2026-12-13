@@ -17,6 +17,7 @@ All notable changes are listed here, in the [Keep a Changelog](https://keepachan
 - Web access: the Stock tab's Link works when Spoolman is set (it was always off with "No Spoolman address"); the browser is told only that an address is set, never the address.
 - Web access: controls that stay in OrcaSlicer are left out or off with one reason ("Open Kobra Control in OrcaSlicer for this") instead of failing after the click: Rename, Print Assist, a slot's preset Change, the cloud camera, Edit layout, the first-run search, printer choice and certificate, and the links to Settings. The page reads which messages are allowed from the web access server itself, so the two can't disagree.
 - Anycubic Cloud prints no longer carry auto-leveling or vibration compensation: no reference sends them over the cloud, so they stay out of every cloud order. The Files tab shows its options off over the cloud and sends them off. Correction to 0.31.0's "Cloud prints now carry the print window's options": the print window locks every option for a cloud printer, so none of them was ever chosen there; only the Files tab sent its defaults.
+- Web access: opening the page at a name that is not allowed (or signing in through a proxy) shows a short page saying to add the name under Kobra Control > Settings > Web access > Host names, instead of a bare `{"error": "refused"}`. The name the browser used is not repeated.
 
 ### Security
 
