@@ -291,7 +291,9 @@ def slot_match(ctx, slot, spool):
     head, known, generic, ranked = _slot_presets(ctx, slot, spool)
     fits = {r["name"] for r in ranked}
     # no tag uid: the ACE's "rfid" is a read state (2 = identified), the same for every tagged spool (docs/protocol.md)
-    keys = filmatch.observation_keys((spool or {}).get("id"), "", slot.get("sku") or "", head["vendor"], head["type"])
+    # the tag as Spoolman's tag rules compare it (KBR-021): one key whatever its case or spacing
+    keys = filmatch.observation_keys((spool or {}).get("id"), "", spoolman.tag_key(slot.get("tag") or slot.get("sku")),
+                                     head["vendor"], head["type"])
     name, source, used = "", "none", ""
     linked = find_user_preset(spool["orca_preset"], ctx["users"])[0] if (spool or {}).get("orca_preset") else None
     if linked and known.get(linked["name"]):
@@ -323,12 +325,14 @@ def slot_match(ctx, slot, spool):
 
 def remember_slot(ctx, slot, spool, name, paths, write):
     """A slot card's Change: remember name for what the slot holds (its most specific key) on this printer; None
-    forgets the choice made by hand. Raises ValueError for a preset that can't be reported for the slot's material."""
+    forgets this printer's choice made by hand (KBR-020: the default, Spooler's and every printer's, and other printers'
+    choices stay; a store whose folder does not exist, Spooler not installed, is not created). Raises ValueError for a
+    preset that can't be reported for the slot's material."""
     match = slot_match(ctx, slot, spool)
     if name is None:
         for path in paths if match["remembered_key"] else ():
-            filmatch.remember(path, {match["remembered_key"]: ""}, ctx["label"])
-            filmatch.remember(path, {match["remembered_key"]: ""})
+            if os.path.isdir(os.path.dirname(os.fspath(path)) or "."):
+                filmatch.remember(path, {match["remembered_key"]: ""}, ctx["label"])
         return
     if name not in {r["name"] for r in _slot_presets(ctx, slot, spool)[3]} or not match["keys"] or not write:
         raise ValueError(name)
