@@ -429,6 +429,8 @@ TEXT = {
     "the G-code console works only with a printer reached through Rinkhals on your network: Anycubic's LAN mode and Anycubic Cloud take no G-code; nothing was sent": 'консоль G-кода работает только с принтером, доступным через Rinkhals в вашей сети: режим LAN Anycubic и Anycubic Cloud не принимают G-код; ничего не отправлено',
     'the G-code console is off while the printer prints or is paused; nothing was sent': 'консоль G-кода отключена, пока принтер печатает или стоит на паузе; ничего не отправлено',
     'the G-code console': 'консоль G-кода',
+    'changing the fan speed': 'управление вентилятором',
+    'switching the light': 'управление подсветкой',
     "the printer didn't answer in time; the command may still be running": 'принтер не ответил вовремя; команда, возможно, ещё выполняется',
     # Anycubic Cloud sign-in in the browser (cloud.py, guide.py)
     "that is not the address Anycubic's sign-in ended on: sign in at Anycubic, then copy the whole address of the page that can't open (it starts with https://login/?code=) and paste it here": 'это не тот адрес, который открывается после входа в Anycubic: войдите в Anycubic, затем скопируйте полный адрес страницы, которая не открывается (он начинается с https://login/?code=), и вставьте его сюда',

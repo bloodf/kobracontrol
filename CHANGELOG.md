@@ -20,6 +20,7 @@ All notable changes are listed here, in the [Keep a Changelog](https://keepachan
 - Setup guide: choosing Local network no longer gets stuck on the Anycubic account step when Anycubic Cloud was turned on before, and no longer opens Anycubic's sign-in page in your browser.
 - Kobra X head hub: a spool loaded without tapping its tag no longer stays linked to the previous spool in Spoolman. When the colour no longer matches, the slot is linked by colour as usual, so the next print is booked against the right spool.
 - A camera stream URL set in Settings that the built-in player can't read now stays with ffmpeg until you change the URL. Before, the built-in player tried it again after a minute, five minutes and so on, and the picture stopped each time.
+- A printer model Kobra Control does not know yet stays status-only for the fan and the camera light too. Before, a fan or light command was still sent to it.
 
 ### Security
 

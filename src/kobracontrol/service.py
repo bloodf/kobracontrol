@@ -1210,9 +1210,15 @@ class Service(LocatingMixin, FilesMixin, JobsMixin, StockMixin, UsageMixin, Clou
         self._sent(sent)
         return {"nozzle": nozzle, "bed": bed, **({"chamber": chamber} if chamber is not None else {})}
 
+    def _not_read_only(self, data, what):
+        """A status-only model (read_only) refuses the fan and the light too (KBR-016)."""
+        if read_only(data):
+            raise kobra.KobraError(tr(UNKNOWN_MODEL) % (data["mode_id"], what))
+
     def cmd_set_fan(self, pct):
         pct = int(max(0, min(100, _finite(pct))))
         data, printer = self._data(), self._printer()
+        self._not_read_only(data, tr("changing the fan speed"))
         sent = self._sent(printer.set_fan(pct))   # fan/setSpeed, verified on the printer: always sent
         if data["state"] == "printing":
             # Anycubic Slicer Next's Workbench also sets the fan through the running print (UNTESTED): a second
@@ -1222,7 +1228,9 @@ class Service(LocatingMixin, FilesMixin, JobsMixin, StockMixin, UsageMixin, Clou
 
     def cmd_set_light(self, on):
         # Anycubic Slicer Next's camera light (Workbench toggle-light: status 1/0, brightness 100/0)
-        return self._sent(self._printer().set_light(bool(on), 100 if on else 0))
+        printer = self._printer()
+        self._not_read_only(self._data(), tr("switching the light"))
+        return self._sent(printer.set_light(bool(on), 100 if on else 0))
 
     # printer details and Print Assist ------------------------------------------------------------------
     # Messages from Anycubic Slicer Next 2.0.0.3's Workbench page. UNTESTED on our printer (firmware 2.0.2.8): no answer
