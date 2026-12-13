@@ -64,6 +64,7 @@ function usePage(p: Data) {
   autoFeed.value = p.auto_feed;
   printerId.value = p.printer.id ?? printerId.value;
   switching.value = false;
+  refreshing.value = false;   // a Refresh asked of the printer before: its slots are this page's now
 }
 
 const OPTION_LABEL: Record<string, MessageKey> = { auto_leveling: 'files.autoLeveling', vibration_compensation: 'files.vibration',

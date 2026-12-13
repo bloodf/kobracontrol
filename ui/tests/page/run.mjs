@@ -3911,6 +3911,17 @@ test('print setup: the printer card\'s select switches the job to another saved 
   await click(byTest('print'));
   eq(submits()[0].options.auto_leveling, false, 'sent with them');
 `, { boot: {mode: 'print', data: {...PRINT_DATA, printer: {...PRINT_DATA.printer, id: 'a', choices: [{id: 'a', name: 'Bench Kobra'}, {id: 'b', name: 'Desk'}]}}} });
+test('print setup: Refresh, then another printer: the new printer\'s page stops the spinner (KBR-026)', PD_HELP + `
+  await until(() => sent().some(m => m.ready), 'ready posted');
+  await click(byTest('refresh'));
+  assert(sent().some(m => m.refresh), 'Refresh asked');
+  await until(() => byTest('refresh').querySelector('.p-button-loading-icon, [class*="spin"]') || byTest('refresh').classList.contains('p-button-loading'), 'spinning');
+  await pick(byTest('printer-pick'), 'Desk');
+  await post({slots: [], state: 'idle'});   // the old printer's slots answer while switching: not this page's
+  const B = JSON.parse(q('#kobra-boot').textContent).data;
+  await post({page: {...B, printer: {...B.printer, name: 'Desk', host: '192.168.1.60', id: 'b'}}});
+  assert(!byTest('refresh').classList.contains('p-button-loading') && !byTest('refresh').disabled, 'no spinner left on: ' + byTest('refresh').className);
+`, { boot: {mode: 'print', data: {...PRINT_DATA, printer: {...PRINT_DATA.printer, id: 'a', choices: [{id: 'a', name: 'Bench Kobra'}, {id: 'b', name: 'Desk'}]}}} });
 test('print setup: no printer select with one printer', PD_HELP + `
   await until(() => sent().some(m => m.ready), 'ready posted');
   eq(byTest('printer-pick'), null, 'none');

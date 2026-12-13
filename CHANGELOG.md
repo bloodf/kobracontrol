@@ -20,6 +20,7 @@ All notable changes are listed here, in the [Keep a Changelog](https://keepachan
 - Web access: opening the page at a name that is not allowed (or signing in through a proxy) shows a short page saying to add the name under Kobra Control > Settings > Web access > Host names, instead of a bare `{"error": "refused"}`. The name the browser used is not repeated.
 - Printers tab: a cloud job that is still preparing has a Stop button, as on the Dashboard.
 - Translations: the Printers tab's button labels and the print setup's slot summary are whole sentences with the printer's name in them, so every language can order the words its own way.
+- Print setup: pressing Refresh and then choosing another printer no longer leaves the Refresh spinner running.
 
 ### Security
 
