@@ -448,4 +448,13 @@ TEXT = {
     'Spoolman may still be recording the earlier attempt. Wait two minutes, then try again; nothing was sent.': 'Spoolman 可能仍在记录上一次尝试。请等待两分钟后再试；未发送任何内容。',
     "Spoolman did not answer (%s), so Kobra Control can't tell whether it recorded this use and won't send it again. Check the spool in Spoolman, then mark it as checked.": 'Spoolman 没有响应（%s），Kobra Control 无法确定这次用量是否已记录，因此不会再次发送。请在 Spoolman 中检查料盘，然后将其标记为已检查。',
     "Spoolman did not answer about %s g from S%d: %s. Kobra Control can't tell whether it was recorded and won't send it again: check the spool in Spoolman, then mark it as checked under Filament use.": 'Spoolman 没有就 %s g（S%d）作出响应：%s。Kobra Control 无法确定是否已记录，因此不会再次发送：请在 Spoolman 中检查料盘，然后在“耗材用量”中将其标记为已检查。',
+    # web access (webaccess.py)
+    'Enter the access token from Kobra Control > Settings > Web access in OrcaSlicer.': '请输入 OrcaSlicer 中 Kobra Control > 设置 > 网页访问 里的访问令牌。',
+    'Access token': '访问令牌',
+    'Sign in': '登录',
+    'That token is not right.': '令牌不正确。',
+    'Too many wrong tokens: wait a minute, then try again.': '错误令牌过多：请等待一分钟后重试。',
+    'No access token yet: create one in Kobra Control > Settings > Web access in OrcaSlicer.': '尚无访问令牌：请在 OrcaSlicer 的 Kobra Control > 设置 > 网页访问 中创建。',
+    'This is not available in a web browser; use Kobra Control in OrcaSlicer.': '网页浏览器中不可用；请在 OrcaSlicer 中使用 Kobra Control。',
+    'no storage folder for the access token': '没有用于保存访问令牌的存储文件夹',
 }

@@ -2749,6 +2749,35 @@ test('settings: upload bridge is off by default; on, it shows its address, key, 
   await post(CONFIG({settings: {...SETTINGS, bridge_enabled: true}, bridge: BRIDGE({running: false, key: 'k', error: 'port 8765 could not be opened (Address already in use)'})}));
   assert(text(byTest('bridge-state')).includes('Address already in use'), 'error shown: ' + text(byTest('bridge-state')));
 `);
+test('settings: web access is off and on 127.0.0.1 by default; another address warns; a token shows once', `
+  await ready(VIEW());
+  const WEB = extra => ({enabled: false, running: false, bind: '127.0.0.1', port: 8780, error: '', has_token: false, ...extra});
+  await post(CONFIG({web: WEB()}));
+  await tab('settings');
+  await click(q('.oui-settings-link[data-section="web-h"]'));
+  eq(q('input#c-web').checked, false, 'off by default');
+  eq(text(byTest('web-chip')), 'Off', 'chip');
+  assert(!byTest('web-warning'), 'no warning while only this computer can reach it');
+  assert(!byTest('web-token'), 'no token shown before one is made');
+  await pick(byTest('web-bind'), 'All networks (LAN, VPN)');
+  assert(byTest('web-warning') && text(byTest('web-warning')).includes('not encrypted'), 'all networks: the plain HTTP warning');
+  await pick(byTest('web-bind'), 'One address of this computer');
+  assert(byTest('web-bind-address'), 'one address: a field for it');
+  await pick(byTest('web-bind'), 'This computer only (127.0.0.1)');
+  assert(!byTest('web-warning'), 'back to this computer: no warning');
+  await click(byTest('web-new-token'));
+  await until(() => last('web_new_token'), 'token asked');
+  await reply(last('web_new_token'), {token: 'TOKEN-bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb'});
+  await until(() => byTest('web-token'), 'token shown');
+  eq(byTest('web-token').value, 'TOKEN-bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb', 'the token, once');
+  await post(CONFIG({web: WEB({enabled: true, running: true, has_token: true})}));
+  eq(text(byTest('web-state')), 'Listening on http://127.0.0.1:8780', 'running');
+  const asked = __t.sent.filter(m => m.type === 'web_new_token').length;
+  await click(byTest('web-new-token'));
+  await until(() => q('[data-dlg="yes"]'), 'a new token asks first');
+  await click(q('[data-dlg="no"]'));
+  eq(__t.sent.filter(m => m.type === 'web_new_token').length, asked, 'cancelled: no new token');
+`);
 const CLOUD_JS = `
 const CLOUD_ON = extra => CONFIG({settings: {...SETTINGS, cloud_enabled: true, cloud_printer: '', ...extra}});
 const CLOUD_PRINTERS = [{id: '42', name: 'Garage K2', model: 'Kobra 2 Pro', online: true, printing: false},
@@ -3855,8 +3884,8 @@ test('print setup: Portuguese, narrow window, no auto feed without an ACE', PD_H
   const a = q('[data-option="auto_leveling"]').getBoundingClientRect(), b = q('[data-option="vibration_compensation"]').getBoundingClientRect();
   assert(b.top >= a.bottom - 1, 'one column of options');
 `, { boot: {...PD, data: {...PRINT_DATA, auto_feed: null}}, lang: 'pt-BR', pref: 'pt-BR', size: [380, 800] });
-// ------------------------------------------------------------------ settings pages (five, each about one thing)
-const PAGES = ['conn-h', 'printers-h', 'print-h', 'sm-s-h', 'bridge-h', 'needs-h'];
+// ------------------------------------------------------------------ settings pages (seven, each about one thing)
+const PAGES = ['conn-h', 'printers-h', 'print-h', 'sm-s-h', 'bridge-h', 'web-h', 'needs-h'];
 const PAGES_JS = `
 const PAGES = ${JSON.stringify(PAGES)};
 const link = id => q('.oui-settings-link[data-section="' + id + '"]');
@@ -3868,8 +3897,8 @@ const pageShown = () => getComputedStyle(q('.oui-settings-body')).display !== 'n
 test('settings pages: list beside one page; a page opens with focus on its heading and is remembered', PAGES_JS + `
   await ready(VIEW());
   await tab('settings');
-  eq(qa('.oui-settings-link').map(e => e.dataset.section), PAGES, 'six pages');
-  eq(qa('.oui-settings-link').map(text), ['Connection', 'Printers', 'Printing', 'Spoolman', 'Upload bridge', 'General'], 'named by what they are about');
+  eq(qa('.oui-settings-link').map(e => e.dataset.section), PAGES, 'seven pages');
+  eq(qa('.oui-settings-link').map(text), ['Connection', 'Printers', 'Printing', 'Spoolman', 'Upload bridge', 'Web access', 'General'], 'named by what they are about');
   eq(shown(), ['conn-h'], 'only the first page');
   assert(visible(q('#cert-h')) && visible(q('#cloud-h')) && !visible(q('#cam-s-h')), 'Connection holds the certificate and Anycubic Cloud, not a page each');
   assert(!text(q('#conn-h')).includes('never uses the cloud'), 'and does not say it never uses the cloud, two sections above Anycubic Cloud');

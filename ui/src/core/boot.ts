@@ -9,6 +9,8 @@ export interface Boot {
   version: string;
   lang: string | null;
   pref?: LangPref;
+  /** Served by web access (src/kobracontrol/webaccess.py) to a signed-in browser: no Settings, no printer switch. */
+  remote?: boolean;
 }
 
 function readJson<T>(id: string, fallback: T): T {

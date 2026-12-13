@@ -4,6 +4,7 @@
 import { ref } from 'vue';
 import { browserHostState, inBrowserHost, installBrowserHost, onBrowserHostState } from '@orca-plugins/ui-foundation/src/browserHost';
 import { t } from './i18n';
+import { boot } from './boot';
 
 installBrowserHost({ offlineText: () => t('devicetab.offline') });
 
@@ -13,3 +14,6 @@ export const deviceTab = inBrowserHost();
 /** The bridge channel's state in the Device tab: refused (no key: outside OrcaSlicer, or its first load), offline. */
 export const hostState = ref(browserHostState());
 onBrowserHostState(next => { hostState.value = next; });
+/** Web access (src/kobracontrol/webaccess.py): a browser signed in with the access token. It runs on the same browser
+ *  transport as the Device tab, with the plugin's remote role: monitoring and printer controls, no Settings. */
+export const remote = deviceTab && boot.remote === true;

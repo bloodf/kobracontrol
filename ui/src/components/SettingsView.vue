@@ -5,8 +5,9 @@ import InputText from 'primevue/inputtext';
 import Select from 'primevue/select';
 import ToggleSwitch from 'primevue/toggleswitch';
 import { OuiDisclosure, OuiEmpty, OuiFormRow, OuiFormSection, OuiIcon, OuiSaveBar, OuiSettingsPages, OuiStatus, type OuiSettingsSection } from '@orca-plugins/ui-foundation/src/components';
-import { camera, languages, link as linkIcon, play, printer, refresh, search, spoolman, terminal, upload, wrench } from '@orca-plugins/ui-foundation/src/icons';
+import { camera, languages, link as linkIcon, play, printer, refresh, search, spoolman, terminal, upload, wrench, lock } from '@orca-plugins/ui-foundation/src/icons';
 import BridgeSettings from './BridgeSettings.vue';
+import WebAccessSettings from './WebAccessSettings.vue';
 import CloudSettings from './CloudSettings.vue';
 import CertFinder from './CertFinder.vue';
 import Diagnostics from './Diagnostics.vue';
@@ -66,6 +67,7 @@ const sections = computed<OuiSettingsSection[]>(() => [
   { id: 'print-h', label: t('settings.printing'), icon: play, ...warn(s.camReason === 'no_ffmpeg' || noFfmpeg.value) },
   { id: 'sm-s-h', label: t('sm.title'), icon: spoolman },
   { id: 'bridge-h', label: t('bridge.title'), icon: upload, ...warn(config.value?.bridge?.enabled && !config.value.bridge.running) },
+  { id: 'web-h', label: t('web.title'), icon: lock, ...warn(config.value?.web?.enabled && !config.value.web.running) },
   { id: 'needs-h', label: t('settings.general'), icon: wrench, ...warn(reqWarn.value) },
 ]);
 // A "Settings" link elsewhere (openSettings(id)) opens the page its topic is on once Settings shows (some wait for the
@@ -85,7 +87,7 @@ watch(() => [s.settingsPage, s.tab, !!config.value], () => {
 watch(() => cert.value?.found === false, missing => { if (missing) certOpen.value = true; }, { immediate: true });
 // The save bar names what is not saved yet.
 const FIELD: Record<string, string> = { host: 'conn.host', printer_name: 'conn.name', ffmpeg_path: 'camset.ffmpeg', camera_url: 'camset.url', spoolman_url: 'conn.sm',
-  spoolman_tag_field: 'sm.tagField', bridge_port: 'bridge.port' };
+  spoolman_tag_field: 'sm.tagField', bridge_port: 'bridge.port', web_bind: 'web.bind', web_port: 'web.port', web_hosts: 'web.hosts' };
 const changedText = computed(() => fmt.list(changed.value.map(k => t(FIELD[k] as 'conn.host'))));
 // Enter in a text field saves, as the form's own button did.
 function onEnter(e: KeyboardEvent) { if (e.target instanceof HTMLInputElement && e.target.type !== 'checkbox') { e.preventDefault(); void save(); } }
@@ -175,6 +177,8 @@ function onEnter(e: KeyboardEvent) { if (e.target instanceof HTMLInputElement &&
       </OuiFormSection>
 
       <BridgeSettings />
+
+      <WebAccessSettings />
 
       <div id="needs-h" class="sv-page">
         <OuiFormSection :icon="wrench" tone="sky" :title="t('req.tab')">

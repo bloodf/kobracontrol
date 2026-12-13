@@ -13,6 +13,9 @@ import { s, start, link, stockVisible, type Link } from './app/store';
 import { installSettings } from './app/settings';
 import { activeId, printerChoices, printers, usePrinter } from './app/printers';
 import { t } from './core/i18n';
+import { remote } from './core/host';
+import { signOut } from './core/remote';
+import Button from 'primevue/button';
 
 const stop = start();
 const stopSettings = installSettings();
@@ -27,8 +30,11 @@ const tabs = computed(() => [
   ...(printers.value.length > 1 ? [{ value: 'fleet', icon: printer, label: t('nav.fleet') }] : []),
   { value: 'stock', icon: spool, label: t('nav.stock'), count: stockVisible.value ? s.stock!.stock.rows.length : undefined },
   { value: 'files', icon: files, label: t('nav.files') },
-  { value: 'settings', icon: settings, label: t('nav.settings') },
+  // Web access (core/host.ts remote): Settings stay in OrcaSlicer.
+  ...(remote ? [] : [{ value: 'settings', icon: settings, label: t('nav.settings') }]),
 ]);
+// A link to a settings page (openSettings) lands on the Dashboard in a web browser.
+watch(() => s.tab, tab => { if (remote && tab === 'settings') s.tab = 'dash'; }, { immediate: true });
 watch(() => printers.value.length, n => { if (n < 2 && s.tab === 'fleet') s.tab = 'dash'; });
 </script>
 
@@ -40,7 +46,11 @@ watch(() => printers.value.length, n => { if (n < 2 && s.tab === 'fleet') s.tab 
     </template>
     <template #status><OuiStatus :state="STATE[link]" data-test="link">{{ t(`link.${link}`) }}</OuiStatus></template>
     <!-- Two or more saved printers (Settings > Printers): the one the whole tab drives, remembered. -->
-    <template v-if="printerChoices.length > 1" #actions>
+    <!-- Web access: which printer this computer uses is chosen in OrcaSlicer; the browser can sign out. -->
+    <template v-if="remote" #actions>
+      <Button size="small" severity="secondary" text :label="t('web.signOut')" data-test="web-sign-out" @click="signOut()" />
+    </template>
+    <template v-else-if="printerChoices.length > 1" #actions>
       <OuiPrinterSelect :model-value="activeId" :printers="printerChoices" size="small" :label="t('pd.printerLabel')" data-test="printer-pick" @update:model-value="usePrinter(String($event))" />
     </template>
   </OuiAppBar>
@@ -53,7 +63,7 @@ watch(() => printers.value.length, n => { if (n < 2 && s.tab === 'fleet') s.tab 
     <div v-show="s.tab === 'stock'" class="oui-page" role="tabpanel" aria-labelledby="oui-tab-stock" data-view="stock"><StockView /></div>
     <!-- Files is there while its tab is open: the printer is asked for its files when the tab is opened. -->
     <div v-show="s.tab === 'files'" class="oui-page kc-files" role="tabpanel" aria-labelledby="oui-tab-files" data-view="files"><FilesView v-if="s.tab === 'files'" /></div>
-    <div v-show="s.tab === 'settings'" role="tabpanel" aria-labelledby="oui-tab-settings" data-view="settings">
+    <div v-if="!remote" v-show="s.tab === 'settings'" role="tabpanel" aria-labelledby="oui-tab-settings" data-view="settings">
       <div class="kc-msgs kc-msgs-settings" data-msgs="settings" />
       <SettingsView />
     </div>

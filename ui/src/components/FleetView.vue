@@ -14,6 +14,7 @@ import { message, Tracker } from '../core/tracker';
 import { ask } from '../core/dialog';
 import { s, toast } from '../app/store';
 import { activeId } from '../app/printers';
+import { remote } from '../core/host';
 import { fmt, t, tMaybe } from '../core/i18n';
 
 interface Heater { temp?: number | null; target?: number | null }
@@ -103,6 +104,8 @@ async function act(p: OuiFleetPrinter, action: Act): Promise<void> {
 // Only the printer in use changes (the plugin's use_printer): the page's copy of the list is never sent back. The
 // plugin then tells the page (selection_changed), which says hello again for that printer.
 async function open(id: string): Promise<void> {
+  // Web access: which printer this computer uses stays OrcaSlicer's choice (webaccess.allowed refuses it).
+  if (remote && id !== activeId.value) { toast('info', t('web.note')); return; }
   s.tab = 'dash';
   if (id === activeId.value) return;
   try {
@@ -117,7 +120,7 @@ async function open(id: string): Promise<void> {
   <div class="kc-msgs" data-msgs="fleet" />
   <OuiFleet v-if="printers.length" :printers="printers" :labels="labels" summary sort :dense="printers.length >= DENSE_FROM" @open="open">
     <template #actions="{ printer: p }">
-      <Button v-if="byId.get(p.id)?.cloud && p.state !== 'offline'" size="small" severity="secondary" text :label="t('fleet.live')"
+      <Button v-if="byId.get(p.id)?.cloud && p.state !== 'offline' && !remote" size="small" severity="secondary" text :label="t('fleet.live')"
               :aria-label="t('fleet.live') + ' ' + p.name" data-test="fleet-live" @click="void open(p.id)"><template #icon><OuiIcon :icon="camera" :size="14" /></template></Button>
       <Button v-if="raw(p) === 'printing'" size="small" severity="secondary" text :label="t('act.pause')" :aria-label="t('act.pause') + ' ' + p.name"
               :disabled="busy(p, 'pause')" data-test="fleet-pause" @click="act(p, 'pause')"><template #icon><OuiIcon :icon="pauseIcon" :size="14" /></template></Button>

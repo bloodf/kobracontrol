@@ -148,7 +148,8 @@ Kobra Control is an independent project. It is not made or supported by Anycubic
 | Spoolman | Link a Spoolman spool to a slot: pick its colour, then the spool when several share it (fullest first). Finished prints book their filament use there when the option is on. Experimental: with a tag field set, an RFID tag in Anycubic's format links the spool that carries its SKU. |
 | Works with Spooler | [Spooler](https://github.com/bloodf/spooler) turns your Spoolman filaments into OrcaSlicer filament profiles. With it installed, the Stock tab shows Spooler's stock. Kobra Control also works alongside [Print Calculator](https://github.com/bloodf/orca_print_calculator). |
 | Several printers | **Settings > Printers**: save each Kobra you use (name and address, or an Anycubic Cloud printer), rename or remove them, or add one that **Find printers** found on your network or in your cloud account. Pick the printer in use from the select in the top bar or next to **Start print** in the print setup; the Dashboard, camera, slots, controls, Files, Print and Send all follow it, and the pick is remembered. With no printers saved, Kobra Control works with one printer as before. |
-| Settings | Six pages: Connection (name, address, certificate, Anycubic Cloud), Printers (the saved printers), Printing (print defaults, camera and `ffmpeg` path), Spoolman, Upload bridge and General. A switch saves at once; what you type waits for **Save settings**. General has **Save diagnostics** (a text report for a bug report, with secrets and addresses hidden), Requirements, one list (the printer on the network, its login, the certificate, OrcaSlicer's printer agents, Spoolman, Anycubic Cloud, ffmpeg, Anycubic Slicer Next, Spooler) that says OK, Needs attention or Optional for each, with what to do and **Allow** for a missing OrcaSlicer permission; **Check again** runs one read-only pass over all of it. Language is there too. If the printer presents a different TLS certificate than last time, every tab shows a warning. |
+| Web access (opt-in) | The same page in a browser on this computer, your network or a VPN such as Tailscale, while OrcaSlicer runs. Off by default; see [Web access](#web-access-opt-in). |
+| Settings | Seven pages: Connection (name, address, certificate, Anycubic Cloud), Printers (the saved printers), Printing (print defaults, camera and `ffmpeg` path), Spoolman, Upload bridge, Web access and General. A switch saves at once; what you type waits for **Save settings**. General has **Save diagnostics** (a text report for a bug report, with secrets and addresses hidden), Requirements, one list (the printer on the network, its login, the certificate, OrcaSlicer's printer agents, Spoolman, Anycubic Cloud, ffmpeg, Anycubic Slicer Next, Spooler) that says OK, Needs attention or Optional for each, with what to do and **Allow** for a missing OrcaSlicer permission; **Check again** runs one read-only pass over all of it. Language is there too. If the printer presents a different TLS certificate than last time, every tab shows a warning. |
 | Plugins > Run | **Check printer connection** reports the certificate, credentials, MQTT and firmware version. **Sync Kobra slots to project filaments** does what Sync to project does. **Find Anycubic certificate** looks for the client certificate and reports the result. |
 
 Not supported: a G-code console (the printer's LAN protocol has none), and Kobra models with no network at all (the original Kobra, Kobra Go and Neo).
@@ -178,6 +179,17 @@ After a print starts, the printer can spend many minutes in preparation (heating
 
 Full steps and a troubleshooting table are in [docs/setup.md](docs/setup.md).
 
+### Web access (opt-in)
+
+Open the Kobra Control page from a phone, a tablet or another computer while OrcaSlicer runs on this one.
+
+1. In **Settings > Web access**, turn on **Serve the page to browsers**. It listens on `127.0.0.1` (this computer only) until you choose otherwise.
+2. Press **Create access token** and copy the token. It is shown only once; **New token** replaces it and signs every browser out.
+3. To reach it from another device, set **Listen on** to **All networks**, or to **One address of this computer** with your Tailscale address (`100.x.y.z`), then **Save settings**. OrcaSlicer may ask to allow the address.
+4. Open `http://<this computer's address>:8780` in the browser and sign in with the token. If you use a name instead of an address (a Tailscale MagicDNS name), add it under **Host names**.
+
+A signed-in browser sees the printer, the camera, the slots, the files and the stock, and uses the same printer controls as the tab, with the same confirmations. Settings, the printer choice, the certificate, Anycubic Cloud's sign-in, Save diagnostics and the G-code console stay in OrcaSlicer. The page is plain HTTP: on your own network anyone who can read the traffic can read the token and the session, so **use Tailscale or another VPN** to reach it from outside and **never forward the port** on your router. OrcaSlicer has to be running; a standalone mode without OrcaSlicer is not available yet. Details are in [SECURITY.md](SECURITY.md#web-access-opt-in).
+
 ## 🔒 Privacy and safety
 
 ### What the plugin can access
@@ -193,6 +205,7 @@ Full steps and a troubleshooting table are in [docs/setup.md](docs/setup.md).
 | Network, from the page: Agora's servers (`*.agora.io`, `*.sd-rtn.com`), only while a cloud camera is on | The cloud camera's picture, with the channel and token Anycubic Cloud hands out. |
 | Your browser: Anycubic's sign-in page (`uc.makeronline.com`), only when you press **Sign in at Anycubic** | You sign in there; Kobra Control gets only the address the browser ends on, and trades its one-time code with Anycubic Cloud for the sign-in. |
 | Read: Anycubic Slicer Next's folders, only when you press **Use my Anycubic Slicer Next sign-in** | The newest sign-in token it left there (a bounded search). OrcaSlicer asks first. |
+| Network: listening on `127.0.0.1` (or the address you choose), only when Web access is on | The page for browsers that sign in with the access token. |
 | Threads | Network work off OrcaSlicer's main thread. |
 
 Print files and commands go to the printer, spool links and filament use go to Spoolman, and nothing goes anywhere else, unless you turn on Anycubic Cloud: then they go to Anycubic for your cloud printers. There is no telemetry and no analytics. The plugin writes files only in its own storage folder (settings, the print ledger, the printers it found) and reads Spooler's stock list when Spooler is installed.

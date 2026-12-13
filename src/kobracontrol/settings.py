@@ -3,6 +3,7 @@ No secrets are kept here: the printer's MQTT credentials live in memory only, th
 file (bridge.py)."""
 
 import contextlib
+import ipaddress
 import json
 import os
 import re
@@ -45,6 +46,10 @@ DEFAULTS = {
     "console_enabled": False,            # the G-code console (gconsole.py, Rinkhals only): opt-in, the Kobra Control tab only
     "raw_reports": False,                # Save diagnostics adds the printer's raw slot/Print Assist reports (opt-in)
     "bridge_port": 8765,
+    "web_enabled": False,                # web access (webaccess.py): opt-in; the token's digest lives in web_access.json
+    "web_bind": "127.0.0.1",             # 127.0.0.1, 0.0.0.0 or one IPv4 address of this computer
+    "web_port": 8780,
+    "web_hosts": [],                     # extra host names a browser may use (a Tailscale MagicDNS name)
     "dashboard": {},   # the Dashboard's layouts (clean_dashboard); {} = the page's default
     "cloud_enabled": False,              # Anycubic Cloud (cloud.py): opt-in; its tokens live in cloud.json, not here
     "cloud_printer": "",                 # before 0.28: the cloud printer id in use; now a saved printer (adopt_cloud)
@@ -60,6 +65,8 @@ MAX_PRINTERS = 16
 MAX_ORIGINS = 4
 MAX_KNOWN = 512   # cloud printer ids remembered as offered; an account past this re-offers its oldest removed ones
 PORT_RANGE = (1024, 65535)
+WEB_HOSTS_MAX = 8
+HOST_NAME_RE = re.compile(r"(?=.{1,253}$)[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)*")
 REFRESH_RANGE = (10, 300)
 
 
@@ -252,7 +259,7 @@ def _clean(key, value):
         return value if value in UI_LANGUAGES else None
     if key == "spoolman_refresh_s":
         return value if type(value) is int and (value == 0 or REFRESH_RANGE[0] <= value <= REFRESH_RANGE[1]) else None
-    if key == "bridge_port":
+    if key in ("bridge_port", "web_port"):
         return value if type(value) is int and PORT_RANGE[0] <= value <= PORT_RANGE[1] else None
     if type(value) is not type(default):
         return None
@@ -280,7 +287,34 @@ def _clean(key, value):
         return [v for v in value if isinstance(v, str) and v.isdigit() and len(v) <= 20][-MAX_KNOWN:]
     if key == "camera_url":
         return connection.clean_camera_url(value)
+    if key == "web_bind":
+        return clean_bind(value)
+    if key == "web_hosts":
+        return clean_hosts(value)
     return value.strip() if isinstance(value, str) else value
+
+
+def clean_bind(value):
+    """127.0.0.1, 0.0.0.0 or one IPv4 address of this computer (never a name), or None."""
+    try:
+        return str(ipaddress.IPv4Address(value.strip()))
+    except ValueError:
+        return None
+
+
+def clean_hosts(value):
+    """Extra host names a browser may use for web access, lower case, at most WEB_HOSTS_MAX; None when one is not a
+    name (an IP address needs no entry)."""
+    if len(value) > WEB_HOSTS_MAX:
+        return None
+    out = []
+    for name in value:
+        name = name.strip().lower().rstrip(".") if isinstance(name, str) else ""
+        if not HOST_NAME_RE.fullmatch(name) or re.fullmatch(r"[0-9.]+", name):
+            return None
+        if name not in out:
+            out.append(name)
+    return out
 
 
 @contextlib.contextmanager

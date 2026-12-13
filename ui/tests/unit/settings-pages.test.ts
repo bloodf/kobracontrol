@@ -14,8 +14,8 @@ const pages = [...view.matchAll(/\{ id: '([a-z-]+)', label: t\('([^']+)'\)/g)].m
 const anchors = new Set(files(SRC).filter(f => f.endsWith('.vue')).flatMap(f => [...readFileSync(f, 'utf8').matchAll(/\sid="([a-z-]+-h)"/g)].map(m => m[1])));
 const locales = files(SRC).filter(f => /core[\/\\](messages|locales[\/\\][a-zA-Z-]+)\.ts$/.test(f));
 
-test('the six settings pages are listed once and each is drawn', () => {
-  assert.deepEqual(pages.map(p => p.id), ['conn-h', 'printers-h', 'print-h', 'sm-s-h', 'bridge-h', 'needs-h']);
+test('the seven settings pages are listed once and each is drawn', () => {
+  assert.deepEqual(pages.map(p => p.id), ['conn-h', 'printers-h', 'print-h', 'sm-s-h', 'bridge-h', 'web-h', 'needs-h']);
   for (const p of pages) assert.ok(anchors.has(p.id), 'something drawn for ' + p.id);
 });
 
