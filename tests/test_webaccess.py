@@ -157,6 +157,33 @@ class Server(unittest.TestCase):
         wait(lambda: not self.web.server.clients)   # every slot given back
         self.assertEqual(self.c.request("GET", "/", headers={"Origin": None})[0], 200)
 
+    def test_one_slot_stays_free_for_other_addresses(self):
+        self.assertLess(webaccess.PER_CLIENT * 2, webaccess.bridge.CONNECTIONS_MAX)
+
+    def test_signed_in_tabs_are_not_held_to_the_per_address_cap(self):
+        """Several tabs of one signed-in browser: a long poll each plus messages, more than PER_CLIENT at once. The cap
+        is for connections that are not signed in yet; once admitted a request gives its slot back."""
+        import threading
+        self.c.login(self.token)
+        tabs = webaccess.PER_CLIENT + 1
+        results = []
+
+        def poll(n):
+            status, data, _ = self.c.request("POST", "/orca/poll", {}, headers={"X-Orca-Session": "%032x" % (n + 1)})
+            results.append(status)
+        threads = [threading.Thread(target=poll, args=(n,)) for n in range(min(tabs, webaccess.POLLS))]
+        for t in threads:
+            t.start()
+        wait(lambda: len(self.web.channel._sessions) == len(threads))   # every poll is waiting
+        for n in range(tabs):   # messages from the tabs while their polls wait
+            self.assertEqual(self.c.request("POST", "/orca/message", {"type": "lease"},
+                                            headers={"X-Orca-Session": "%032x" % (n + 1)})[0], 204)
+        self.web.push({"type": "status", "data": {}})
+        for t in threads:
+            t.join(15)
+        self.assertEqual(results, [200] * len(threads))
+        self.assertFalse(self.web.server.clients)
+
     def test_an_empty_token_counts_as_wrong(self):
         for _ in range(5):
             self.c.login("")

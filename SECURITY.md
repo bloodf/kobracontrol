@@ -176,10 +176,12 @@ Anycubic's cloud. Turning it on changes what leaves your computer:
   keys, Spoolman or camera URLs, certificate paths or printer addresses; the printer's status and the
   Printers tab still show printer addresses, as in the tab. Heating, print settings during a print and
   drying over Anycubic Cloud stay off as everywhere else.
-- **Limits.** A request that is not signed in must arrive whole within 10 seconds. Each address may
-  hold at most 4 connections at once, signed in or not (about three open pages per device), and wrong
-  tokens are counted per address, so one device can't lock others out. Behind a local proxy or tunnel
-  (`tailscale serve`, `ssh -L`) every browser comes from 127.0.0.1 and shares those limits.
+- **Limits.** A request that is not signed in must arrive whole within 10 seconds, and each address
+  may hold at most 3 such connections at once, so two devices that only open connections still leave a
+  slot free (8 in all). A signed-in request no longer counts towards its address, so a browser with
+  several tabs is not cut off. Wrong tokens are counted per address, so one device can't lock others
+  out. Behind a local proxy or tunnel (`tailscale serve`, `ssh -L`) every browser comes from 127.0.0.1
+  and shares those limits; `X-Forwarded-For` and similar headers are never trusted.
 - **What it does not protect.** The traffic is plain HTTP. On a network you share, anyone who can read
   it can read the token at sign-in and the session cookie afterwards. Reach the page through Tailscale,
   WireGuard or another VPN (they encrypt), or an SSH tunnel to `127.0.0.1`, and never forward the port

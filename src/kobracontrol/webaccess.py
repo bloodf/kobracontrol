@@ -43,7 +43,7 @@ SESSIONS_MAX = 16
 FORM_MAX = 4096
 REPLY_PREFIX = "webaccess:"   # this server's page replies, apart from the Device tab's (pagehost.REPLY_PREFIX)
 POLLS = 4                     # long polls waiting at once: pagehost's channel keeps 4 pages
-PER_CLIENT = 4                # connections at once from one address (bridge's cap is 8 in all)
+PER_CLIENT = 3                # connections not signed in yet, at once, from one address (bridge's cap is 8 in all)
 LIMITERS_MAX = 256            # addresses whose wrong tokens are counted
 LOOPBACK = "127.0.0.1"
 ANY = "0.0.0.0"
@@ -177,8 +177,10 @@ class _Channel(pagehost.Channel):
 
 
 class _Server(bridge._Server):
-    """The bridge's server (at most CONNECTIONS_MAX connections), at most PER_CLIENT of them from one address: a device
-    that only opens connections can't take every slot from a signed-in browser."""
+    """The bridge's server (at most CONNECTIONS_MAX connections), at most PER_CLIENT of them not signed in yet from one
+    address: a device that only opens connections can't take every slot from a signed-in browser, and two such devices
+    still leave one. A signed-in request gives its address slot back (release), so several tabs never hit the cap.
+    Behind a local proxy or tunnel every client is 127.0.0.1; X-Forwarded-For is never trusted."""
 
     def __init__(self, *args, **kwargs):
         self.clients, self.owner, self.clients_lock = {}, {}, threading.Lock()   # address -> count, request -> address
@@ -200,6 +202,10 @@ class _Server(bridge._Server):
 
     def shutdown_request(self, request):   # every counted request ends here (its thread, or the bridge's own cap)
         super().shutdown_request(request)
+        self.release(request)
+
+    def release(self, request):
+        """The request no longer counts for its address (signed in, or closed); a second call does nothing."""
         with self.clients_lock:
             ip = self.owner.pop(request, None)
             if ip is not None:
@@ -412,6 +418,7 @@ class _Handler(bridge._Handler):
         a client that is not signed in has HEADER_DEADLINE for everything, sign-in included."""
         self._deadline.cancel()
         self.connection.settimeout(bridge.SOCKET_TIMEOUT)
+        self.server.release(self.request)
 
     def do_GET(self):
         path = self.path.split("?", 1)[0]
