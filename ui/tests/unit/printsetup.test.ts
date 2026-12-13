@@ -1,7 +1,7 @@
 // The print dialog's page rules (src/core/printsetup.ts), the same cases as tests/test_printsetup.py.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { checkChoice, issueKey, type PdFilament, type PdSlot } from '../../src/core/printsetup.ts';
+import { checkChoice, issueKey, trayList, type PdFilament, type PdSlot } from '../../src/core/printsetup.ts';
 
 const fam = (type: string) => type.split(' ')[0];
 const slot = (tray: number, type: string, colour: string, usable = true): PdSlot =>
@@ -38,4 +38,11 @@ test('the colour hint is the plugin\'s verdict (delta_e), never the page\'s own 
 test('a confirmation key ignores order', () => {
   const a = { id: 'material:1:4', kind: 'material' as const, f: 1, tray: 4 }, b = { ...a, id: 'material:0:5' };
   assert.equal(issueKey([a, b]), issueKey([b, a]));
+});
+
+test('trayList: file_print trays and filaments indexed by project filament (printsetup.tray_list)', () => {
+  const r = trayList([fil(0, 'PLA', '#FF0000'), fil(2, 'PETG', '#0000FF')], { 0: 7, 2: 5 });
+  assert.deepEqual(r.trays, [7, -1, 5]);
+  assert.deepEqual(r.filaments, [{ colour: '#FF0000', type: 'PLA' }, { colour: '#FFFFFF', type: '' }, { colour: '#0000FF', type: 'PETG' }]);
+  assert.deepEqual(trayList([fil(1, 'PLA', '#FF0000')], {}).trays, [-1, -1], 'no choice yet: -1');
 });

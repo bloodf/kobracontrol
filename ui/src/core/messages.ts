@@ -488,6 +488,7 @@ export const en = {
   'files.mat.differs': 'Filament {n} needs {material}, but {slot} has {type} loaded',
   'files.mat.missing': 'Filament {n} ({material}) has no loaded slot to print from',
   'files.mat.warn': 'Not as sliced: {list}.',
+  'files.pick.rinkhals': 'Through Rinkhals the printer chooses the slots: its print start takes only the file.',
 
   'settings.notLoaded': 'Settings haven’t loaded yet.',
   'settings.unsaved': 'Unsaved changes',
@@ -1488,6 +1489,7 @@ export const ptBR: Record<MessageKey, string> = {
   'files.mat.differs': 'O filamento {n} precisa de {material}, mas {slot} está com {type}',
   'files.mat.missing': 'O filamento {n} ({material}) não tem slot carregado para imprimir',
   'files.mat.warn': 'Diferente do fatiado: {list}.',
+  'files.pick.rinkhals': 'Pelo Rinkhals a impressora escolhe os slots: o início da impressão recebe só o arquivo.',
 
   'settings.notLoaded': 'Os ajustes ainda não foram carregados.',
   'settings.unsaved': 'Alterações não salvas',
