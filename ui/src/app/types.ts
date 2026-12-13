@@ -1,3 +1,4 @@
+import type { PdFilament, PdSlot } from '../core/printsetup';
 export interface Slot {
   global_index: number; box_id: number; box_pos: number; index: number; status: number; type: string; color: number[];
   rfid: number | null; sku: string | null; percent?: number | null; weight?: number | null; brand?: string; material_name?: string; activity: string; tray: number; usable: boolean; spool_id: number | null;
@@ -66,7 +67,10 @@ export interface FileInfo { estimated_s: number | null; layers: number | null; f
   nozzle_temp: number | null; bed_temp: number | null; nozzle: number | null; printer_model: string; model_ok: boolean }
 export interface FileMaterial { paint_index: number; material: string; colour: string; grams: number; slot: number | null;
   slot_type: string; slot_colour: string; check: 'ok' | 'differs' | 'missing' }
-export interface FileDetails { name: string; thumbnail?: string | null; info?: FileInfo; materials?: FileMaterial[] }
+/** The Files tab's slot picker (files.slot_choice): the print setup's rows; trays start where print/start maps them. null
+ * through Rinkhals (its print start takes the file only). */
+export interface FilePick { filaments: PdFilament[]; slots: PdSlot[]; trays: Record<string, number>; colour_far: string[] }
+export interface FileDetails { name: string; thumbnail?: string | null; info?: FileInfo; materials?: FileMaterial[]; pick?: FilePick | null }
 /** A time-lapse video on the printer: `name` is the print, `created` unix seconds, `duration` seconds, `size` bytes;
  *  `empty` when nothing was recorded (the print ended before the first frame). */
 export interface VideoEntry { filename: string; name: string; created: number; duration: number; size: number; empty: boolean }

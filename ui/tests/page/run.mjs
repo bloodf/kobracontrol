@@ -96,6 +96,12 @@ const DETAILS = extra => ({name: 'benchy.gcode', thumbnail: PNG,
   info: {estimated_s: 25816, layers: 1875, filament_g: 102.99, layer_height: 0.16, nozzle_temp: 205, bed_temp: 60, nozzle: 0.4, printer_model: 'Anycubic Kobra X', model_ok: true},
   materials: [{paint_index: 0, material: 'PETG', colour: '#3E63DD', grams: 84.11, slot: 0, slot_type: 'PETG', slot_colour: '#3E63DD', check: 'ok'},
     {paint_index: 4, material: 'PLA', colour: '#E10600', grams: 18.88, slot: 4, slot_type: 'ABS', slot_colour: '#141414', check: 'differs'}], ...extra});
+// KBR-038: the print setup's slot rows under a printer file (file_details' "pick", files.slot_choice).
+const PSLOT = (tray, type, colour, usable = true) => ({tray, global_index: tray, box_id: 0, index: tray, type, family: type, material: type, colour, usable, spool: '', fraction: usable ? 0.5 : null});
+const PICK = extra => ({filaments: [{index: 0, colour: '#3E63DD', type: 'PETG', family: 'PETG', material: 'PETG', grams: 84.11},
+  {index: 4, colour: '#E10600', type: 'PLA', family: 'PLA', material: 'PLA', grams: 18.88}],
+  slots: [PSLOT(0, 'PETG', '#3E63DD'), PSLOT(1, 'ABS', '#141414'), PSLOT(2, 'PLA', '#E10600'), PSLOT(3, '', '#000000', false)],
+  trays: {0: 0, 4: 1}, colour_far: [], ...extra});
 async function openDetails(details) {
   await ready(VIEW());
   await tab('files');
@@ -2312,6 +2318,61 @@ test('files: the print panel shows what the file needs and which slot prints eac
   assert(dialogOpen() && dialogText().includes('ABS'), 'the confirmation repeats the mismatch: ' + dialogText());
   await no();
   eq(cmds('file_print'), [], 'nothing printed');
+`);
+
+test('files: the slot picker maps each filament to a slot and Start printing sends the choice', `
+  const chip = f => q('[data-test="slot-pick"] [data-test="slot-' + f + '"]');
+  async function choose(f, tray) { chip(f).click(); await until(() => q('.p-popover [role=radio]') && !q('.p-popover[class*="enter-active"]'), 'picker open'); await settle();
+    q('.p-popover [data-tray="' + tray + '"]').click(); await until(() => !q('.p-popover'), 'picker closed'); await settle(); }
+  await openDetails(DETAILS({pick: PICK()}));
+  eq(qa('[data-test="slot-pick"] [data-mat]').length, 2, 'one picker row per filament');
+  assert(!byTest('mat-warn'), 'the pickers replace the read-only rows');
+  assert(text(chip(4)).includes('PLA') && text(chip(4)).includes('ACE 1 · Slot 2'), 'filament 5 starts where the print maps it: ' + text(chip(4)));
+  assert(text(byTest('pick-issues')).includes('ACE 1 · Slot 2') && text(byTest('pick-issues')).includes('ABS'), 'the other material is named: ' + text(byTest('pick-issues')));
+  assert(!byTest('print-start').disabled, 'untouched: prints as before (the loaded slots)');
+  await click(byTest('print-start'));
+  assert(dialogText().includes('ABS'), 'the confirmation repeats the mismatch: ' + dialogText());
+  await no();
+  await choose(0, 0);   // a choice: every filament's slot is now sent, so the ABS slot blocks
+  assert(byTest('print-start').disabled && byTest('pick-blocked'), 'another material blocks once slots are chosen');
+  chip(4).click(); await until(() => q('.p-popover [role=radio]'), 'picker open');
+  eq(q('.p-popover [data-tray="1"]').getAttribute('aria-disabled'), 'true', 'a slot of another material cannot be picked');
+  eq(q('.p-popover [data-tray="3"]').getAttribute('aria-disabled'), 'true', 'nor an empty slot');
+  q('.p-popover [data-tray="2"]').click(); await until(() => !q('.p-popover'), 'picker closed'); await settle();
+  assert(!byTest('pick-issues') && !byTest('pick-blocked') && !byTest('print-start').disabled, 'a clean choice: no issue, printable');
+  await click(byTest('print-start'));
+  assert(!dialogText().includes('ABS'), 'no mismatch left: ' + dialogText());
+  await yes();
+  const args = last('cmd', 'file_print').args;
+  eq([args.name, args.trays, args.filaments.map(f => f.type)], ['benchy.gcode', [0, -1, -1, -1, 2], ['PETG', '', '', '', 'PLA']], 'the chosen slots sent');
+`);
+
+test('files: another printer answering reads the file details again, for that printer', `
+  await openDetails(DETAILS({pick: PICK()}));
+  const first = last('cmd', 'file_details').gen;
+  await post({type: 'selection_changed'});   // the printer in use changed: its slots are other slots
+  await until(() => sent().filter(m => m.type === 'hello').length === 2, 'hello again');
+  await reply(last('hello'), {address: '192.0.2.60', printer: 'Other Kobra', generation: 7});
+  await post({type: 'status', data: VIEW()});
+  if (last('cmd', 'files').gen === 7) await reply(last('cmd', 'files'), {files: [{name: 'benchy.gcode', size: 4200000, timestamp: 1700000000}]});
+  if (!fileRow('benchy.gcode')?.getAttribute('aria-selected')) await click(fileRow('benchy.gcode'));
+  await until(() => last('cmd', 'file_details').gen === 7, 'details asked of the new printer');
+  assert(first !== 7, 'first asked of the earlier printer');
+  eq(cmds('file_details').filter(m => m.gen == null).length, 0, 'never asked with no printer');
+  assert(!byTest('slot-pick'), 'no picker until the new printer answers');
+  await reply(last('cmd', 'file_details'), DETAILS({pick: PICK({trays: {0: 0, 4: 2}})}));
+  await until(() => byTest('slot-pick'), 'picker for the new printer');
+  assert(text(q('[data-test="slot-pick"] [data-test="slot-4"]')).includes('ACE 1 · Slot 3'), 'its own starting slot');
+`);
+
+test('files: through Rinkhals the slot picker says why it is not offered', `
+  await ready(VIEW({transport: 'rinkhals', lan_mode: true}));
+  await tab('files');
+  await reply(last('cmd', 'files'), {files: [{name: 'benchy.gcode', size: 4200000, timestamp: 1700000000}]});
+  await click(fileRow('benchy.gcode'));
+  await reply(last('cmd', 'file_details'), {name: 'benchy.gcode', thumbnail: PNG, pick: null});
+  await until(() => byTest('pick-rinkhals'), 'reason shown');
+  assert(text(byTest('pick-rinkhals')).includes('Rinkhals') && !byTest('slot-pick'), 'no picker: ' + text(byTest('pick-rinkhals')));
 `);
 
 test('files: a file sliced for another printer or with no loaded slot is flagged', `
