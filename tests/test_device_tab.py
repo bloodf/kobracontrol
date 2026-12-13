@@ -211,6 +211,7 @@ class DeviceTab(test_plugin.Base):
         with mock.patch.object(orca.host, "preset_bundle", refuse("preset_bundle")), \
                 mock.patch.object(orca.host, "selected_printer", refuse("selected_printer"), create=True), \
                 mock.patch.object(orca.host, "app_language", refuse("app_language"), create=True), \
+                mock.patch.object(orca.host, "app_info", refuse("app_info")), \
                 mock.patch.object(orca.host.preset, "bundles", mock.Mock(list_ids=refuse("bundles.list_ids")), create=True):
             for n, message in enumerate(kinds, start=40):
                 self.send({**message, "id": n})

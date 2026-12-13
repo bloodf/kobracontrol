@@ -346,11 +346,16 @@ def _host_language(ui=True):
     global _host_lang
     if not ui:
         return _host_lang
-    try:
-        attr = orca.host.app_language
-        lang = attr() if callable(attr) else attr
+    try:   # OrcaSlicer 2.5: app_info()["language"] (ORG-001); app_language only in pre-release builds
+        lang = (orca.host.app_info() or {}).get("language")
     except Exception:
-        return None
+        lang = None
+    if not (isinstance(lang, str) and lang):
+        try:
+            attr = orca.host.app_language
+            lang = attr() if callable(attr) else attr
+        except Exception:
+            return None
     _host_lang = lang if isinstance(lang, str) and lang else None
     return _host_lang
 
