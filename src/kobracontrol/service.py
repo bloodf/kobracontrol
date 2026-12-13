@@ -36,6 +36,7 @@ import rinkhals
 import spooler_bridge
 import diagnostics
 import gconsole
+import gcode_check
 import holder
 import certs
 import connection
@@ -206,7 +207,9 @@ def can_flags(view):
             "heat": (idle and not remote or running or paused) and not ro and "heat" not in off,
             "feed": (idle or paused) and not ro, "dry": (idle or running or paused) and not ro and "dry" not in off,
             "print": idle and not ro and not rinkhals.needs_lan(view),
-            "console": idle and not ro and view.get("transport") == "rinkhals"}   # gconsole.py: Rinkhals only
+            "console": idle and not ro and view.get("transport") == "rinkhals",   # gconsole.py: Rinkhals only
+            # skip/start is Anycubic's LAN MQTT; neither the cloud orders nor Moonraker (Rinkhals) carry it here
+            "skip": (running or paused) and view.get("transport") not in ("cloud", "rinkhals")}
 
 
 def offline_message(conn, host):
@@ -1327,7 +1330,9 @@ class Service(LocatingMixin, FilesMixin, JobsMixin, StockMixin, UsageMixin, Clou
 
     def cmd_objects(self):
         data, names = self._running_objects()
-        return {"filename": data["filename"], "objects": names, "skipped": list(data["skipped_objects"])}
+        known = self.object_shapes.get((self._conn().host, data["filename"]), {})
+        return {"filename": data["filename"], "objects": names, "skipped": list(data["skipped_objects"]),
+                "shapes": gcode_check.match_shapes(names, known.get("shapes", {})), "bed": known.get("bed", [])}
 
     def cmd_skip_objects(self, names):
         if not isinstance(names, list) or not names or not all(isinstance(n, str) and n for n in names):

@@ -44,6 +44,43 @@ export function skippable(objects: unknown, skipped: unknown): string[] {
   return [...new Set(names(objects))].filter(n => !done.includes(n));
 }
 
+export interface PlateItem { name: string; n: number; points: string; x: number; y: number; skipped: boolean }
+/** The skip preview: box is the SVG viewBox, bed the plate's outline ('' unknown), label the number's font size, numbers
+ *  every object's number (outline or not) for the list beside the picture. */
+export interface PlatePreview { box: number[]; bed: string; items: PlateItem[]; label: number; numbers: Record<string, number> }
+
+const xy = (v: unknown): number[] | null => (Array.isArray(v) && v.length === 2 && v.every(n => typeof n === 'number' && Number.isFinite(n)) ? v as number[] : null);
+const ring = (v: unknown): number[][] | null => {
+  const pts = Array.isArray(v) ? v.map(xy) : [];
+  return pts.length >= 3 && pts.every(Boolean) ? pts as number[][] : null;
+};
+
+/** The top-down plate picture of the running print's objects (GitHub #205): cmd_objects' printer names, the skipped
+ *  ones and the outlines read from the G-code Kobra Control sent. Numbered in the printer's order; the printer's Y
+ *  points to the back, so it is flipped for the SVG (front at the bottom). null when no object has an outline. */
+export function platePreview(objects: unknown, skipped: unknown, shapes: unknown, bed: unknown): PlatePreview | null {
+  const names = skippable(objects, []);
+  const done = skippable(skipped, []);
+  const numbers = Object.fromEntries(names.map((n, i) => [n, i + 1]));
+  const known = (shapes && typeof shapes === 'object' ? shapes : {}) as Record<string, { center?: unknown; polygon?: unknown }>;
+  const drawn = names.flatMap(name => { const poly = ring(known[name]?.polygon); return poly ? [{ name, poly, center: xy(known[name]?.center) }] : []; });
+  if (!drawn.length) return null;
+  const plate = ring(bed);
+  const all = [...(plate ?? []), ...drawn.flatMap(o => o.poly)];
+  // reduce, not Math.min(...): up to 65k points would pass WebKit's argument limit
+  const [minX, maxX, minY, maxY] = all.reduce(([a, b, c, d], [x, y]) => [Math.min(a, x), Math.max(b, x), Math.min(c, y), Math.max(d, y)],
+    [Infinity, -Infinity, Infinity, -Infinity]);
+  const span = Math.max(maxX - minX, maxY - minY) || 1;
+  const pad = span * 0.02;
+  const flip = (p: number[]) => [p[0], minY + maxY - p[1]];
+  const path = (pts: number[][]) => pts.map(p => flip(p).join(',')).join(' ');
+  const items = drawn.map(({ name, poly, center }) => {
+    const [x, y] = flip(center ?? [poly.reduce((a, p) => a + p[0], 0) / poly.length, poly.reduce((a, p) => a + p[1], 0) / poly.length]);
+    return { name, n: numbers[name], points: path(poly), x, y, skipped: done.includes(name) };
+  });
+  return { box: [minX - pad, minY - pad, maxX - minX + 2 * pad, maxY - minY + 2 * pad], bed: plate ? path(plate) : '', items, label: span * 0.04, numbers };
+}
+
 /** A thumbnail as an image source: a data URL as is, bare base64 as PNG, anything else nothing. */
 export function thumbSrc(raw: unknown): string {
   if (typeof raw !== 'string' || !raw) return '';

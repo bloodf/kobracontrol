@@ -5,7 +5,7 @@ export interface Slot {
 }
 export interface Drying { status: number; target_temp: number; duration: number; remain_time: number; humidity: number | null; current_temp: number | null }
 export interface AceUnit { id: number; auto_feed: boolean; humidity?: number | null; temp?: number | null; status?: number; model_id?: number; drying: Drying }
-export interface Can { pause: boolean; resume: boolean; stop: boolean; move: boolean; heat: boolean; feed: boolean; dry?: boolean; print: boolean; console?: boolean }
+export interface Can { pause: boolean; resume: boolean; stop: boolean; move: boolean; heat: boolean; feed: boolean; dry?: boolean; print: boolean; console?: boolean; skip?: boolean }
 export interface Status {
   camera_url?: string;   // the stream that will open: a user-set URL, else the printer's. rtsp, https and MJPEG need ffmpeg
   connected: boolean; state: string; preparing: boolean; kobra_state: string; printer_name: string; model: string; firmware: string;

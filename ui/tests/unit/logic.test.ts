@@ -1,7 +1,7 @@
 // Pure rules of the page (node --test runs this TypeScript directly).
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { parseTarget, parseWhole, family, hexOf, groupSlots, skippable, thumbSrc, boundSlots, withPendingLinks, listFiles, clipLength, fingerprintText, finishAt, heaterPhase } from '../../src/core/logic.ts';
+import { parseTarget, parseWhole, family, hexOf, groupSlots, skippable, platePreview, thumbSrc, boundSlots, withPendingLinks, listFiles, clipLength, fingerprintText, finishAt, heaterPhase } from '../../src/core/logic.ts';
 import { normalizeLocale, resolveLocale, interpolate } from '../../src/core/i18n-core.ts';
 
 test('a blank target is never 0; 0 typed is Off; out of range refused', () => {
@@ -51,6 +51,30 @@ test('skippable objects: the printer’s objects minus the skipped ones', () => 
   assert.deepEqual(skippable([], []), []);
   assert.deepEqual(skippable(null, null), []);
   assert.deepEqual(skippable(['x', 3, null], 'y'), ['x']);
+});
+
+test('plate preview (GitHub #205): outlines numbered in the printer’s order, Y up, skipped ones marked', () => {
+  const sq = (x: number, y: number) => ({ center: [x + 5, y + 5], polygon: [[x, y], [x + 10, y], [x + 10, y + 10], [x, y + 10]] });
+  const p = platePreview(['a', 'b', 'c', 'a'], ['b'], { a: sq(0, 0), b: sq(20, 40), c: { polygon: [[0, 0], [1, 'x']] } }, [[0, 0], [100, 0], [100, 100], [0, 100]]);
+  assert.ok(p);
+  assert.deepEqual(p.items.map(o => [o.name, o.n, o.skipped]), [['a', 1, false], ['b', 2, true]]);
+  assert.deepEqual(p.box, [-2, -2, 104, 104]);   // the bed and a 2 % margin
+  assert.equal(p.bed, '0,100 100,100 100,0 0,0');
+  assert.equal(p.items[0].points, '0,100 10,100 10,90 0,90');   // y = 0 at the front, drawn at the bottom
+  assert.deepEqual([p.items[1].x, p.items[1].y], [25, 55]);
+  assert.equal(p.label, 4);
+  assert.deepEqual(p.numbers, { a: 1, b: 2, c: 3 });
+});
+
+test('plate preview: nothing to draw without an outline; no bed, the objects’ own bounds; no center, the mean point', () => {
+  assert.equal(platePreview(['a'], [], {}, []), null);
+  assert.equal(platePreview(['a'], [], { a: { polygon: [[0, 0], [1, 1]] } }, []), null);
+  assert.equal(platePreview(null, null, null, null), null);
+  const p = platePreview(['t'], [], { t: { center: null, polygon: [[0, 0], [30, 0], [0, 30]] } }, [[1, 1]]);
+  assert.ok(p);
+  assert.equal(p.bed, '');
+  assert.deepEqual(p.box.map(v => Math.round(v * 10) / 10), [-0.6, -0.6, 31.2, 31.2]);
+  assert.deepEqual([p.items[0].x, p.items[0].y], [10, 20]);
 });
 
 test('thumbnails: data URL as is, bare base64 as PNG, junk nothing', () => {
