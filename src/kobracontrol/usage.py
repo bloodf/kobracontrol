@@ -187,14 +187,17 @@ class LedgerStore:
 
     def read(self):
         """(jobs, unconfirmed, acknowledged) as the file holds them now, for merging a save with what another window
-        wrote; nothing when it can't be read (a broken file was already set aside by load)."""
+        wrote; nothing when there is no file. ValueError (why) when there is one that can't be read (save sets it
+        aside)."""
         try:
             with open(self.path, encoding="utf-8") as f:
                 data = json.load(f)
-        except (OSError, ValueError):
+        except FileNotFoundError:
             return [], [], []
+        except (OSError, ValueError) as e:
+            raise ValueError(tr("unreadable (%s)") % e) from e
         if not isinstance(data, dict) or data.get("version") != LEDGER_VERSION:
-            return [], [], []
+            raise ValueError(tr("of an unknown format"))
         jobs = []
         for entry in data.get("jobs") if isinstance(data.get("jobs"), list) else []:
             try:
@@ -216,13 +219,20 @@ class LedgerStore:
 
     def save(self, jobs, unconfirmed, acknowledged=(), merge=None):
         """Raises OSError when the file can't be written. merge(jobs, unconfirmed, acknowledged) of the file as it is
-        now returns what to write instead, read and written under the file lock other windows take too."""
+        now returns what to write instead, read and written under the file lock other windows take too. Returns ""
+        or, when that file couldn't be read, a notice: it was set aside and the given entries written unmerged."""
         folder = os.path.dirname(self.path) or "."
         os.makedirs(folder, exist_ok=True)
         tmp = filelock.tmp_name(self.path)
+        notice = ""
         with filelock.locked(self.path) if merge is not None else contextlib.nullcontext():   # a merge reads too
             if merge is not None:
-                jobs, unconfirmed, acknowledged = merge(*self.read())
+                try:
+                    disk = self.read()
+                except ValueError as e:   # never merged as "everything was removed" (KBR-012)
+                    notice = self._set_aside(str(e))
+                else:
+                    jobs, unconfirmed, acknowledged = merge(*disk)
             doc = {"version": LEDGER_VERSION, "jobs": [j.to_dict() for j in jobs], "unconfirmed": unconfirmed,
                    "acknowledged": list(acknowledged)}
             try:
@@ -237,6 +247,7 @@ class LedgerStore:
                 except OSError:
                     pass
                 raise
+        return notice
 
 
 class Ledger:
@@ -295,13 +306,15 @@ class Ledger:
             return True
         self._written = self._base
         try:
-            self.store.save(list(self.jobs.values()), self.unconfirmed, self.acknowledged, merge=self._merge)
+            notice = self.store.save(list(self.jobs.values()), self.unconfirmed, self.acknowledged, merge=self._merge)
         except OSError as e:
             self.save_error = tr("can't save the print ledger (%s); pending prints won't survive a restart") % e
             return False
+        if notice:   # written unmerged: what this Ledger holds is what the file holds now
+            self._written = self._ids(self.jobs.values(), self.unconfirmed, self.acknowledged)
         self._landings = []
         self._base = self._written
-        self.save_error = ""
+        self.save_error = notice
         return True
 
     @staticmethod
@@ -489,6 +502,19 @@ class Ledger:
                 del self.jobs[("booking", job.id)]
             job.booking, job.claimed_by = False, None
             self._save()
+
+    def unbooked(self, job, error):
+        """An unexpected error stopped the booking: the job's grams not booked yet are listed as unconfirmed, never
+        dropped (KBR-019). A job waiting for a retry keeps them."""
+        with self.lock:
+            if job.retry_at is not None:
+                return
+            left = sorted(job.sending.items()) + sorted(job.per_slot.items())
+            job.sending, job.per_slot = {}, {}
+            if left:
+                self.unconfirmed = (self.unconfirmed + [_unconfirmed(job, slot, grams, error)
+                                                        for slot, grams in left])[-MAX_UNCONFIRMED:]
+                self._save()
 
     def unconfirmed_use(self, entry):
         with self.lock:
@@ -735,6 +761,7 @@ class UsageMixin:
             except Exception as e:  # keep the caller alive; the job was taken out, so say so
                 self.log("kobracontrol: booking %s failed: %r" % (job.path, e))
                 self._job_notice(job, tr("Spoolman usage for %s not recorded: %s") % (job.path, e))
+                self.ledger.unbooked(job, str(e))
             finally:
                 self.ledger.end_booking(job)
         elif outcome in ("ambiguous", "restart", "ended"):

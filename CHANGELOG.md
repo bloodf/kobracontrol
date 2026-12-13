@@ -21,6 +21,11 @@ All notable changes are listed here, in the [Keep a Changelog](https://keepachan
 - The Device tab's page is shown camera stream URLs without their user name and password.
 - Web access listens on 127.0.0.1 unless you choose another address, needs the access token (kept only as a digest), uses an HttpOnly, SameSite=Strict session cookie, refuses other web sites (Host and Origin checks), and gives a signed-in browser no settings, keys, certificates, cloud sign-in or diagnostics. It is plain HTTP: use Tailscale or another VPN from outside, and never forward its port.
 
+### Fixed
+
+- A print ledger file that can't be read at the moment Kobra Control saves (cut short by a crash or a full disk, or held by another program) is set aside as `usage_ledger.json.bad-<time>` and the prints waiting to be booked are kept; before, they were saved over as if another window had removed them, without a message.
+- An unexpected error while booking a finished print no longer drops its filament use: what was not booked is listed under Filament use as not confirmed, to check in Spoolman.
+
 ## [0.31.2] - 2026-12-11
 
 ### Please test
