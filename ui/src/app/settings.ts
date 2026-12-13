@@ -2,6 +2,7 @@ import { computed, reactive, ref, watch } from 'vue';
 import * as bridge from '../core/bridge';
 import { message } from '../core/tracker';
 import { keepEdits } from '../core/logic';
+import { hostList } from '../core/remote';
 import { t, onLangPref } from '../core/i18n';
 import { hello, onConfig, s, tracker } from './store';
 import type { Config } from './types';
@@ -13,7 +14,7 @@ export const config = ref<Config | null>(null);
 const DEFAULT_NAME = 'Anycubic Kobra X';
 export const form = reactive({ host: '', name: DEFAULT_NAME, ffmpeg: '', cameraUrl: '', camera: true, leveling: true, vibration: true, flow: false, timelapse: false,
   spoolman: '', spoolmanAuto: true, usage: true, tagField: '', printDialog: true, rememberOptions: true,
-  bridge: false, bridgePort: 8765, cloud: false });
+  bridge: false, bridgePort: 8765, cloud: false, web: false, webBind: '127.0.0.1', webPort: 8780, webHosts: '' });
 export const saving = ref(false);
 /** A Spoolman address is set here or comes from Spooler: linking spools to slots needs one. */
 export const spoolmanSet = computed(() => !!(config.value?.settings.spoolman_url || s.located?.spoolman_url));
@@ -26,24 +27,26 @@ const fromSettings = (st: Record<string, any>): Form => ({
   timelapse: st.timelapse === true, spoolman: st.spoolman_url || '',
   spoolmanAuto: st.spoolman_auto !== false, usage: st.spoolman_report_usage !== false, tagField: st.spoolman_tag_field || '',
   printDialog: st.print_dialog !== false, rememberOptions: st.remember_print_options !== false, bridge: st.bridge_enabled === true, bridgePort: Number(st.bridge_port) || 8765,
-  cloud: st.cloud_enabled === true });
+  cloud: st.cloud_enabled === true, web: st.web_enabled === true, webBind: st.web_bind || '127.0.0.1', webPort: Number(st.web_port) || 8780,
+  webHosts: (Array.isArray(st.web_hosts) ? st.web_hosts : []).join(', ') });
+
 const toSettings = (f: Form): Record<string, unknown> => ({
   host: f.host.trim(), printer_name: f.name.trim() || DEFAULT_NAME, ffmpeg_path: f.ffmpeg.trim(), camera_url: f.cameraUrl.trim(), camera_enabled: f.camera,
   auto_leveling: f.leveling, vibration_compensation: f.vibration, flow_calibration: f.flow, timelapse: f.timelapse, spoolman_url: f.spoolman.trim(),
   spoolman_auto: f.spoolmanAuto, spoolman_report_usage: f.usage, spoolman_tag_field: f.tagField.trim().toLowerCase(),
   print_dialog: f.printDialog, remember_print_options: f.rememberOptions, bridge_enabled: f.bridge, bridge_port: f.bridgePort,
-  cloud_enabled: f.cloud });
+  cloud_enabled: f.cloud, web_enabled: f.web, web_bind: f.webBind.trim(), web_port: f.webPort, web_hosts: hostList(f.webHosts) });
 
 /** The switches: form field -> plugin name. Each is saved the moment it is flipped (saveSwitches). */
 const SWITCHES: Partial<Record<keyof Form, string>> = { camera: 'camera_enabled', leveling: 'auto_leveling', vibration: 'vibration_compensation',
   flow: 'flow_calibration', timelapse: 'timelapse', spoolmanAuto: 'spoolman_auto', usage: 'spoolman_report_usage', printDialog: 'print_dialog',
-  rememberOptions: 'remember_print_options', bridge: 'bridge_enabled', cloud: 'cloud_enabled' };
+  rememberOptions: 'remember_print_options', bridge: 'bridge_enabled', cloud: 'cloud_enabled', web: 'web_enabled' };
 const INSTANT = new Set(Object.values(SWITCHES));
 const differing = (): string[] => {
   const c = config.value;
   if (!c) return [];
   const saved = toSettings(fromSettings(c.settings)), now = toSettings(form);
-  return Object.keys(now).filter(k => now[k] !== saved[k]);
+  return Object.keys(now).filter(k => JSON.stringify(now[k]) !== JSON.stringify(saved[k]));   // web_hosts is a list
 };
 /** The settings typed here and not saved yet, by their plugin names (the save bar's; a switch is never among them). */
 export const changed = computed(() => differing().filter(k => !INSTANT.has(k)));

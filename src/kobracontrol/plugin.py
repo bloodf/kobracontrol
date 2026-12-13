@@ -17,6 +17,7 @@ import orca
 import ace
 import bambu
 import bridge
+import webaccess
 import carryover
 import certs
 import cloud
@@ -369,11 +370,13 @@ def sync_language(ui=True):
 WEBVIEW_PAGE_LIMIT = 1_572_864   # bytes of UTF-8 HTML: WebView2 (Windows) takes at most 2 MiB of base64 and draws a bigger page blank
 
 
-def page_html(language="auto", mode="app", data=None, ui=True):
+def page_html(language="auto", mode="app", data=None, ui=True, remote=False):
     """The Kobra Control tab ("app"), or the print dialog ("print", with its data). A print dialog page that would be
     too big for WebView2 leaves out the plate image. ui=False: served by the bridge (OrcaSlicer's Device tab)."""
     boot = {"version": VERSION, "lang": _host_language(ui),
             "pref": language if language in settings.UI_LANGUAGES else "auto", "mode": mode, "data": data}
+    if remote:   # web access (webaccess.py): the page hides Settings and the printer switch
+        boot["remote"] = True
     html = _asset("app.html").replace("__BOOT__", json_for_html(boot), 1)
     size = len(html.encode("utf-8"))
     if mode == "print" and size > WEBVIEW_PAGE_LIMIT and data.get("job", {}).get("thumbnail"):
@@ -912,7 +915,8 @@ class TabOnly(Exception):
 # (the bridge's key, which the page uses, is in the printer preset; it should not reach more than the dashboard), the
 # camera stream URL (OrcaSlicer asks about its host on the UI thread, which only the tab's messages run on), and the
 # G-code console, which sends typed G-code.
-BROWSER_LOCKED = ("bridge_enabled", "bridge_port", "ffmpeg_path", "camera_url", "console_enabled")
+BROWSER_LOCKED = ("bridge_enabled", "bridge_port", "ffmpeg_path", "camera_url", "console_enabled", "web_enabled", "web_bind",
+                  "web_port", "web_hosts")
 _device_html = {}   # (language, OrcaSlicer's language) -> the page: built once, not on every GET
 
 
@@ -924,6 +928,11 @@ def device_page():
         _device_html.clear()
         html = _device_html[key] = page_html(key[0], ui=False)
     return html
+
+
+def page_name(browser):
+    """The service lease of a page: the Kobra Control tab, the page in the Device tab, or web access pages."""
+    return "web" if browser == "web" else "device" if browser else "tab"
 
 
 def device_message(data):
@@ -938,6 +947,9 @@ def device_message(data):
 def to_pages(message, tab=None):
     """A message for the pages: a reply to the page in the Device tab reaches only that page; anything else goes to it
     and to the tab (tab: its post_message)."""
+    web = _web
+    if web is not None and web.push(message):   # a reply to a web access page (webaccess.outbound filters the rest)
+        return
     running = _bridge
     pages = running.pages if running is not None else None
     bridge_ = message.get("bridge") if message.get("type") == "config" else None
@@ -946,7 +958,7 @@ def to_pages(message, tab=None):
     if pages is not None and pages.channel.push(out):
         return
     rid = message.get("id") if message.get("type") == "reply" else None
-    if isinstance(rid, str) and rid.startswith(pagehost.REPLY_PREFIX):   # the bridge stopped: that page is gone
+    if isinstance(rid, str) and rid.startswith((pagehost.REPLY_PREFIX, webaccess.REPLY_PREFIX)):   # its server stopped
         return
     if tab is not None:
         tab(message)
@@ -1000,6 +1012,94 @@ def bridge_state():
     cfg, running = get_store().effective(), _bridge   # one read: stop_bridge() may clear it meanwhile
     return {"enabled": cfg["bridge_enabled"], "running": running is not None, "port": running.port if running else cfg["bridge_port"],
             "host": bridge.HOST, "key": bridge_key(create=cfg["bridge_enabled"]), "error": _bridge_error}
+
+
+# ---------------------------------------------------------------------- web access (webaccess.py)
+
+_web = None          # the running web access server (webaccess.WebAccess), None while off
+_web_error = ""      # why it is not running although on (shown in Settings)
+_web_lock = threading.RLock()
+_web_html = {}       # (language, OrcaSlicer's language) -> the page with the remote flag
+NOT_REMOTE = lazy("This is not available in a web browser; use Kobra Control in OrcaSlicer.")
+
+
+def sync_web():
+    """Start, restart or stop web access as Settings say. Binds on the caller's thread: the tab's load, hello and Save
+    run on the UI thread, where OrcaSlicer asks about the address (socket.bind is audited) when it was not granted at
+    load. A stop is quick (the long polls are told to answer), so it runs here too."""
+    global _web, _web_error
+    with _web_lock:
+        cfg, folder = get_store().effective(), _storage()
+        running, want = _web, cfg["web_enabled"]
+        if running is not None and (not want or (running.bind, running.port) != (cfg["web_bind"], cfg["web_port"])):
+            _web = None
+            running.stop()
+        _web_error = ""
+        if not want or _web is not None:
+            return
+        if not folder:
+            _web_error = tr("no storage folder for the access token")
+            return
+        try:
+            _web = webaccess.WebAccess(cfg["web_bind"], cfg["web_port"], folder, web_page, web_message, web_refused,
+                                       hosts=lambda: get_store().effective()["web_hosts"], log=log).start()
+        except OSError as e:   # the port is taken, the address is not this computer's, or OrcaSlicer said no
+            _web_error = tr("port %d could not be opened (%s)") % (cfg["web_port"], e.strerror or e)
+            log("web access not started: %s" % _web_error)
+
+
+def stop_web():
+    global _web
+    with _web_lock:
+        running, _web = _web, None
+        if running is not None:
+            running.stop()
+
+
+def web_state():
+    """Settings > Web access: never the token, only whether there is one."""
+    cfg, running, folder = get_store().effective(), _web, _storage()
+    return {"enabled": cfg["web_enabled"], "running": running is not None, "bind": cfg["web_bind"],
+            "port": running.port if running else cfg["web_port"], "error": _web_error,
+            "has_token": bool(folder) and webaccess.has_token(folder)}
+
+
+def new_web_token():
+    """A new access token (its digest saved), every browser signed out; the token itself is returned once."""
+    folder = _storage()
+    if not folder:
+        raise ValueError(tr("no storage folder for the access token"))
+    token = webaccess.new_token(folder)
+    running = _web
+    if running is not None:
+        running.sign_out()
+    log("web access: a new access token was made")
+    return token
+
+
+def web_page():
+    """Web access thread: the Kobra Control page with the remote flag (no Settings, no printer switch)."""
+    key = (get_store().effective()["ui_language"], _host_lang)
+    html = _web_html.get(key)
+    if html is None:
+        _web_html.clear()
+        html = _web_html[key] = page_html(key[0], ui=False, remote=True)
+    return html
+
+
+def web_message(data):
+    """Web access thread: a remote page's message that webaccess.allowed() passed, handled as the Device tab's."""
+    cap = _page_cap
+    if cap is not None:
+        cap.handle(data, browser="web")
+    elif isinstance(data, dict) and data.get("id") is not None:
+        to_pages({"type": "reply", "id": data["id"], "error": str(TabOnly())})
+
+
+def web_refused(data):
+    """A remote page's message outside its role: answered, never run."""
+    if isinstance(data, dict) and data.get("id") is not None:
+        to_pages({"type": "reply", "id": data["id"], "error": tr(NOT_REMOTE)})
 
 
 def start_link():
@@ -1999,7 +2099,7 @@ class KobraControlPage(orca.pages.PagesPluginCapabilityBase):
             if kind == "hello" and browser:
                 target = _target(on_main("page-hints", ui_preset_hints, _last_hints))
                 svc.set_target(target)
-                svc.touch(camera=False, page="device")
+                svc.touch(camera=False, page=page_name(browser))
                 svc.submit(data.get("id"), "connect", {"retry": data.get("retry") is True})
                 self._requirements(svc, self._post_config(browser), browser=browser)
             elif kind == "hello":
@@ -2019,6 +2119,8 @@ class KobraControlPage(orca.pages.PagesPluginCapabilityBase):
                 automagic()   # Print and Send without printer agents: the bridge and Kobra print setup
                 if get_store(self).effective()["bridge_enabled"] != (_bridge is not None):   # set in the setup guide
                     sync_bridge(lambda: self._post(self._config_message()))
+                if get_store(self).effective()["web_enabled"] != (_web is not None):
+                    sync_web()
                 svc.set_target(target)   # locates the printer and starts its connection on their own threads
                 svc.touch(camera=False)
                 svc.submit(data.get("id"), "connect", {"retry": data.get("retry") is True})   # only Retry skips the backoff
@@ -2030,7 +2132,7 @@ class KobraControlPage(orca.pages.PagesPluginCapabilityBase):
                 self._requirements(svc, self._post_config(browser), force=True, browser=browser)
             elif kind == "lease":
                 svc.touch(camera=data.get("camera"), stock=data.get("stock") is True, mse=data.get("mse") is True,
-                          page="device" if browser else "tab",
+                          page=page_name(browser),
                           hidden=data.get("hidden") is True)
             elif kind == "fleet":   # the Printers tab: every saved printer at once, asked while it shows
                 self._fleet(svc, data, browser)
@@ -2043,13 +2145,13 @@ class KobraControlPage(orca.pages.PagesPluginCapabilityBase):
             elif kind == "video_error":   # the page's player cannot play this stream: fall back to ffmpeg
                 svc.video_error()
             elif kind == "cmd" and data.get("cmd") in OPENERS:   # the browser or file manager: from the UI thread
-                svc.touch(page="device" if browser else "tab")
+                svc.touch(page=page_name(browser))
                 try:
                     ui_call(browser, "open", lambda: svc.run_here(data.get("id"), data.get("cmd"), data.get("args") or {}))
                 except TabOnly:   # no way to the UI thread from the Device tab: OrcaSlicer may still allow it
                     svc.submit(data.get("id"), data.get("cmd"), data.get("args") or {})
             elif kind == "cmd":
-                svc.touch(page="device" if browser else "tab")
+                svc.touch(page=page_name(browser))
                 gen = data.get("gen")
                 svc.submit(data.get("id"), data.get("cmd"), data.get("args") or {},
                            gen if isinstance(gen, int) and not isinstance(gen, bool) else None)
@@ -2069,6 +2171,12 @@ class KobraControlPage(orca.pages.PagesPluginCapabilityBase):
                 bridge_key(renew=True)
                 self._post(self._config_message())
                 self._post({"type": "reply", "id": data.get("id"), "result": {"renewed": True}})
+            elif kind == "web_new_token":   # Settings > Web access: a new access token, shown once in this reply
+                if browser:
+                    raise TabOnly()
+                token = new_web_token()
+                self._post(self._config_message())
+                self._post({"type": "reply", "id": data.get("id"), "result": {"token": token}})
             elif kind == "open_wizard":   # Settings > General: the setup guide again (a window of OrcaSlicer's)
                 if browser:
                     raise TabOnly()
@@ -2107,6 +2215,7 @@ class KobraControlPage(orca.pages.PagesPluginCapabilityBase):
                 renames = settings.renames(before, after)
                 if not browser:
                     sync_bridge(lambda: self._post(self._config_message()))
+                    sync_web()   # UI thread: OrcaSlicer asks about the address it binds to here
                 sync_cloud(svc, ask=bool(changes.get("cloud_enabled")) and not before["cloud_enabled"] and not browser)
                 target = _target(_last_hints if browser else None)
                 # Settings > Printers, a printer select, or the address of the saved printer in use
@@ -2141,7 +2250,7 @@ class KobraControlPage(orca.pages.PagesPluginCapabilityBase):
         """The Printers tab's ask: hidden lets go of the LAN printers held for it; use makes the saved printer `printer`
         the one in use (the tab then says hello again on selection_changed); action (pause, resume, stop) runs on it;
         otherwise the cards of every saved printer. Answered from a thread of its own."""
-        tab, page = printers_fleet(svc), "device" if browser else "tab"
+        tab, page = printers_fleet(svc), page_name(browser)
         rows = printer_summaries()
         if not browser:
             for r in rows:   # saved printers were asked about when saved; one refused since is not asked again here
@@ -2234,7 +2343,8 @@ class KobraControlPage(orca.pages.PagesPluginCapabilityBase):
                    "spoolman_url": target.spoolman_url, "spoolman_source": target.spoolman_source} if target else None
         return {"type": "config", "settings": cfg, "certificate": certificate_state(), "spooler": spooler, "setup": dict(_last_setup),
                 "version": VERSION, "limits": dict(LIMITS), "located": located, "agent_id": AGENT_ID,
-                "bridge": {**bridge_state(), **({"key": ""} if browser else {})}}   # the Device tab never holds the key
+                "bridge": {**bridge_state(), **({"key": ""} if browser else {})},   # the Device tab never holds the key
+                "web": web_state()}
 
     def on_lifecycle_event(self, event, ctx):
         if event == getattr(orca.LifecycleEvent, "DeviceSelected", None) or (
@@ -2261,11 +2371,16 @@ class KobraControlPage(orca.pages.PagesPluginCapabilityBase):
             sync_bridge(lambda: self._post(self._config_message()))
         except Exception as e:
             log("upload bridge not started: %r" % e)
+        try:
+            sync_web()
+        except Exception as e:
+            log("web access not started: %r" % e)
 
     def on_unload(self):
         global _page_cap
         _page_cap = None
         stop_bridge()
+        stop_web()
         stop_link()
         leave_mesh()
         _unuse("page")
@@ -3224,6 +3339,11 @@ class KobraControl(orca.base):
         # every printer address known now and the SSDP multicast group the network search sends to (a canonical
         # http://host grant also covers raw sockets to that host); a printer found later is asked for on first
         # contact.
+        try:   # web access binds to its address (OrcaSlicer audits socket.bind): asked for at load only when it is on
+            cfg = get_store().effective()
+            local += ["http://" + cfg["web_bind"]] if cfg["web_enabled"] else []
+        except Exception:
+            pass
         network = [http_origin(h) for h in hosts] + ["http://" + locate.SSDP_GROUP] + local + spoolman_grants()
         try:   # a user-set camera stream on another host (go2rtc, a proxy); the printer's own host is already here
             network += camera_origins(get_store().effective())

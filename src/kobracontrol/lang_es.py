@@ -448,4 +448,13 @@ TEXT = {
     'Spoolman may still be recording the earlier attempt. Wait two minutes, then try again; nothing was sent.': 'Puede que Spoolman aún esté registrando el intento anterior. Espera dos minutos y vuelve a intentarlo; no se envió nada.',
     "Spoolman did not answer (%s), so Kobra Control can't tell whether it recorded this use and won't send it again. Check the spool in Spoolman, then mark it as checked.": 'Spoolman no respondió (%s), así que Kobra Control no puede saber si registró este consumo y no lo volverá a enviar. Revisa la bobina en Spoolman y márcala como revisada.',
     "Spoolman did not answer about %s g from S%d: %s. Kobra Control can't tell whether it was recorded and won't send it again: check the spool in Spoolman, then mark it as checked under Filament use.": 'Spoolman no respondió sobre %s g de S%d: %s. Kobra Control no puede saber si se registró y no lo volverá a enviar: revisa la bobina en Spoolman y márcala como revisada en Consumo de filamento.',
+    # web access (webaccess.py)
+    'Enter the access token from Kobra Control > Settings > Web access in OrcaSlicer.': 'Introduce el token de acceso de Kobra Control > Ajustes > Acceso web en OrcaSlicer.',
+    'Access token': 'Token de acceso',
+    'Sign in': 'Iniciar sesión',
+    'That token is not right.': 'Ese token no es correcto.',
+    'Too many wrong tokens: wait a minute, then try again.': 'Demasiados tokens incorrectos: espera un minuto y vuelve a intentarlo.',
+    'No access token yet: create one in Kobra Control > Settings > Web access in OrcaSlicer.': 'Aún no hay token de acceso: crea uno en Kobra Control > Ajustes > Acceso web en OrcaSlicer.',
+    'This is not available in a web browser; use Kobra Control in OrcaSlicer.': 'Esto no está disponible en un navegador; usa Kobra Control en OrcaSlicer.',
+    'no storage folder for the access token': 'no hay carpeta de almacenamiento para el token de acceso',
 }

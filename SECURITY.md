@@ -146,12 +146,47 @@ Anycubic's cloud. Turning it on changes what leaves your computer:
   limited. Signing in here may also end the session Anycubic Slicer Next has open on the same account. A
   printer in LAN mode is not on the cloud, so use the LAN connection for those.
 
+## Web access (opt-in)
+
+**Settings > Web access** serves the Kobra Control page over HTTP to browsers, while OrcaSlicer runs
+(`webaccess.py`). It is off by default.
+
+- **Where it listens.** `127.0.0.1` by default, so only this computer reaches it. All networks
+  (`0.0.0.0`) or one IPv4 address of this computer is a choice made in Settings, with a warning. OrcaSlicer
+  asks about the address it binds to (its audit sees `socket.bind`).
+- **Who gets in.** A browser signs in with the access token: 32 random bytes made when you press
+  **Create access token**, shown once in the Kobra Control tab, and kept only as a SHA-256 digest
+  (`web_access.json`, readable by you only). The comparison takes constant time. After 5 wrong tokens in a
+  minute every sign-in is refused for the rest of that minute. **New token** signs every browser out. The
+  token is never in a URL, the config sent to pages, the log or Save diagnostics.
+- **The session.** A random id in a cookie marked `HttpOnly` and `SameSite=Strict`, kept in memory for
+  at most 7 days (at most 16 at once); all sessions end when web access stops or OrcaSlicer quits.
+  **Sign out** in the page ends it.
+- **Other web sites.** A request whose `Host` is not an IP address this server answers on, `localhost`
+  or a name you listed under **Host names** is refused before anything else (DNS rebinding). Every POST
+  needs an `Origin` (or `Sec-Fetch-Site: same-origin`) of the same host, and messages are JSON, which a
+  plain form can't send. There are no CORS headers; the page runs under the same strict CSP with a fresh
+  script nonce as in the Device tab, and can't be framed.
+- **What a signed-in browser can do.** Monitoring, the camera, and the printer controls the page
+  offers, with the same confirmations and the same refusals by the printer's state. It can't change
+  Settings or the printer in use, read or change the certificate, the bridge key or Anycubic Cloud's
+  sign-in, save diagnostics, use the G-code console, rename the printer or change its Print Assist
+  switches, search the network, or answer OrcaSlicer's permission prompts. The configuration it is sent
+  has no addresses, URLs, paths or keys. Heating, print settings during a print and drying over Anycubic
+  Cloud stay off as everywhere else.
+- **What it does not protect.** The traffic is plain HTTP. On a network you share, anyone who can read
+  it can read the token at sign-in and the session cookie afterwards. Reach the page through Tailscale,
+  WireGuard or another VPN (they encrypt), or an SSH tunnel to `127.0.0.1`, and never forward the port
+  on your router. A signed-in browser can stop a print or start one: treat the token like a password.
+
 ## What asks first
 
 In the Kobra Control tab, stopping a print, heating, homing, turning the motors off, skipping
 objects, feeding or retracting filament, starting a drying cycle, printing a stored file and
 deleting files all ask first. Jog moves do not ask: they are limited to 50 mm per press and are
 available only while the printer is idle or paused.
+
+A browser signed in through Web access gets the same confirmations as the tab.
 
 Commands from OrcaSlicer's own Device tab and Print dialog go through OrcaSlicer's interface, with
 whatever confirmations OrcaSlicer shows.

@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { deviceTab, hostState } from '../core/host';
+import { deviceTab, hostState, remote } from '../core/host';
 import { computed } from 'vue';
 import Button from 'primevue/button';
 import { OuiBanner, OuiIcon } from '@orca-plugins/ui-foundation/src/components';
@@ -9,6 +9,7 @@ import { t, fmt } from '../core/i18n';
 import KcAlert from './KcAlert.vue';
 import { cloudOnly } from '../core/logic';
 import { current } from '../app/printers';
+const reload = () => location.reload();   // web access: the server answers with its sign-in page
 
 // What the whole page has to say, once, under the page header of the open tab: why the printer's controls are off.
 // Controls that are off for one of these reasons point at it (#kc-why, or #kc-busy for what a connected printer refuses
@@ -148,12 +149,19 @@ const needsLan = computed(() => s.status?.transport === 'rinkhals' && !!s.status
 
       <!-- OrcaSlicer's Device tab (core/host.ts): the bridge refused the page (no key) or stopped answering, and once what
            works only in the Kobra Control tab. -->
-      <KcAlert :show="deviceTab && hostState === 'refused'" tone="error" :title="t('devicetab.refused.title')" data-test="devicetab-refused"
+      <KcAlert :show="deviceTab && !remote && hostState === 'refused'" tone="error" :title="t('devicetab.refused.title')" data-test="devicetab-refused"
                dismiss-key="devicetab-refused">{{ t('devicetab.refused.body') }}</KcAlert>
       <KcAlert :show="deviceTab && hostState === 'offline'" tone="error" :title="t('devicetab.offline')" data-test="devicetab-offline"
                dismiss-key="devicetab-offline" />
-      <KcAlert :show="deviceTab && hostState === 'connected'" tone="info" :title="t('devicetab.note')" data-test="devicetab-note"
+      <KcAlert :show="deviceTab && !remote && hostState === 'connected'" tone="info" :title="t('devicetab.note')" data-test="devicetab-note"
                keep dismiss-key="devicetab-note" />
+      <!-- Web access (core/host.ts remote): the session ended (signed out elsewhere, a new token, OrcaSlicer restarted). -->
+      <KcAlert :show="remote && hostState === 'refused'" tone="error" :title="t('web.signedOut.title')" data-test="web-signed-out"
+               dismiss-key="web-signed-out">{{ t('web.signedOut.body') }}
+        <template #actions><Button size="small" :label="t('web.signIn')" data-test="web-sign-in" @click="reload" /></template>
+      </KcAlert>
+      <KcAlert :show="remote && hostState === 'connected'" tone="info" :title="t('web.note')" data-test="web-note"
+               keep dismiss-key="web-note" />
 
       <!-- Not part of the chain above: a changed printer certificate is shown on every tab until closed. -->
       <KcAlert :show="!!s.status?.tls?.changed_from" tone="warn" :icon="shieldCheck" :title="t('tls.changed.title')" data-test="tls-changed"

@@ -80,12 +80,15 @@ export interface Certificate { found: boolean; source?: string }
 export interface Limits { nozzle_max: number; bed_max: number; /** 0 or absent: no chamber heater */ chamber_max?: number }
 export interface Config {
   settings: Record<string, any>; certificate: Certificate; spooler: { installed?: boolean; url?: string; dismissed?: boolean };
-  version: string; limits: Limits; located?: Located | null; agent_id?: string; bridge?: BridgeState;
+  version: string; limits: Limits; located?: Located | null; agent_id?: string; bridge?: BridgeState; web?: WebState;
+  /** Sent to a web access browser: the config cut down to what the page shows (webaccess.remote_config). */ remote?: boolean;
   /** How the selected printer preset reaches the printer (plugin.preset_setup): the Dashboard's setup hints. */
   setup?: { kobra?: boolean; agent?: string; host_type?: string; host?: string; bridged?: boolean };
   /** Where the plugin found ffmpeg ('' = not found); absent from a plugin that does not look. */ ffmpeg?: string;
 }
 /** The upload bridge: on in Settings, listening, where, its API key and why it is not running. */
+/** Web access (webaccess.py): on in Settings, listening, where, why not; never the token, only whether there is one. */
+export interface WebState { enabled: boolean; running: boolean; bind: string; port: number; error: string; has_token: boolean }
 export interface BridgeState { enabled: boolean; running: boolean; port: number; host: string; key: string; error: string }
 export interface UsagePending { file: string; printer: string; grams: Record<string, number> }
 export interface UsageEntry { id: string; at: number | null; spool: number | null; grams: number; slot: number; file: string; error: string;

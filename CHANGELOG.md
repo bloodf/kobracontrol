@@ -8,6 +8,7 @@ All notable changes are listed here, in the [Keep a Changelog](https://keepachan
 
 - **Camera stream URL** (Settings > Camera). Optional, per printer, blank by default. Set it to a Rinkhals `mjpg-streamer` stream, a go2rtc stream or an HTTPS proxy when that program holds the camera and the printer's own `:18088/flv` stream has no pictures. The printer's stream is unchanged while the field is blank. Thanks @compact161.
 - A printer reached by name accepts the camera URL it announces on its own IP. A stream the printer announces on any other host is still not opened.
+- **Web access** (Settings > Web access, off by default). Open the Kobra Control page in a browser on this computer, your network or a VPN such as Tailscale while OrcaSlicer runs, and sign in with an access token shown once in Settings. The browser sees the printer and uses its controls; Settings and accounts stay in OrcaSlicer. GitHub #206, thanks @tamquy9999.
 
 ### Security
 
@@ -17,6 +18,7 @@ All notable changes are listed here, in the [Keep a Changelog](https://keepachan
 - A printer reached by name can't point the camera at this computer's own address.
 - The camera's name lookup never holds up OrcaSlicer's window: it uses the last answer while the name is looked up again, and only one lookup runs per name at a time. A name not answered yet is no longer logged as a stream "not on the printer".
 - The Device tab's page is shown camera stream URLs without their user name and password.
+- Web access listens on 127.0.0.1 unless you choose another address, needs the access token (kept only as a digest), uses an HttpOnly, SameSite=Strict session cookie, refuses other web sites (Host and Origin checks), and gives a signed-in browser no settings, keys, certificates, cloud sign-in or diagnostics. It is plain HTTP: use Tailscale or another VPN from outside, and never forward its port.
 
 ## [0.31.2] - 2026-12-11
 

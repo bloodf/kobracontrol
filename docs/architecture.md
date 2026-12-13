@@ -101,6 +101,7 @@ state, so `usage_track` never runs for it). A Spooler that does must list `"anyc
 | `jobs.py` | Print and Send: plate G-code streamed from the sliced `.3mf` to the printer, then print start | no |
 | `printsetup.py` | The print dialog after OrcaSlicer's Print: slot matching, warnings, options, checking the answer. With saved printers the page carries `printer.choices` and `printer.id`; a pick posts `{printer: id}`, the plugin makes it the printer in use and posts `{page}` (that printer's slots and options), and the job goes there (`plugin.ask_print`) | no |
 | `bridge.py` | Upload bridge (opt-in): OctoPrint-compatible `GET /api/version` and `POST /api/files/local` on 127.0.0.1, API key in `bridge_key.txt` (0600) | no |
+| `webaccess.py` | Web access (opt-in): the page for any browser, on 127.0.0.1 by default or an address chosen in Settings; access token (digest in `web_access.json`), session cookie, Host/Origin checks, and the remote role (`allowed()`, `outbound()`) | no |
 | `pagehost.py` | From ui-foundation (copied by `ui/scripts/emit.mjs`): the bridge's `GET /` page and `/orca/message`, `/orca/poll` channel for OrcaSlicer's Device tab; same-origin and loopback only, API key from OrcaSlicer's fetch wrapper; replies routed per page | no |
 | `service.py` | The connections, shared by the printer agent and the tab; command worker; monitor | no |
 | `plugin.py` | OrcaSlicer glue: printer agent, tab, scripts | yes |
@@ -276,6 +277,29 @@ UI-thread read, or go through `queue_on_main` (`ui_call`) when OrcaSlicer gave o
 action works in the Kobra Control tab (`TabOnly`): Sync to project, Allow, the bridge's own settings, New key and the
 ffmpeg path. `to_pages()` routes replies: a reply to the page in the Device tab goes only there (pagehost rewrites
 its ids); everything else goes to both pages.
+
+## Web access
+
+`webaccess.WebAccess` is a second server, started by `plugin.sync_web()` from the tab's load, hello and Save
+(Settings `web_enabled`, `web_bind`, `web_port`, `web_hosts`). It binds on that (UI) thread, so OrcaSlicer's audit
+of `socket.bind` (PluginAuditManager.cpp: Socket category, target `(host, port)`) prompts there; while it is on,
+`http://<web_bind>` is in the load-time `request_permissions`. It serves the same `app.html` with `"remote": true`
+in the boot data (`page_html(..., remote=True)`): the page hides Settings and the printer switch and shows Sign out.
+The page's transport is the Device tab's (`installBrowserHost`, `/orca/message`, `/orca/poll`); it carries the
+session cookie instead of an API key.
+
+- `GET /` without a session is a sign-in page without scripts; `POST /login` (form, `token`) sets the cookie
+  (`HttpOnly; SameSite=Strict`) and answers 303 to `/`; `POST /logout` ends the session (204).
+- The access token is made by the tab's `web_new_token` message (TabOnly elsewhere), answered once as
+  `{token}`; only its SHA-256 is stored. The config carries `web: {enabled, running, bind, port, error, has_token}`.
+- A remote message passes `webaccess.allowed()` (a list of message kinds and `cmd`s) and is handled as
+  `KobraControlPage.handle(data, browser="web")`, the Device tab's path with its own service lease (`page="web"`);
+  anything else is answered `NOT_REMOTE` and never run. Its ids get `webaccess.REPLY_PREFIX`, so `to_pages()` routes
+  a reply to the page that asked; other plugin messages reach it through `webaccess.outbound()` (status-like types,
+  and `remote_config()`: the settings the page shows, saved printers by name, no addresses, URLs, ports, paths or
+  keys).
+- Not yet: a standalone runner while OrcaSlicer is closed. The page handler, target resolution and preset hints live
+  in `plugin.py` (which imports `orca`), and a second process would hold a second MQTT session next to OrcaSlicer's.
 
 ## OrcaSlicer permissions
 

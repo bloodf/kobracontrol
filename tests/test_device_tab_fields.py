@@ -15,7 +15,8 @@ import service  # noqa: E402
 
 COMPONENTS = os.path.join(ROOT, "ui", "src", "components")
 FIELD_IDS = {"bridge_enabled": "c-bridge", "bridge_port": "c-bridge-port", "ffmpeg_path": "c-ffmpeg",
-             "camera_url": "c-cam-url", "console_enabled": "c-console"}
+             "camera_url": "c-cam-url", "console_enabled": "c-console", "web_enabled": "c-web", "web_bind": "c-web-bind",
+             "web_port": "c-web-port", "web_hosts": "c-web-hosts"}
 
 
 def tag_with_id(field_id):
