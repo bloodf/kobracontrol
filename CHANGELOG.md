@@ -23,7 +23,7 @@ All notable changes are listed here, in the [Keep a Changelog](https://keepachan
 - A printer model Kobra Control does not know yet stays status-only for the fan and the camera light too. Before, a fan or light command was still sent to it.
 - A very long job name no longer leaves a space or a dot before ".gcode" in the printer's file name.
 - Skip objects: an object named "None" can be skipped, and objects already skipped are not sent to the printer again.
-- Kobra Control follows the language OrcaSlicer runs in again. Released OrcaSlicer versions report their language in a different place than Kobra Control read it from, so it fell back to English.
+- Kobra Control follows the language OrcaSlicer runs in again. Released OrcaSlicer versions report their language in a different place than Kobra Control read it from, so it showed English or the system language instead.
 
 ### Security
 
