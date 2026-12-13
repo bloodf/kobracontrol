@@ -25,6 +25,7 @@ All notable changes are listed here, in the [Keep a Changelog](https://keepachan
 
 - A print ledger file that can't be read at the moment Kobra Control saves (cut short by a crash or a full disk, or held by another program) is set aside as `usage_ledger.json.bad-<time>` and the prints waiting to be booked are kept; before, they were saved over as if another window had removed them, without a message.
 - An unexpected error while booking a finished print no longer drops its filament use: what was not booked is listed under Filament use as not confirmed, to check in Spoolman.
+- A new storage folder (a second download of the wheel, or a new Orca Cloud listing) now also takes the earlier install's prints waiting to be booked and its Filament use list (added to, never replacing, what is there), the certificate found with Find certificate and the pinned printer certificates, the web access token and the spool holder materials. The Anycubic sign-in, the bridge key, the web access token and the certificate files are created readable by you only.
 
 ## [0.31.2] - 2026-12-11
 

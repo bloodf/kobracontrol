@@ -15,6 +15,7 @@ ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path[:0] = [os.path.join(ROOT, "src", "kobracontrol")]
 
 import carryover  # noqa: E402
+import usage  # noqa: E402
 
 PRINTERS = {"printers": [{"id": "a1", "name": "IMP1", "host": "192.0.2.5", "cloud": ""}], "active_printer": "a1"}
 
@@ -50,6 +51,30 @@ class CarryOver(unittest.TestCase):
             self.assertEqual(json.load(f)["printers"], PRINTERS["printers"])
         for name in ("addresses.json", "bridge_key.txt", "cloud.json", "wizard.json"):
             self.assertTrue(os.path.exists(os.path.join(new, name)), name)
+
+    def test_ledger_tls_and_web_token_come_along_and_secrets_stay_private(self):
+        """KBR-017: prints waiting to be booked, the found certificate and pins, the web token; secrets 0600."""
+        job = usage.Job("192.0.2.5", "a.gcode", {0: 12.5})
+        old = self.kobra("kobracontrol_any", extra={"cloud.json": {"token": "t"}, "bridge_key.txt": "k",
+                                                   "web_access.json": {"digest": "d"}})
+        usage.LedgerStore(os.path.join(old, "usage_ledger.json")).save([job], [{"id": "u1", "grams": 2.0}])
+        os.makedirs(os.path.join(old, "tls"))
+        for name in ("client.pem", "client.key"):
+            with open(os.path.join(old, "tls", name), "w", encoding="utf-8") as f:
+                f.write(name)
+        new = self.folder("kobracontrol_any (1)")
+        mine = usage.Job("192.0.2.6", "b.gcode", {0: 1.0})   # already in the new folder: kept
+        usage.LedgerStore(os.path.join(new, "usage_ledger.json")).save([mine], [{"id": "u2", "grams": 1.0}])
+        self.assertEqual(carryover.recover(new), old)
+        jobs, unconfirmed, _ = usage.LedgerStore(os.path.join(new, "usage_ledger.json")).read()
+        self.assertEqual(sorted(j.path for j in jobs), ["a.gcode", "b.gcode"])
+        self.assertEqual(sorted(u["id"] for u in unconfirmed), ["u1", "u2"])
+        for name in ("client.pem", "client.key"):
+            self.assertTrue(os.path.isfile(os.path.join(new, "tls", name)), name)
+        self.assertTrue(os.path.isfile(os.path.join(new, "web_access.json")))
+        if os.name == "posix":
+            for name in ("cloud.json", "bridge_key.txt", "web_access.json", os.path.join("tls", "client.key")):
+                self.assertEqual(os.stat(os.path.join(new, name)).st_mode & 0o777, 0o600, name)
 
     def test_subscription_takes_a_file_install_and_the_newest_wins(self):
         self.kobra("kobracontrol_any", settings={**PRINTERS, "printer_name": "old"}, age=3600)
