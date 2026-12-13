@@ -175,6 +175,9 @@ async function skip() {
       <OuiEmpty v-else-if="!sk.objects.length" compact :title="t('skip.none')" role="status" />
       <template v-else>
         <svg v-if="sk.plate" class="kc-plate" :viewBox="sk.plate.box.join(' ')" role="group" :aria-label="t('skip.preview')" data-test="skip-plate">
+          <!-- A marked object is hatched and outlined thick, not only red: colour-blind users and forced colours see it too. -->
+          <defs><pattern id="kc-skip-hatch" class="kc-plate-hatch" patternUnits="userSpaceOnUse" :width="sk.plate.label" :height="sk.plate.label" patternTransform="rotate(45)">
+            <rect :width="sk.plate.label" :height="sk.plate.label" /><line x1="0" y1="0" x2="0" :y2="sk.plate.label" :stroke-width="sk.plate.label / 3" /></pattern></defs>
           <polygon v-if="sk.plate.bed" class="kc-plate-bed" :points="sk.plate.bed" />
           <g v-for="o in sk.plate.items" :key="o.name" class="kc-plate-obj" :data-state="objState(o)" :data-plate-object="o.name"
              :role="o.skipped ? 'img' : 'checkbox'" :tabindex="o.skipped ? undefined : 0" :aria-checked="o.skipped ? undefined : chosen.includes(o.name)"
@@ -227,7 +230,10 @@ async function skip() {
 .kc-plate-obj text { fill: var(--oui-text); font-weight: 700; pointer-events: none; }
 .kc-plate-obj:hover polygon { fill: color-mix(in srgb, var(--oui-primary-mark) 55%, transparent); }
 .kc-plate-obj:focus-visible polygon { stroke: var(--oui-text); stroke-width: 3px; }
-.kc-plate-obj[data-state="chosen"] polygon { fill: color-mix(in srgb, var(--oui-danger) 60%, transparent); stroke: var(--oui-danger); }
+.kc-plate-obj[data-state="chosen"] polygon { fill: url(#kc-skip-hatch); stroke: var(--oui-danger); stroke-width: 3.5px; }
+.kc-plate-hatch rect { fill: color-mix(in srgb, var(--oui-danger) 35%, transparent); }
+.kc-plate-hatch line { stroke: var(--oui-danger); }
+@media (forced-colors: active) { .kc-plate-hatch line, .kc-plate-obj[data-state="chosen"] polygon { stroke: Highlight; } .kc-plate-hatch rect { fill: Canvas; } }
 .kc-plate-obj[data-state="skipped"] { cursor: default; }
 .kc-plate-obj[data-state="skipped"] polygon { fill: color-mix(in srgb, var(--oui-text) 12%, transparent); stroke: var(--oui-border); stroke-dasharray: 4 3; }
 .kc-plate-obj[data-state="skipped"] text { fill: var(--oui-muted); opacity: .6; }

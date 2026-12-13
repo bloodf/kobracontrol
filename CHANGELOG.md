@@ -23,6 +23,7 @@ All notable changes are listed here, in the [Keep a Changelog](https://keepachan
 - Print setup: pressing Refresh and then choosing another printer no longer leaves the Refresh spinner running.
 - Skip objects: **Skip selected** is off with the same reason as the other controls while the printer is out of reach, and a skip that got no answer reads the object list again, since it may have been applied.
 - Settings: a value the plugin refuses is named by its label in your language ("check Camera stream URL"), not by its internal key, and its field is marked until a save goes through.
+- Accessibility: an object marked for skipping in the plate preview is hatched and outlined thick, not only red; the jog buttons are 44 px on a touch screen.
 
 ### Security
 

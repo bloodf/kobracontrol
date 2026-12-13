@@ -87,6 +87,11 @@ const label = (axis: Axis, sign: 1 | -1) => t('motion.moveLabel', { axis: axis.t
 .kc-up { grid-area: 1 / 2; } .kc-left { grid-area: 2 / 1; } .kc-home { grid-area: 2 / 2; } .kc-right { grid-area: 2 / 3; } .kc-down { grid-area: 3 / 2; }
 .kc-z { display: grid; grid-template: 28px 28px 28px / 40px; gap: 4px; }
 .kc-z > :last-child { grid-row: 3; }
+/* A touch screen (a phone over web access): 44 px targets, WCAG 2.2's recommended size, on a control that moves the printer. */
+@media (pointer: coarse) {
+  .kc-jogxy { grid-template: repeat(3, 44px) / repeat(3, 44px); }
+  .kc-z { grid-template: 44px 44px 44px / 44px; }
+}
 .kc-jog-side { flex: 1 1 200px; display: grid; gap: var(--oui-s3); }
 .kc-step { display: flex; flex-wrap: wrap; align-items: center; gap: var(--oui-s2); }
 .kc-seg { display: inline-flex; gap: 2px; padding: 2px; border-radius: var(--oui-radius); background: var(--oui-inset); }

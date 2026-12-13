@@ -404,6 +404,15 @@ test('object skip: the objects command runs when the section opens; list, confir
   eq(qa('[data-object]').map(e => e.getAttribute('data-object')), ['cube_1'], 'list refreshed');
 `);
 
+test('jog pad: 44 px buttons on a touch screen (KBR-030)', `
+  await ready(VIEW());
+  const rules = [...document.styleSheets].flatMap(sh => { try { return [...sh.cssRules]; } catch { return []; } })
+    .filter(r => r.media && r.media.mediaText.includes('pointer: coarse')).map(r => r.cssText).join(' ');
+  assert(rules.includes('.kc-jogxy') && rules.includes('repeat(3, 44px) / repeat(3, 44px)') && rules.includes('.kc-z') && rules.includes('44px 44px 44px / 44px'), 'coarse pointer sizes: ' + rules);
+  const b = q('[data-move="x+"]').getBoundingClientRect();
+  assert(b.width >= 24 && b.height >= 24, 'and at least 24 px with a mouse (WCAG 2.2 minimum): ' + b.width + 'x' + b.height);
+`);
+
 test('object skip: Skip follows the page-wide controls-off reason; a skip without an answer reads the list again (KBR-027)', `
   await ready(PRINTING());
   await click(byTest('skip-open'));
@@ -440,6 +449,10 @@ test('object skip (GitHub #205): the plate picture marks objects by click or key
   const hit = async (el, init) => { el.dispatchEvent(init ? new KeyboardEvent('keydown', {key: init, bubbles: true, cancelable: true}) : new MouseEvent('click', {bubbles: true})); await settle(); };
   await hit(obj('cube_1'));
   eq(obj('cube_1').getAttribute('data-state'), 'chosen', 'a click marks it');
+  // KBR-030: not by colour alone: a hatch and a thicker outline
+  const cs = getComputedStyle(q('polygon', obj('cube_1'))), plain = getComputedStyle(q('polygon', obj('cube_2')));
+  assert(cs.fill.includes('url(') && cs.fill.includes('kc-skip-hatch'), 'hatched: ' + cs.fill);
+  assert(parseFloat(cs.strokeWidth) >= 2 * parseFloat(plain.strokeWidth), 'outlined thicker: ' + cs.strokeWidth + ' vs ' + plain.strokeWidth);
   eq(obj('cube_1').getAttribute('aria-checked'), 'true', 'checked for a screen reader');
   assert(q('#obj-0').checked, 'the list follows the picture');
   await hit(obj('cube_1'));
