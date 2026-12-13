@@ -31,6 +31,7 @@ EMPTY_READS_EOF = 5  # KX-Bridge: Windows TLS sockets can return b"" briefly wit
 
 CLOSED_IN_LOGIN = lazy("the printer closed the connection during the TLS/MQTT login; another app connected to the "
                    "printer may be the cause")
+CLOSED = "closed"   # MqttError.code of CLOSED_IN_LOGIN: a one-client printer turning a second app away
 
 
 class MqttError(Exception):
@@ -177,7 +178,7 @@ class Client:
                                 "within %g s") % (self.host, self.port, self.timeout)) from None
             if isinstance(e, (ssl.SSLEOFError, ssl.SSLZeroReturnError, ConnectionResetError, ConnectionAbortedError,
                               BrokenPipeError)):   # ConnectionAbortedError: Windows (WinError 10053)
-                raise MqttError(tr(CLOSED_IN_LOGIN)) from None
+                raise MqttError(tr(CLOSED_IN_LOGIN), CLOSED) from None
             if isinstance(e, ssl.SSLError):
                 raise MqttError(tr("TLS handshake with %s:%s failed (%s), most likely a certificate problem: check the Anycubic "
                                 "certificate in Settings") % (self.host, self.port, e)) from None
@@ -212,7 +213,7 @@ class Client:
                                 % (self.host, self.port, self.timeout))
             data = sock.recv(65536)
             if not data:
-                raise MqttError(tr(CLOSED_IN_LOGIN))
+                raise MqttError(tr(CLOSED_IN_LOGIN), CLOSED)
             self._buf += data
         ptype, _, body = packets[0]
         if ptype != CONNACK or len(body) < 2:

@@ -16,6 +16,7 @@ All notable changes are listed here, in the [Keep a Changelog](https://keepachan
 - Windows: Print and Send through the upload bridge no longer reports "upload failed" for a file that reached the printer. The object outlines for Skip objects are read before the bridge removes its temporary file, and a temporary file that can't be removed is only logged.
 - Settings > Upload bridge in the Kobra Control tab no longer shows an empty API key after the Device tab or a web access browser loads.
 - Web access: two browsers signed in at the same time no longer turn each other's camera off and on every few seconds. Each browser page keeps its own claim on the camera and on printer updates.
+- A Kobra 3 or S1 that is slow to answer (still starting up, or a weak network) is no longer reported as "another app holds the printer". Only a refused login counts toward that message; other failures keep retrying on their own.
 
 ### Security
 
