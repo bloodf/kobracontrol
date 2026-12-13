@@ -404,6 +404,23 @@ test('object skip: the objects command runs when the section opens; list, confir
   eq(qa('[data-object]').map(e => e.getAttribute('data-object')), ['cube_1'], 'list refreshed');
 `);
 
+test('object skip: Skip follows the page-wide controls-off reason; a skip without an answer reads the list again (KBR-027)', `
+  await ready(PRINTING());
+  await click(byTest('skip-open'));
+  await reply(last('cmd', 'objects'), {filename: 'benchy.gcode', objects: ['cube_1', 'cube_2'], skipped: []});
+  await click(q('#obj-1'));
+  assert(!byTest('skip').disabled, 'on with an object chosen');
+  await post({type: 'offline', error: 'mqtt lost'});
+  assert(byTest('skip').disabled, 'off while the printer is out of reach');
+  eq(byTest('skip').getAttribute('aria-describedby'), 'kc-why', 'pointing at the page’s reason');
+  assert(byTest('skip').title && byTest('skip').title === byTest('skip-open').title, 'and saying it, as the other controls do: ' + byTest('skip').title);
+  await post({type: 'status', data: PRINTING()});
+  await click(byTest('skip')); await yes();
+  eq(cmds('skip_objects').length, 1, 'sent');
+  const asked = cmds('objects').length;
+  await until(() => cmds('objects').length > asked, 'no answer in time: the list is read again, it may have been applied', 30000);
+`);
+
 test('object skip (GitHub #205): the plate picture marks objects by click or key, lists them in the question, greys skipped ones', `
   await ready(PRINTING());
   await click(byTest('skip-open'));

@@ -21,6 +21,7 @@ All notable changes are listed here, in the [Keep a Changelog](https://keepachan
 - Printers tab: a cloud job that is still preparing has a Stop button, as on the Dashboard.
 - Translations: the Printers tab's button labels and the print setup's slot summary are whole sentences with the printer's name in them, so every language can order the words its own way.
 - Print setup: pressing Refresh and then choosing another printer no longer leaves the Refresh spinner running.
+- Skip objects: **Skip selected** is off with the same reason as the other controls while the printer is out of reach, and a skip that got no answer reads the object list again, since it may have been applied.
 
 ### Security
 

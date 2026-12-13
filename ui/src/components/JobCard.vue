@@ -122,7 +122,9 @@ async function skip() {
   if (!await ask({ title: t('confirm.skip.title'), text: t('confirm.skip.text', { printer: printerName.value, names: fmt.list(names) }),
     yes: t('confirm.skip.yes'), no: t('common.cancel'), danger: true })) return;
   const r = await run({ key: 'skip', label: t('act.skip'), cmd: 'skip_objects', args: { names }, okText: t('ok.skip') });
-  if (r.ok) { chosen.value = []; void loadObjects(); }
+  if (r.ok) chosen.value = [];
+  // a skip without an answer may have been applied: the list says what the printer has now
+  if (r.ok || r.reason === 'timeout') void loadObjects();
 }
 </script>
 
@@ -188,7 +190,7 @@ async function skip() {
             <Checkbox v-model="chosen" :input-id="`obj-${i}`" :value="n" :data-object="n" />{{ sk.plate ? `${sk.plate.numbers[n]}. ${n}` : n }}</label>
         </div>
         <div class="oui-row">
-          <Button severity="danger" outlined size="small" :label="t('skip.go')" :disabled="!chosen.length" :loading="tracker.isBusy('skip')" data-test="skip" data-focus-key="skip" @click="skip">
+          <Button severity="danger" outlined size="small" :label="t('skip.go')" :disabled="!chosen.length || !!controlsOff" :aria-describedby="whyId(false)" :title="whyText()" :loading="tracker.isBusy('skip')" data-test="skip" data-focus-key="skip" @click="skip">
             <template #icon><OuiIcon :icon="x" :size="14" /></template></Button>
         </div>
       </template>
