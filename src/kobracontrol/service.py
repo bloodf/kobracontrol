@@ -1084,7 +1084,9 @@ class Service(LocatingMixin, FilesMixin, JobsMixin, StockMixin, UsageMixin, Clou
                         bindings = {**{k: v for k, v in bindings.items() if v != tagged["id"] and k != g}, g: tagged["id"]}
                         text = tr("S%d now uses the Spoolman spool %s %s") % (g + 1, tagged["vendor"], tagged["name"])
                         self._notice(prefix + (tr("%s (moved from %s)") % (text, was) if was else text), gen)
-                    continue
+                    if g in new_tags or g in ambiguous or slots[g].get("box_id", 0) >= 0:
+                        continue
+                    # the hub's cached sku of a spool loaded without a tap: the colour rules below tell (KBR-011)
                 if g in initial and g not in real:
                     continue
                 bound = next((s for s in spools if s["id"] == bindings.get(g)), None)
