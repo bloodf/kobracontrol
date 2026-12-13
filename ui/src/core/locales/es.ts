@@ -782,6 +782,8 @@ export const es: Record<MessageKey, string> = {
   'web.anyAddress': "http://<dirección de este equipo>:{port}",
   'web.token': "Token de acceso",
   'web.tokenOnce': "Solo se muestra ahora: cópialo. Kobra Control no guarda una copia que pueda volver a mostrar.",
+  'web.tokenGoneCopied': "Copiado. El token ya no se muestra aquí; crea uno nuevo si lo pierdes.",
+  'web.tokenGone': "El token ya no se muestra aquí. Crea uno nuevo si no lo copiaste.",
   'web.tokenSet': "Hay un token. Crea uno nuevo si lo perdiste; todos los navegadores tendrán que iniciar sesión de nuevo.",
   'web.tokenNone': "Aún no hay token: crea uno e inicia sesión con él en el navegador.",
   'web.createToken': "Crear token de acceso",

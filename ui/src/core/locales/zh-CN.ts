@@ -754,6 +754,8 @@ export const zhCN: Record<MessageKey, string> = {
   'web.anyAddress': "http://<本机地址>:{port}",
   'web.token': "访问令牌",
   'web.tokenOnce': "仅此时显示：请复制。Kobra Control 不保存可再次显示的副本。",
+  'web.tokenGoneCopied': "已复制。令牌不再在此显示；如果丢失，请重新创建。",
+  'web.tokenGone': "令牌不再在此显示。如果你没有复制，请重新创建。",
   'web.tokenSet': "已设置令牌。如果丢失可新建一个；之后所有浏览器需重新登录。",
   'web.tokenNone': "尚无令牌：请创建一个，然后在浏览器中用它登录。",
   'web.createToken': "创建访问令牌",

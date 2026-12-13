@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { deviceTab } from '../core/host';
-import { computed, ref } from 'vue';
+import { computed, onBeforeUnmount, ref } from 'vue';
 import Button from 'primevue/button';
 import InputNumber from 'primevue/inputnumber';
 import InputText from 'primevue/inputtext';
@@ -33,6 +33,12 @@ const address = computed(() => (state.value?.bind === ANY ? t('web.anyAddress', 
 const token = ref('');
 const tokenInput = ref<{ $el: HTMLInputElement } | null>(null);
 const making = ref(false);
+// Shown once, and not left on screen (a shared screen): gone after Copy, or after a minute, with a note saying so.
+const TOKEN_SHOWN_MS = 60_000;
+const gone = ref<'' | 'copied' | 'hidden'>('');
+let hideTimer: ReturnType<typeof setTimeout> | undefined;
+function hideToken(why: 'copied' | 'hidden'): void { clearTimeout(hideTimer); token.value = ''; gone.value = why; }
+onBeforeUnmount(() => clearTimeout(hideTimer));
 
 async function newToken(): Promise<void> {
   if (state.value?.has_token && !(await ask({ title: t('web.newToken.title'), text: t('web.newToken.text'), yes: t('web.newToken.yes'), no: t('common.cancel'), danger: true })))
@@ -41,6 +47,9 @@ async function newToken(): Promise<void> {
   try {
     const r = await bridge.request({ type: 'web_new_token' });
     token.value = String(r?.token ?? '');
+    gone.value = '';
+    clearTimeout(hideTimer);
+    if (token.value) hideTimer = setTimeout(() => hideToken('hidden'), TOKEN_SHOWN_MS);
   } catch (e) {
     tracker.notify('error', t('web.tokenFailed', { error: message(e) }));
   } finally {
@@ -58,6 +67,7 @@ async function copyToken(): Promise<void> {
     if (!input || !document.execCommand('copy')) { tracker.notify('error', t('bridge.copyFailed')); return; }
   }
   tracker.notify('success', t('web.tokenCopied'));
+  hideToken('copied');
 }
 </script>
 
@@ -88,7 +98,7 @@ async function copyToken(): Promise<void> {
       <span role="status" data-test="web-state">{{ !state?.enabled ? t('bridge.off') : state.running ? t('web.running', { address })
         : t('bridge.error', { error: state.error }) }}</span>
     </OuiFormRow>
-    <OuiFormRow :label="t('web.token')" for="c-web-token" :hint="token ? t('web.tokenOnce') : state?.has_token ? t('web.tokenSet') : t('web.tokenNone')">
+    <OuiFormRow :label="t('web.token')" for="c-web-token" :hint="token ? t('web.tokenOnce') : gone ? t(gone === 'copied' ? 'web.tokenGoneCopied' : 'web.tokenGone') : state?.has_token ? t('web.tokenSet') : t('web.tokenNone')">
       <div class="bs-key">
         <InputText v-if="token" id="c-web-token" ref="tokenInput" :model-value="token" readonly class="oui-mono" data-test="web-token" />
         <Button v-if="token" size="small" severity="secondary" :label="t('bridge.copy')" data-test="web-token-copy" @click="copyToken">

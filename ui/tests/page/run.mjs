@@ -2843,6 +2843,12 @@ test('settings: web access is off and on 127.0.0.1 by default; another address w
   await reply(last('web_new_token'), {token: 'TOKEN-bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb'});
   await until(() => byTest('web-token'), 'token shown');
   eq(byTest('web-token').value, 'TOKEN-bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb', 'the token, once');
+  // KBR-043: not left on screen: Copy takes it away and says so
+  Object.defineProperty(navigator, 'clipboard', {configurable: true, value: {writeText: async v => { window.__copied = v; }}});
+  await click(byTest('web-token-copy'));
+  eq(window.__copied, 'TOKEN-bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb', 'copied');
+  assert(!byTest('web-token') && !text(document.body).includes('TOKEN-b'), 'and gone from the page');
+  assert(text(q('#web-h') ?? document.body).includes('Copied. The token is no longer shown here'), 'with a note');
   await post(CONFIG({web: WEB({enabled: true, running: true, has_token: true})}));
   eq(text(byTest('web-state')), 'Listening on http://127.0.0.1:8780', 'running');
   const asked = __t.sent.filter(m => m.type === 'web_new_token').length;
@@ -2850,6 +2856,16 @@ test('settings: web access is off and on 127.0.0.1 by default; another address w
   await until(() => q('[data-dlg="yes"]'), 'a new token asks first');
   await click(q('[data-dlg="no"]'));
   eq(__t.sent.filter(m => m.type === 'web_new_token').length, asked, 'cancelled: no new token');
+  // a token nobody copied goes after a minute (the page's minute timer, run at once here)
+  await until(() => !dialogOpen(), 'the last question gone');
+  await click(byTest('web-new-token')); await yes();
+  await until(() => __t.sent.filter(m => m.type === 'web_new_token').length > asked, 'asked');
+  const real = window.setTimeout;   // after the ask: its own reply timeout is a minute too
+  window.setTimeout = (fn, ms, ...a) => real(fn, ms === 60000 ? 0 : ms, ...a);
+  await reply(last('web_new_token'), {token: 'TOKEN-cccccccccccccccccccccccccccccccccccccccc'});
+  await until(() => !byTest('web-token'), 'gone after its minute');
+  window.setTimeout = real;
+  assert(!text(document.body).includes('TOKEN-c') && text(q('#web-h') ?? document.body).includes('The token is no longer shown here. Make a new one'), 'with its note: ' + text(q('#web-h') ?? document.body));
 `);
 const CLOUD_JS = `
 const CLOUD_ON = extra => CONFIG({settings: {...SETTINGS, cloud_enabled: true, cloud_printer: '', ...extra}});

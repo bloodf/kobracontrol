@@ -795,6 +795,8 @@ export const pl: Record<PolishKey, string> = {
   'web.anyAddress': "http://<adres tego komputera>:{port}",
   'web.token': "Token dostępu",
   'web.tokenOnce': "Widoczny tylko teraz: skopiuj go. Kobra Control nie przechowuje kopii, którą mógłby pokazać ponownie.",
+  'web.tokenGoneCopied': "Skopiowano. Token nie jest już tu pokazywany; jeśli go zgubisz, utwórz nowy.",
+  'web.tokenGone': "Token nie jest już tu pokazywany. Jeśli go nie skopiowałeś, utwórz nowy.",
   'web.tokenSet': "Token jest ustawiony. Utwórz nowy, jeśli go zgubiłeś; wtedy wszystkie przeglądarki logują się ponownie.",
   'web.tokenNone': "Brak tokenu: utwórz go i zaloguj się nim w przeglądarce.",
   'web.createToken': "Utwórz token dostępu",

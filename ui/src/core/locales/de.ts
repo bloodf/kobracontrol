@@ -754,6 +754,8 @@ export const de: Record<MessageKey, string> = {
   'web.anyAddress': "http://<Adresse dieses Computers>:{port}",
   'web.token': "Zugangstoken",
   'web.tokenOnce': "Wird nur jetzt angezeigt: Kopiere es. Kobra Control behält keine Kopie, die es erneut zeigen könnte.",
+  'web.tokenGoneCopied': "Kopiert. Das Token wird hier nicht mehr angezeigt; erstellen Sie ein neues, falls Sie es verlieren.",
+  'web.tokenGone': "Das Token wird hier nicht mehr angezeigt. Erstellen Sie ein neues, falls Sie es nicht kopiert haben.",
   'web.tokenSet': "Ein Token ist gesetzt. Erstelle ein neues, wenn du es verloren hast; dann melden sich alle Browser neu an.",
   'web.tokenNone': "Noch kein Token: Erstelle eines und melde dich damit im Browser an.",
   'web.createToken': "Zugangstoken erstellen",
