@@ -2316,7 +2316,10 @@ class KobraControlPage(orca.pages.PagesPluginCapabilityBase):
 
     def _post_config(self, browser=False):
         config = self._config_message(browser)
-        self._post(config)
+        if browser:   # the tab gets it too, with the key its Settings show (KBR-002); host values as last read
+            to_pages(config, lambda _: self.post_message({**config, "bridge": bridge_state()}))
+        else:
+            self._post(config)
         return config
 
     def _requirements(self, svc, config, force=False, browser=False):
