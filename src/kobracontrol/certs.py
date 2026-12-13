@@ -120,8 +120,8 @@ def _walk(path, denied):
         seen += len(names)
         if seen > MAX_FILES:
             raise CertError(tr("more than %d files under %s; point to the slicer's library folder") % (MAX_FILES, path))
-        for name in sorted(names):
-            if os.path.splitext(name)[1].lower() in SCAN_EXT:
+        for name in sorted(names):   # regular files only: a named pipe or device would block the read (KBR-046)
+            if os.path.splitext(name)[1].lower() in SCAN_EXT and os.path.isfile(os.path.join(folder, name)):
                 yield os.path.join(folder, name)
 
 

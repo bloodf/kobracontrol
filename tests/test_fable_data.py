@@ -14,6 +14,7 @@ sys.path[:0] = [os.path.join(ROOT, "src", "kobracontrol"), os.path.join(ROOT, "t
 import io  # noqa: E402
 import zipfile  # noqa: E402
 
+import certs  # noqa: E402
 import cloud  # noqa: E402
 import diagnostics  # noqa: E402
 import jobs  # noqa: E402
@@ -129,6 +130,19 @@ class MalformedRemoteDataTests(unittest.TestCase):
         folder = tempfile.mkdtemp()
         self.addCleanup(shutil.rmtree, folder, True)
         return folder
+
+
+class CertificateScanTests(unittest.TestCase):
+    """KBR-046: Find certificate opens regular files only; a named pipe would block the read."""
+
+    @unittest.skipUnless(hasattr(os, "mkfifo"), "named pipes are POSIX")
+    def test_a_named_pipe_is_not_scanned(self):
+        folder = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, folder, True)
+        os.mkfifo(os.path.join(folder, "pipe.dll"))
+        with open(os.path.join(folder, "real.dll"), "w", encoding="ascii") as f:
+            f.write("x")
+        self.assertEqual([os.path.basename(p) for p in certs._files([folder], [])], ["real.dll"])
 
 
 if __name__ == "__main__":
