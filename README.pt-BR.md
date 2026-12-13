@@ -151,7 +151,7 @@ O Kobra Control é um projeto independente. Não é feito nem mantido pela Anycu
 | Ajustes | Sete páginas: Conexão (nome, endereço, certificado, Anycubic Cloud), Impressoras (as impressoras salvas), Impressão (padrões de impressão, câmera e caminho do `ffmpeg`), Spoolman, Ponte de envio, Acesso pela web e Geral. Uma chave salva na hora; o que você digita espera por **Salvar ajustes**. Em Geral ficam os Requisitos, uma lista só (a impressora na rede, o login nela, o certificado, os printer agents do OrcaSlicer, o Spoolman, a Anycubic Cloud, o ffmpeg, o Anycubic Slicer Next, o Spooler) que diz OK, Requer atenção ou Opcional para cada um, com o que fazer e **Permitir** para uma permissão do OrcaSlicer que falte; **Verificar de novo** faz uma passada só de leitura por tudo. O idioma também fica ali. Se a impressora apresentar um certificado TLS diferente do anterior, todas as abas mostram um aviso. |
 | Plugins > Run | **Check printer connection** informa certificado, credenciais, MQTT e versão do firmware. **Sync Kobra slots to project filaments** faz o mesmo que Sincronizar com o projeto. **Find Anycubic certificate** procura o certificado de cliente e informa o resultado. |
 
-Não há suporte para: console de G-code (o protocolo LAN da impressora não tem) e modelos Kobra sem nenhuma rede (a Kobra original, Kobra Go e Neo).
+Não há suporte para: um modo sem o OrcaSlicer (o acesso pela web e a Anycubic Cloud precisam do OrcaSlicer aberto), console de G-code pelo protocolo LAN da Anycubic (ele não tem; o console funciona em impressoras alcançadas pelo Rinkhals) e modelos Kobra sem nenhuma rede (a Kobra original, Kobra Go e Neo).
 
 <a id="-como-usar"></a>
 ## 🛠️ Como usar
@@ -197,17 +197,21 @@ Um navegador conectado vê a impressora, a câmera, os slots, os arquivos e o es
 |---|---|
 | Rede: o endereço da impressora e o grupo multicast 239.255.255.250 | HTTP na porta 18910 (credenciais, envio do G-code), MQTT com TLS na porta 9883 (status e comandos) e a busca na rede. O OrcaSlicer pergunta uma vez por impressora encontrada depois. |
 | Rede: o endereço do seu Spoolman, só se você definir um | Vínculos de bobina e consumo de filamento. |
+| Rede: escuta em `127.0.0.1` (porta 8765 por padrão), para a ponte de envio | Print e Send: o OrcaSlicer entrega o arquivo fatiado a ela como a um host OctoPrint, com a chave dela. Só este computador a alcança. |
+| Rede: o host de uma URL da transmissão da câmera que você definir (Ajustes > Câmera) | A imagem da câmera vinda desse programa (`mjpg-streamer` do Rinkhals, go2rtc, um proxy). O OrcaSlicer pergunta quando você salva. |
+| Rede: o endereço da impressora nas portas 7125 e 80, para uma impressora com Rinkhals | O Moonraker (status, arquivos, envios, comandos) e a transmissão da câmera que o servidor web dela entrega. |
 | Leitura: a pasta temporária do OrcaSlicer | O arquivo fatiado que Print e Send entregam. Ele é lido, verificado e enviado como está, nunca alterado. |
 | Leitura: os arquivos do Anycubic Slicer Next, só quando você toca em **Procurar certificado** | O certificado de cliente dele. O OrcaSlicer pergunta antes. |
 | Execução: `ffmpeg`, só para a câmera da aba | Transformar a transmissão da impressora em imagens. O OrcaSlicer mostra o comando e pergunta. |
 | Rede: `cloud-universe.anycubic.com`, `mqtt-universe.anycubic.com` e os hosts de envio da Anycubic no S3, só com a Anycubic Cloud ligada | Login, lista de impressoras, status, envios e ordens de impressão pela nuvem (opcional). |
+| Rede: o host de imagens da Anycubic (`cloud-slice-prod.s3.us-east-2.amazonaws.com`), só com a Anycubic Cloud ligada | As imagens dos seus trabalhos de impressão na nuvem. |
 | Rede, a partir da página: os servidores da Agora (`*.agora.io`, `*.sd-rtn.com`), só com uma câmera da nuvem ligada | A imagem da câmera pela nuvem, com o canal e o token que a Anycubic Cloud fornece. |
 | Seu navegador: a página de login da Anycubic (`uc.makeronline.com`), só quando você aperta **Entrar na Anycubic** | Você faz login lá; o Kobra Control recebe só o endereço em que o navegador parou e troca o código de uso único dele com a Anycubic Cloud pelo login. |
 | Leitura: a pasta de logs do Anycubic Slicer Next, só quando você aperta **Usar meu login do Anycubic Slicer Next** | O token de login que ele deixou ali. O OrcaSlicer pergunta antes. |
 | Rede: escuta em `127.0.0.1` (ou no endereço que você escolher), só com o Acesso pela web ligado | A página para navegadores que entram com o token de acesso. |
 | Threads | O trabalho de rede fora da thread principal do OrcaSlicer. |
 
-Arquivos de impressão e comandos vão para a impressora, vínculos de bobina e consumo vão para o Spoolman, e nada vai para outro lugar, a não ser que você ligue a Anycubic Cloud: aí eles vão para a Anycubic, para as suas impressoras da nuvem. Não há telemetria nem coleta de uso. O plugin grava arquivos só na própria pasta de armazenamento (ajustes, o registro de impressões, as impressoras encontradas) e lê a lista de estoque do Spooler quando o Spooler está instalado.
+Arquivos de impressão e comandos vão para a impressora, vínculos de bobina e consumo vão para o Spoolman, e nada vai para outro lugar, a não ser que você ligue a Anycubic Cloud: aí eles vão para a Anycubic, para as suas impressoras da nuvem. Não há telemetria nem coleta de uso. O plugin grava arquivos na própria pasta de armazenamento (ajustes, o registro de impressões, as impressoras encontradas) e, na pasta de dados compartilhada dos plugins do OrcaSlicer, só `<data>/kobracontrol/presence.json` (para o Spooler encontrá-lo), `<data>/kobracontrol/prints.json` (impressões terminadas para o histórico do Spooler) e, com o Spooler instalado, o preset escolhido para um slot no `matches.json` do Spooler. Ele lê a lista de estoque do Spooler quando o Spooler está instalado.
 
 ### Rede e certificado
 
@@ -243,6 +247,8 @@ Pode. Deixe o seu perfil de impressora como está. A aba Kobra Control encontra 
 <summary>Por que o OrcaSlicer pede permissão para executar o ffmpeg?</summary>
 
 Só quando o player embutido não consegue mostrar a câmera a aba Kobra Control usa o `ffmpeg` para transformar a transmissão da impressora em imagens. Quando ele inicia, o OrcaSlicer mostra o comando completo, com o endereço da transmissão, e pergunta. Ele pergunta de novo quando esse endereço muda, o que acontece quando a impressora reinicia. A câmera da aba Device não precisa do `ffmpeg`.
+
+Se outro programa ocupa a câmera e a transmissão da própria impressora fica sem imagem (`mjpg-streamer` do Rinkhals, go2rtc, um proxy HTTPS), coloque o endereço desse programa em **Ajustes > Câmera > URL da transmissão da câmera**, em cada impressora que precisar. Deixe em branco para usar a transmissão da impressora. Um nome de usuário e uma senha nesse endereço ficam ocultos em todo lugar, menos na própria transmissão. Veja [Camera stream](docs/setup.md#camera-stream) (em inglês).
 </details>
 
 <details>

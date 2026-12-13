@@ -263,6 +263,32 @@ What the bridge does and does not do:
 - The API key file is made the first time the bridge is turned on (or New key is pressed), not before.
 - Turning it off in Settings, or unloading the plugin, stops it.
 
+## Web access (opt-in)
+
+Web access opens the Kobra Control page in a browser on a phone, a tablet or another computer while OrcaSlicer runs
+on this one. It is off by default.
+
+1. In **Settings > Web access**, turn on **Serve the page to browsers**. It listens on `127.0.0.1` (this computer
+   only) until you choose otherwise.
+2. Press **Create access token** and copy it. It is shown only once; **New token** replaces it and signs every browser
+   out.
+3. For another device, set **Listen on** to **All networks**, or to **One address of this computer** with your
+   Tailscale address (`100.x.y.z`), then **Save settings**. OrcaSlicer may ask to allow the address.
+4. Open `http://<this computer's address>:8780` and sign in with the token. If you use a name instead of an address
+   (a Tailscale MagicDNS name), add it under **Host names**.
+
+A signed-in browser gets the printer, the camera, the slots, the files and the stock, with the same confirmations as
+the tab. Settings, accounts, the certificate, Save diagnostics and the G-code console stay in OrcaSlicer. The page is
+plain HTTP: use Tailscale or another VPN from outside and never forward the port on your router. See
+[SECURITY.md](../SECURITY.md#web-access-opt-in).
+
+| Problem | What to do |
+|---|---|
+| The browser shows `{"error": "refused"}` when you open the page by name | Add that name under **Settings > Web access > Host names** and save. Addresses (`http://100.x.y.z:8780`) work without it. |
+| The token is lost | It can't be shown again (only a digest is kept). Press **New token**, copy the new one and sign in again on each browser. |
+| You want `https://` through a reverse proxy | Not supported at the moment. Open the page with plain `http://<address>:8780` over Tailscale or another VPN. |
+| Nothing answers from another device | **Listen on** is still **This computer only**, a firewall blocks port 8780, or OrcaSlicer is closed. |
+
 ## Troubleshooting
 
 | Symptom | Cause and fix |
@@ -278,5 +304,6 @@ What the bridge does and does not do:
 | Connection check fails with a timeout or connection refused | The address is wrong, or the printer is on another network. Use the printer's current IP. |
 | The printer's screen shows no filament or no picture for a file sent from OrcaSlicer | Likely the printer preset skips the G-code settings block or writes no PNG preview. See section 7. |
 
-Not supported: access from outside the LAN except through the opt-in Anycubic Cloud (Settings > Anycubic Cloud), a G-code console (the printer's LAN
-protocol has none), and other Kobra models.
+Not supported: a standalone mode without OrcaSlicer (web access and Anycubic Cloud need OrcaSlicer running), a G-code
+console over Anycubic's LAN protocol (it has none; printers reached through Rinkhals have one), and Kobra models with
+no network at all (the original Kobra, Kobra Go and Neo).

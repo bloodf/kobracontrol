@@ -83,7 +83,9 @@ and kobracontrol cannot add any:
   uploads the G-code you print to the printer. It downloads nothing. A camera stream URL you set may carry a user
   name and password (`rtsp://user:password@host/...`); it is stored as typed in `settings.json` and its backup
   `settings.json.bak` in that folder, and hidden in the page, in errors and in Save diagnostics.
-- **Spooler:** it reads Spooler's files and never writes them.
+- **Spooler:** it reads Spooler's files. The only one it writes is Spooler's `matches.json`, the preset picked for a
+  slot, shared with Spooler and written only while Spooler is installed. For Spooler it also writes
+  `<data>/kobracontrol/presence.json` and `prints.json` in OrcaSlicer's shared plugin data folder.
 
 ### Someone on your network answering the search
 

@@ -32,6 +32,7 @@ All notable changes are listed here, in the [Keep a Changelog](https://keepachan
 - A sliced file with a filament weight that is not a number, infinite or negative no longer sends that weight to Spoolman (a negative one added filament back to the spool).
 - Malformed data no longer breaks a whole read: a Spooler stock row whose colours are not a list, a deeply nested answer from Anycubic Cloud, and an ACE box report whose id is a list or an object.
 - Find certificate skips named pipes and device files in the chosen folder instead of waiting on them forever.
+- Docs: the README, the setup guide and SECURITY.md list every network permission (upload bridge, camera stream URL host, Rinkhals ports, Anycubic's picture host) and every file written outside the storage folder; the setup guide has a Web access section with troubleshooting; the "not supported" lines no longer contradict web access and the Rinkhals G-code console.
 
 ## [0.31.2] - 2026-12-11
 

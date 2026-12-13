@@ -152,7 +152,7 @@ Kobra Control is an independent project. It is not made or supported by Anycubic
 | Settings | Seven pages: Connection (name, address, certificate, Anycubic Cloud), Printers (the saved printers), Printing (print defaults, camera and `ffmpeg` path), Spoolman, Upload bridge, Web access and General. A switch saves at once; what you type waits for **Save settings**. General has **Save diagnostics** (a text report for a bug report, with secrets and addresses hidden), Requirements, one list (the printer on the network, its login, the certificate, OrcaSlicer's printer agents, Spoolman, Anycubic Cloud, ffmpeg, Anycubic Slicer Next, Spooler) that says OK, Needs attention or Optional for each, with what to do and **Allow** for a missing OrcaSlicer permission; **Check again** runs one read-only pass over all of it. Language is there too. If the printer presents a different TLS certificate than last time, every tab shows a warning. |
 | Plugins > Run | **Check printer connection** reports the certificate, credentials, MQTT and firmware version. **Sync Kobra slots to project filaments** does what Sync to project does. **Find Anycubic certificate** looks for the client certificate and reports the result. |
 
-Not supported: a G-code console (the printer's LAN protocol has none), and Kobra models with no network at all (the original Kobra, Kobra Go and Neo).
+Not supported: a standalone mode without OrcaSlicer (web access and Anycubic Cloud need OrcaSlicer running), a G-code console over Anycubic's LAN protocol (it has none; the console works for printers reached through Rinkhals), and Kobra models with no network at all (the original Kobra, Kobra Go and Neo).
 
 <a id="-how-to-use"></a>
 ## 🛠️ How to use
@@ -198,17 +198,21 @@ A signed-in browser sees the printer, the camera, the slots, the files and the s
 |---|---|
 | Network: the printer's address and the multicast group 239.255.255.250 | HTTP on port 18910 (credentials, G-code upload), MQTT over TLS on port 9883 (status and commands) and the network search. OrcaSlicer asks once for a printer found later. |
 | Network: your Spoolman address, only if you set one | Spool links and filament use. |
+| Network: listening on `127.0.0.1` (port 8765 by default), for the upload bridge | Print and Send: OrcaSlicer hands the sliced file to it as to an OctoPrint host, with its key. Only this computer can reach it. |
+| Network: the host of a camera stream URL you set (Settings > Camera) | The camera picture from that program (Rinkhals `mjpg-streamer`, go2rtc, a proxy). OrcaSlicer asks when you save it. |
+| Network: the printer's address on ports 7125 and 80, for a printer running Rinkhals | Moonraker (status, files, uploads, commands) and the camera stream its web server hands out. |
 | Read: OrcaSlicer's temporary folder | The sliced file that Print and Send hand over. It is read, checked and uploaded as it is, never changed. |
 | Read: Anycubic Slicer Next's files, only when you press **Find certificate** | Its client certificate. OrcaSlicer asks first. |
 | Run: `ffmpeg`, only for the camera in the tab | Turning the printer's stream into pictures. OrcaSlicer shows the command and asks. |
 | Network: `cloud-universe.anycubic.com`, `mqtt-universe.anycubic.com` and Anycubic's S3 upload hosts, only when Anycubic Cloud is on | Sign-in, printer list, status, uploads and print orders over the cloud (opt-in). |
+| Network: Anycubic's picture host (`cloud-slice-prod.s3.us-east-2.amazonaws.com`), only when Anycubic Cloud is on | The pictures of your cloud print jobs. |
 | Network, from the page: Agora's servers (`*.agora.io`, `*.sd-rtn.com`), only while a cloud camera is on | The cloud camera's picture, with the channel and token Anycubic Cloud hands out. |
 | Your browser: Anycubic's sign-in page (`uc.makeronline.com`), only when you press **Sign in at Anycubic** | You sign in there; Kobra Control gets only the address the browser ends on, and trades its one-time code with Anycubic Cloud for the sign-in. |
 | Read: Anycubic Slicer Next's folders, only when you press **Use my Anycubic Slicer Next sign-in** | The newest sign-in token it left there (a bounded search). OrcaSlicer asks first. |
 | Network: listening on `127.0.0.1` (or the address you choose), only when Web access is on | The page for browsers that sign in with the access token. |
 | Threads | Network work off OrcaSlicer's main thread. |
 
-Print files and commands go to the printer, spool links and filament use go to Spoolman, and nothing goes anywhere else, unless you turn on Anycubic Cloud: then they go to Anycubic for your cloud printers. There is no telemetry and no analytics. The plugin writes files only in its own storage folder (settings, the print ledger, the printers it found) and reads Spooler's stock list when Spooler is installed.
+Print files and commands go to the printer, spool links and filament use go to Spoolman, and nothing goes anywhere else, unless you turn on Anycubic Cloud: then they go to Anycubic for your cloud printers. There is no telemetry and no analytics. The plugin writes files in its own storage folder (settings, the print ledger, the printers it found) and, in OrcaSlicer's shared plugin data folder, only `<data>/kobracontrol/presence.json` (so Spooler finds it), `<data>/kobracontrol/prints.json` (finished prints for Spooler's print history) and, when Spooler is installed, the preset picked for a slot in Spooler's `matches.json`. It reads Spooler's stock list when Spooler is installed.
 
 ### Network and certificate
 
@@ -244,6 +248,8 @@ Yes. Leave your printer preset as it is. The Kobra Control tab finds the printer
 <summary>Why does OrcaSlicer ask for permission to run ffmpeg?</summary>
 
 Only when the built-in player can't play the camera does the Kobra Control tab use `ffmpeg` to turn the printer's stream into pictures. When it starts, OrcaSlicer shows the full command with the printer's stream address and asks. It asks again when that address changes, which happens when the printer restarts. The Device tab camera does not need `ffmpeg`.
+
+If another program holds the camera and the printer's own stream has no picture (Rinkhals `mjpg-streamer`, go2rtc, an HTTPS proxy), set that program's address in **Settings > Camera > Camera stream URL**, for each printer that needs it. Leave it blank to play the printer's own stream. A user name and password in that address are hidden everywhere but the stream itself. See [Camera stream](docs/setup.md#camera-stream).
 </details>
 
 <details>
