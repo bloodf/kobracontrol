@@ -96,6 +96,12 @@ const DETAILS = extra => ({name: 'benchy.gcode', thumbnail: PNG,
   info: {estimated_s: 25816, layers: 1875, filament_g: 102.99, layer_height: 0.16, nozzle_temp: 205, bed_temp: 60, nozzle: 0.4, printer_model: 'Anycubic Kobra X', model_ok: true},
   materials: [{paint_index: 0, material: 'PETG', colour: '#3E63DD', grams: 84.11, slot: 0, slot_type: 'PETG', slot_colour: '#3E63DD', check: 'ok'},
     {paint_index: 4, material: 'PLA', colour: '#E10600', grams: 18.88, slot: 4, slot_type: 'ABS', slot_colour: '#141414', check: 'differs'}], ...extra});
+// KBR-038: the print setup's slot rows under a printer file (file_details' "pick", files.slot_choice).
+const PSLOT = (tray, type, colour, usable = true) => ({tray, global_index: tray, box_id: 0, index: tray, type, family: type, material: type, colour, usable, spool: '', fraction: usable ? 0.5 : null});
+const PICK = extra => ({filaments: [{index: 0, colour: '#3E63DD', type: 'PETG', family: 'PETG', material: 'PETG', grams: 84.11},
+  {index: 4, colour: '#E10600', type: 'PLA', family: 'PLA', material: 'PLA', grams: 18.88}],
+  slots: [PSLOT(0, 'PETG', '#3E63DD'), PSLOT(1, 'ABS', '#141414'), PSLOT(2, 'PLA', '#E10600'), PSLOT(3, '', '#000000', false)],
+  trays: {0: 0, 4: 1}, colour_far: [], ...extra});
 async function openDetails(details) {
   await ready(VIEW());
   await tab('files');
@@ -2314,12 +2320,6 @@ test('files: the print panel shows what the file needs and which slot prints eac
   eq(cmds('file_print'), [], 'nothing printed');
 `);
 
-// KBR-038: the print setup's slot rows under a printer file (file_details' "pick", files.slot_choice).
-const PSLOT = (tray, type, colour, usable = true) => ({tray, global_index: tray, box_id: 0, index: tray, type, family: type, material: type, colour, usable, spool: '', fraction: usable ? 0.5 : null});
-const PICK = extra => ({filaments: [{index: 0, colour: '#3E63DD', type: 'PETG', family: 'PETG', material: 'PETG', grams: 84.11},
-  {index: 4, colour: '#E10600', type: 'PLA', family: 'PLA', material: 'PLA', grams: 18.88}],
-  slots: [PSLOT(0, 'PETG', '#3E63DD'), PSLOT(1, 'ABS', '#141414'), PSLOT(2, 'PLA', '#E10600'), PSLOT(3, '', '#000000', false)],
-  trays: {0: 0, 4: 1}, colour_far: [], ...extra});
 test('files: the slot picker maps each filament to a slot and Start printing sends the choice', `
   const chip = f => q('[data-test="slot-pick"] [data-test="slot-' + f + '"]');
   async function choose(f, tray) { chip(f).click(); await until(() => q('.p-popover [role=radio]') && !q('.p-popover[class*="enter-active"]'), 'picker open'); await settle();
