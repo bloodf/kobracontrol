@@ -67,8 +67,9 @@ export function platePreview(objects: unknown, skipped: unknown, shapes: unknown
   if (!drawn.length) return null;
   const plate = ring(bed);
   const all = [...(plate ?? []), ...drawn.flatMap(o => o.poly)];
-  const [minX, maxX] = [Math.min(...all.map(p => p[0])), Math.max(...all.map(p => p[0]))];
-  const [minY, maxY] = [Math.min(...all.map(p => p[1])), Math.max(...all.map(p => p[1]))];
+  // reduce, not Math.min(...): up to 65k points would pass WebKit's argument limit
+  const [minX, maxX, minY, maxY] = all.reduce(([a, b, c, d], [x, y]) => [Math.min(a, x), Math.max(b, x), Math.min(c, y), Math.max(d, y)],
+    [Infinity, -Infinity, Infinity, -Infinity]);
   const span = Math.max(maxX - minX, maxY - minY) || 1;
   const pad = span * 0.02;
   const flip = (p: number[]) => [p[0], minY + maxY - p[1]];

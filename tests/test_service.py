@@ -761,6 +761,14 @@ class Jobs(Base):
         path = os.path.join(self.tmp, "o.gcode")
         with open(path, "wb") as f:
             f.write(gcode)
+
+        class Now:   # the outlines are read on their own thread: here at once, so absence can be asserted
+            def __init__(self, target, args, **_):
+                self.run = lambda: target(*args)
+
+            def start(self):
+                self.run()
+        self.enterContext(mock.patch.object(jobs.threading, "Thread", Now))
         name = self.svc.print_job(self.fake.host, path, 1, "cube", [0], [{"colour": "#FF0000", "type": "PLA"}])
         shapes = self.svc.object_shapes[(self.fake.host, name)]
         self.assertEqual(shapes["shapes"], {"A": {"center": [5, 5], "polygon": [[0, 0], [10, 0], [10, 10]]}})

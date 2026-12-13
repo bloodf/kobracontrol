@@ -81,6 +81,7 @@ def preset_problems(skip_config_block, thumbnails):
 # The printer's own object names (file_details objects_skip_parts) come from the same file.
 OBJECTS_READ = 16 * 1024 * 1024   # the definitions follow the header and thumbnails: never past this
 OBJECTS_MAX = 256
+LINE_MAX = 64 * 1024   # a file without line ends is never read whole
 POINTS_MAX = 256
 DEFINE = b"EXCLUDE_OBJECT_DEFINE"
 _NAME = re.compile(r"NAME=(?:'([^']*)'|\"([^\"]*)\"|(\S*))")
@@ -117,7 +118,7 @@ def objects(source, size):
     """{"shapes": {name: {"center", "polygon"}}, "bed": [[x, y], ...] or []} of a readable, seekable G-code stream
     `size` bytes long. Only the first run of definitions counts; reads at most OBJECTS_READ + TAIL bytes."""
     shapes, read = {}, 0
-    for line in iter(source.readline, b""):
+    for line in iter(lambda: source.readline(LINE_MAX), b""):
         read += len(line)
         if line.startswith(DEFINE):
             found = _define(line.strip())

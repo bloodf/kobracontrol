@@ -6,6 +6,7 @@ import contextlib
 import os
 import re
 import secrets
+import threading
 import time
 import types
 import xml.etree.ElementTree as ET
@@ -162,17 +163,23 @@ class JobsMixin:
     SHAPES_KEPT = 50
 
     def _learn_objects(self, host, path, plate_index, filename):
-        """Never fails a print: a G-code that can't be read just has no outlines."""
+        """On its own thread: the config block's bed is at the end, and reaching it inflates a whole .3mf member. Never
+        fails a print: a G-code that can't be read just has no outlines."""
+        threading.Thread(target=self._read_objects, args=(host, path, plate_index, filename), daemon=True,
+                         name="kobracontrol-objects").start()
+
+    def _read_objects(self, host, path, plate_index, filename):
         try:
             with plate_source(path, plate_index) as (source, size, _):
                 found = gcode_check.objects(source, size)
         except Exception as e:
             self.log("kobracontrol: object outlines not read: %s" % e)
             found = {"shapes": {}}
-        kept = {k: v for k, v in self.object_shapes.items() if k != (host, filename)}
-        if found["shapes"]:
-            kept[(host, filename)] = found
-        self.object_shapes = dict(list(kept.items())[-self.SHAPES_KEPT:])
+        with self.lock:
+            kept = {k: v for k, v in self.object_shapes.items() if k != (host, filename)}
+            if found["shapes"]:
+                kept[(host, filename)] = found
+            self.object_shapes = dict(list(kept.items())[-self.SHAPES_KEPT:])
 
     def send_file(self, host, path, name, plate_index=1, progress=None, cancelled=None):
         """Upload only (OrcaSlicer's Send): the plate's G-code goes to the printer's storage; returns its name."""
