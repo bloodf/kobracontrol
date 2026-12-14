@@ -49,11 +49,17 @@ account's MQTT reports plus the printer and job lists every 15 s, and print, pau
 each after a fresh look at the printer and its job. The model code comes from the printer list (`machine_type`); the
 same table applies, and a Kobra 2 code counts as known there. The ACE units come from the printer's details
 (`/v2/printer/info` `multi_color_box`, one object or a list, as hass-anycubic_cloud reads them; an ACE 2 Pro is model
-40002 there as on the LAN). The Files tab lists the account's cloud storage (`/work/index/files`), prints a file from it
-and deletes from it; a print sends the slot mapping as `ams_info`, the same entries as the LAN's `ams_box_mapping`.
-Over the cloud nothing heats, moves, feeds, dries or lights, the printer's own files and time-lapses are not listed,
-and there is no camera (the Kobra 2 camera is an AWS Kinesis WebRTC stream, not ported yet; hass-anycubic_cloud has
-the light only as unused work in progress, during a print). The page leaves those controls out and says so once.
+40002 there as on the LAN). A cloud print sends the slot mapping as `ams_info`, the same entries as the
+LAN's `ams_box_mapping`.
+
+The Files tab can list, print and delete G-code in cloud storage, on the printer or on USB where supported.
+A stored cloud file is checked again against the selected account, printer and file ID. When several files
+share a name the tab shows the newest. The native file manager only supplies a name, so it cannot safely
+choose between them. Cloud storage deletion also requires unique names.
+
+ACE slot actions, the light and the optional Agora camera depend on model and platform support. The
+Kinesis camera is unsupported. Manual motion, homing, temperature and fan controls, speed changes and
+ACE drying remain unavailable over the cloud. See [current limits](../README.md#anycubic-cloud-opt-in-experimental).
 
 ### LAN mode off
 

@@ -1,6 +1,7 @@
 """The plugin's own texts in Russian, keyed by the English text (i18n.tr). Placeholders keep their order."""
 
 TEXT = {
+    'The cloud file list is incomplete. Refresh the list before continuing.': 'Получен неполный список файлов в облаке. Обновите список, прежде чем продолжить.',
     'The current print uses %s. Remove it from the selection before deleting.': 'Текущая печать использует файл %s. Снимите с него выделение перед удалением.',
     'This ffmpeg build cannot read FLV input.': 'Эта сборка ffmpeg не читает потоки FLV.',
     'ffmpeg could not read the camera stream.': 'ffmpeg не удалось прочитать поток с камеры.',

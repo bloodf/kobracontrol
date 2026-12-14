@@ -4,6 +4,12 @@ All notable changes are listed here, in the [Keep a Changelog](https://keepachan
 
 ## [Unreleased]
 
+### Fixed
+
+- Anycubic Cloud sign-in and renewal work from the browser with Anycubic Slicer Next closed. Switching accounts invalidates pending printer choices, camera requests and file confirmations.
+- Cloud storage checks beyond the first 100 entries. Incomplete lists and ambiguous names block deletion and native name-only printing. Confirmed prints and deletions follow the selected files across refreshes.
+- Cancelling before dispatch stops the order. The plugin rechecks the active printer and job before retrying a refused order.
+
 ## [0.32.0] - 2026-12-14
 
 ### Please test

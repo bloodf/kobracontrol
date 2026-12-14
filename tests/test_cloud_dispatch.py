@@ -247,6 +247,90 @@ class PrintFlow(unittest.TestCase):
         self.assertNotIn(fixture.ACCESS, json.dumps(row))
         return [row["size"], row["timestamp"], row["cloud_ref"]]
 
+    def page_one(self):
+        # Full page, including non-G-code assets that do not appear on the Files tab.
+        return [self.row] + [{"id": 200 + i, "filename": f"{i}.png"} for i in range(cloud.CLOUD_FILES - 1)]
+
+    def pages(self, second):
+        def listing(body):
+            self.assertEqual(body["limit"], cloud.CLOUD_FILES)
+            if body["page"] == 1:
+                data = self.page_one()
+            else:
+                self.assertEqual(body["page"], 2)
+                data = second() if callable(second) else second
+            return {"code": 1, "data": data}
+
+        self.api.answers[FILES] = listing
+
+    def test_page_two_includes_older_gcode_after_other_file_types(self):
+        self.pages([dict(self.row, id=92, old_filename="old.GCODE", time=10)])
+        files = self.svc.cmd_files("cloud")["files"]
+        self.assertEqual([f["name"] for f in files], ["part.gcode", "old.GCODE"])
+        self.assertEqual(self.conn.printer.file_reference("old.GCODE").file_id, 92)
+        self.assertEqual([b["page"] for b in bodies(self.api, FILES)], [1, 2] * 2)
+
+    def test_page_two_empty_is_a_complete_list(self):
+        self.pages([])
+        self.assertEqual(self.account.files()[0]["id"], 91)
+        self.assertEqual([b["page"] for b in bodies(self.api, FILES)], [1, 2])
+
+    def test_page_two_limit_allows_exactly_full_last_page_but_never_silently_truncates(self):
+        ref = self.revision()[2]
+        with mock.patch.object(cloud, "CLOUD_FILE_PAGES", 1):
+            self.pages([])
+            self.assertEqual(len(self.account.files()), 1)
+            self.pages([dict(self.row, id=92, old_filename="extra.gcode")])
+            with self.assertRaisesRegex(cloud.CloudError, "incomplete"):
+                self.svc.cmd_file_delete(["part.gcode"], "cloud", {"part.gcode": ref})
+            self.assertFalse(bodies(self.api, DELETE))
+
+    def test_page_two_deadline_stops_before_sending_anything_else(self):
+        now = [0]
+        self.account.clock = lambda: now[0]
+
+        def listing(_):
+            now[0] += 31
+            return {"code": 1, "data": self.page_one()}
+
+        self.api.answers[FILES] = listing
+        with self.assertRaisesRegex(cloud.CloudError, "incomplete"):
+            self.account.files()
+        self.assertEqual(len(bodies(self.api, FILES)), 1)
+        self.assertFalse(bodies(self.api, DELETE))
+
+    def test_page_two_same_sign_in_renewal_preserves_selection(self):
+        before = self.revision()
+        self.api.answers[LOGIN] = ROTATED
+        self.api.calls.clear()  # Count renewal separately from the fixture's initial sign-in.
+        self.pages(lambda: [] if self.account.renew() else None)
+        self.assertEqual(self.revision(), before)
+        self.assertEqual(len(bodies(self.api, LOGIN)), 1)
+
+    def test_page_two_namesake_stops_name_only_start_and_confirmed_delete(self):
+        ref = self.revision()[2]
+        self.pages([dict(self.row, id=92, time=10)])
+        with self.assertRaisesRegex(cloud.CloudError, "file changed"):
+            self.conn.printer.file_reference("part.gcode")
+        with self.assertRaisesRegex(cloud.CloudError, "file changed"):
+            self.svc.cmd_file_delete(["part.gcode"], "cloud", {"part.gcode": ref})
+        self.assertFalse(bodies(self.api, DELETE))
+        self.assertFalse(bodies(self.api))
+
+    def test_page_two_unreadable_repeated_or_overlapping_page_cannot_authorize_delete(self):
+        ref = self.revision()[2]
+        for second in (None, self.page_one(), [dict(self.row, old_filename="other.gcode")]):
+            self.pages(second)
+            with self.subTest(type=type(second), size=len(second or [])), self.assertRaises(cloud.CloudError):
+                self.svc.cmd_file_delete(["part.gcode"], "cloud", {"part.gcode": ref})
+        self.assertFalse(bodies(self.api, DELETE))
+
+    def test_page_two_cannot_finish_another_sign_ins_listing(self):
+        self.pages(lambda: switch(self.account, self.api) or [])
+        with self.assertRaises(cloud.CloudError):
+            self.account.files()
+        self.assertFalse(bodies(self.api, DELETE))
+
     def test_stored_file_requires_the_confirmation_even_after_another_page_refreshes(self):
         original = self.revision()
         self.row["id"] = 92

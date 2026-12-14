@@ -136,7 +136,8 @@ VERB = {"pause": "pausing", "resume": "resuming", "stop": "stopping"}
 NO_FILE_TRIES, NO_FILE_WAIT = 3, 3.0   # a fresh upload can answer "No file found" for a few seconds (Bob-41)
 REST_EVERY = 15.0               # s between REST status polls; MQTT reports arrive in between
 MAX_BODY = 4 << 20
-CLOUD_FILES = 100               # newest files of the account's cloud storage listed on the Files tab
+CLOUD_FILES = 100               # raw rows per cloud storage page, including non-G-code files
+CLOUD_FILE_PAGES = 20           # refuse an unbounded or truncated list, even for name-only native requests
 JWT = re.compile(r"eyJ[A-Za-z0-9_-]*\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+")
 LOG_TOKEN = re.compile(rb"id_token=(eyJ[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+)")
 
@@ -146,6 +147,7 @@ OTHER_SIGN_IN = lazy("that address is from an earlier sign-in: sign in at Anycub
 CODE_REFUSED = lazy("Anycubic did not take this sign-in (%s): it lasts 5 minutes and works once; sign in at Anycubic again")
 NOT_SIGNED_IN = lazy("not signed in to Anycubic Cloud: sign in under Settings > Anycubic Cloud")
 NOT_ON_CLOUD = lazy("this is not available over Anycubic Cloud; nothing was sent")
+INCOMPLETE_FILES = lazy("The cloud file list is incomplete. Refresh the list before continuing.")
 FILE_CHANGED = lazy("The file changed. Select it again and check the details.")
 OFFLINE = lazy("%s is offline on Anycubic Cloud")
 NOT_ON_ACCOUNT = lazy("printer %s is not on this Anycubic account any more")
@@ -896,14 +898,33 @@ class Account:
             raise CloudError(tr(OFFLINE) % (entry.get("name") or pid), code="offline")
         return entry
 
+    def _file_rows(self, owner):
+        # Read every raw page before returning a usable list. Renamed files, paging churn or a server
+        # ignoring "page" must not let a partial result authorize a deletion or a native name-only print.
+        deadline = self.clock() + 30
+        seen = set()
+        for page in range(1, CLOUD_FILE_PAGES + 2):
+            remaining = deadline - self.clock()
+            if remaining <= 0:
+                raise CloudError(tr(INCOMPLETE_FILES))
+            data = self.call("POST", "/work/index/files", {"page": page, "limit": CLOUD_FILES},
+                             owner=owner, timeout=remaining).get("data")
+            if not isinstance(data, list) or len(data) > CLOUD_FILES or (page > CLOUD_FILE_PAGES and data):
+                raise CloudError(tr(INCOMPLETE_FILES))
+            ids = {_positive_int(f.get("id")) for f in data if isinstance(f, dict)}
+            ids.discard(None)
+            if seen.intersection(ids):
+                raise CloudError(tr(INCOMPLETE_FILES))
+            seen.update(ids)
+            yield from data
+            if len(data) < CLOUD_FILES:
+                return
+
     def files(self, *, owner=None):
         """The account's G-code files in Anycubic Cloud storage (POST /work/index/files, hass-anycubic_cloud's
         get_user_cloud_files), newest first: [{"id", "filename", "size", "timestamp"}]."""
-        data = self.call("POST", "/work/index/files", {"page": 1, "limit": CLOUD_FILES}, owner=owner).get("data")
-        if not isinstance(data, list):
-            raise CloudError(tr(FILE_CHANGED))   # not an empty list, particularly after a delete
         out = []
-        for f in data:
+        for f in self._file_rows(self.identity if owner is None else owner):
             name = f.get("old_filename") or f.get("filename") if isinstance(f, dict) else None
             if not isinstance(name, str):
                 raise CloudError(tr(FILE_CHANGED))

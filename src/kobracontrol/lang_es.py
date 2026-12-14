@@ -1,6 +1,7 @@
 """The plugin's own texts in Spanish, keyed by the English text (i18n.tr). Placeholders keep their order."""
 
 TEXT = {
+    'The cloud file list is incomplete. Refresh the list before continuing.': 'La lista de archivos en la nube está incompleta. Actualízala antes de continuar.',
     'The current print uses %s. Remove it from the selection before deleting.': 'La impresión actual usa %s. Quita ese archivo de la selección antes de borrar.',
     'This ffmpeg build cannot read FLV input.': 'Esta versión de ffmpeg no puede leer FLV.',
     'ffmpeg could not read the camera stream.': 'ffmpeg no pudo leer el flujo de la cámara.',

@@ -219,6 +219,14 @@ the displayed host. A change of run expires pending object lists and confirmatio
 `job_place` if the printer reports its file type. Without that signal it protects a matching active filename.
 Cloud printer and USB deletion orders additionally require an idle printer.
 
+Cloud storage reads pages of 100 raw entries until a short page, including an empty last page.
+The listing stays on the original sign-in through token renewal. Overlapping page IDs, an unreadable
+page, a page past the 2,000-entry limit or an exhausted request budget invalidate the listing.
+The tab keeps the newest G-code row per name and carries an opaque `cloud_ref` for that exact file.
+A refreshed listing must match the confirmed references for the whole selection. Cloud storage
+deletion and native name-only print requests require unambiguous names. A pending upload uses
+its own file reference and cannot be replaced by a stored file with the same name.
+
 | `cmd` | `args` | Asks first in the UI |
 |---|---|---|
 | `connect` | | |
@@ -244,8 +252,8 @@ Cloud printer and USB deletion orders additionally require an idle printer.
 | `rename` | `name` (1-32 UTF-8 bytes, no quotes, backslashes or angle brackets); idle printer only | yes |
 | `files` | | |
 | `file_details` | `name` | |
-| `file_print` | `name`, `revision` (listed size and timestamp), `auto_leveling`, `vibration_compensation`, `flow_calibration`, `timelapse`; `trays` and `filaments` (indexed by project filament, `-1` unused, `{colour, type}`) once a slot is picked in the Files tab, checked like the print setup (`printsetup.chosen_mapping`: another material family is refused) | yes |
-| `file_delete` | `names`, optional `place`. The whole batch is refused if it includes the active or paused file. | yes |
+| `file_print` | `name`, `revision` (listed size and timestamp, plus `cloud_ref` for cloud storage), `auto_leveling`, `vibration_compensation`, `flow_calibration`, `timelapse`; `trays` and `filaments` (indexed by project filament, `-1` unused, `{colour, type}`) once a slot is picked in the Files tab, checked like the print setup (`printsetup.chosen_mapping`: another material family is refused) | yes |
+| `file_delete` | `names`, optional `place`. Cloud storage also requires `cloud_refs` keyed by each exact selected name. The whole batch is refused if it includes the active or paused file. | yes |
 | `bridge_start`, `bridge_cancel` | `id` (of `status.data.bridge_pending`); Start runs `file_print` with the Print defaults, idle printer only | the banner's Start is the confirmation |
 | `videos` | (the time-lapse videos; also while printing) | |
 | `video_delete` | `name` (one video's file name: a plain name ending `.mp4`, at most 255 characters); also while printing | yes |
@@ -263,7 +271,7 @@ Replies:
 
 | `cmd` | `result` |
 |---|---|
-| `files` | `{files: [{name, size, timestamp, thumbnail}]}`; storage is in `status.data.storage` |
+| `files` | `{files: [{name, size, timestamp, thumbnail, cloud_ref?}]}`; storage is in `status.data.storage` |
 | `file_details` | `{name, thumbnail, info, materials}`: thumbnail is a PNG data URL or `null`; `info` is `{estimated_s, layers, filament_g, layer_height, nozzle_temp, bed_temp, nozzle, printer_model, model_ok}` (numbers `null` when the file does not say); `materials` is one `{paint_index, material, colour, grams, slot, slot_type, slot_colour, check}` per filament, where `slot` is the `global_index` a print from the Files page would use (the same auto mapping as `file_print`, `null` when none) and `check` is `ok`, `differs` or `missing` (`files.plan`); `pick` is the slot picker's rows (`files.slot_choice`): `{filaments, slots, trays, colour_far}` in the print setup's shapes, `trays` starting on the slots the automatic mapping uses, one filament per loaded tool over Anycubic Cloud (no file details there), and `null` through Rinkhals (its print start takes only the file) |
 | `file_delete` | A fresh `files` list, or `{unverified: true, acknowledged: names}` after a successful delete whose verification failed. Only the list can be retried automatically. |
 | `file_print` | `{started: name}`; uses the slots picked (`trays`), else the automatic slot mapping from the loaded slots |

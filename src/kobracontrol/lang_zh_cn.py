@@ -1,6 +1,7 @@
 """The plugin's own texts in Simplified Chinese, keyed by the English text (i18n.tr). Placeholders keep their order."""
 
 TEXT = {
+    'The cloud file list is incomplete. Refresh the list before continuing.': '云端文件列表不完整。请刷新列表后再继续。',
     'The current print uses %s. Remove it from the selection before deleting.': '当前打印任务正在使用 %s。删除前请取消选择该文件。',
     'This ffmpeg build cannot read FLV input.': '此 ffmpeg 版本无法读取 FLV 输入。',
     'ffmpeg could not read the camera stream.': 'ffmpeg 无法读取摄像头视频流。',

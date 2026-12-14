@@ -45,6 +45,11 @@ After restarting OrcaSlicer, Kobra Control reads its own saved session. A networ
 retry. If the account sign-in expires or a renewed session is refused, sign in again in your browser.
 **Sign out** removes the saved session shared by OrcaSlicer windows. Only an explicit import in Settings reads
 Anycubic Slicer Next’s sign-in logs. The optional cloud camera uses Agora on supported platforms.
+If two cloud files have the same name, Files shows the newest. Give them distinct names before using
+OrcaSlicer's native file manager or deleting them. The plugin reads up to 2,000 cloud entries, including
+non-printable files. If it cannot read the whole list, refresh it before retrying. For a larger library,
+reduce the number of stored entries in your Anycubic account.
+
 See [cloud capabilities and limits](../README.md#anycubic-cloud-opt-in-experimental) before printing.
 
 ### LAN
