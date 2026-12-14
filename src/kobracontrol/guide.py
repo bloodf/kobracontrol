@@ -14,10 +14,11 @@ import ipaddress
 import cloud
 import locate
 import settings
-from i18n import tr
+from i18n import lazy, tr
 
 VERSION = 2   # a higher version opens the guide once more for those who finished or skipped this one
 LAN, CLOUD = "lan", "cloud"
+CLOUD_CHANGED = lazy("The Anycubic account or printer list changed. Refresh the list and choose again.")
 
 
 def spec():
@@ -151,16 +152,21 @@ def actions(store, search=None, check=None, on_saved=None, account=None, current
         url = state.get("login_url", "")
         opener = getattr(account, "cmd_cloud_open_sign_in", None)
         page = args.get("sign_in_page") if isinstance(args, dict) else None
-        if isinstance(page, dict):   # opened on the UI thread (plugin.guide_before): off it OrcaSlicer refuses the browser
-            url = page.get("url") or url
-        elif opener:
+        # The UI thread (plugin.guide_before) already tried the browser. Never repeat a denied launch.
+        if not isinstance(page, dict) and opener:
             try:
-                url = opener().get("url") or url
+                page = opener()
             except Exception:   # the address below still works by hand
                 pass
-        return _fail(tr("Anycubic's sign-in page is open in your browser (if not, open %s ). Sign in there. The browser "
-                        "then shows a page that can't open (its address starts with https://login/?code=): copy that "
-                        "whole address, paste it here and press Next.") % url)
+        page = page if isinstance(page, dict) else {}
+        launch = tr("Anycubic's sign-in page opened in your browser. You can also open %s") if page.get("opened") is True \
+            else tr("The browser didn't open. Copy this address into your browser to sign in. %s")
+        return _fail(launch % (page.get("url") or url) + "\n" +
+                     tr("After signing in, copy the full https://login/?code= address only if the page cannot load. "
+                        "Paste it here and press Next. If the page loads, do not paste the address. Sign in again."))
+
+    def cloud_owner():
+        return getattr(getattr(account, "cloud", None), "identity", None)
 
     def cloud_items():
         if not on_the_cloud() or not account.cmd_cloud_state()["signed_in"]:
@@ -170,6 +176,7 @@ def actions(store, search=None, check=None, on_saved=None, account=None, current
                 for p in account.cmd_cloud_printers()]
 
     def find_printers(args):
+        chosen.pop("owner", None)
         try:
             items = [{"id": ip, "label": headers.get("SERVER") or tr("Anycubic printer"), "detail": ip}
                      for ip, headers in search()]
@@ -177,9 +184,19 @@ def actions(store, search=None, check=None, on_saved=None, account=None, current
         except OSError as e:   # no multicast here (firewall, VPN): the account's cloud printers still show
             items, lan_error = [], str(e)
         try:
-            items += cloud_items()
+            owner = cloud_owner() if on_the_cloud() else None
+            rows = cloud_items()
+            if rows:
+                if owner is not cloud_owner():
+                    return _fail(tr(CLOUD_CHANGED), items=items)
+                chosen["owner"] = owner
+                items += rows
         except Exception as e:   # the network's printers still show
-            return _ok(str(e), items=items)
+            return _fail(str(e), items=items)
+        if not items and on_the_cloud() and chosen.get("how") != LAN:
+            # The foundation shows scan advice only with a failed result. Manual entry and Search again stay available.
+            return _fail(tr("Check that you signed in to the right Anycubic account, registered the printer there "
+                            "and turned off LAN mode. Then search again."), items=[])
         return _ok("" if items else lan_error or tr("No printer answered. Check that LAN mode is on, or type its address."),
                    items=items)
 
@@ -187,6 +204,16 @@ def actions(store, search=None, check=None, on_saved=None, account=None, current
         item = args.get("item") if isinstance(args.get("item"), dict) else {}
         cloud_id = cloud.printer_id(str(item.get("id") or ""))
         if cloud_id:
+            if account is not None:
+                try:
+                    if "owner" not in chosen or chosen["owner"] is not cloud_owner():
+                        return _fail(tr(CLOUD_CHANGED))
+                    row = next((p for p in cloud_items() if p["id"] == item["id"]), None)
+                    if not row or chosen["owner"] is not cloud_owner():
+                        return _fail(tr(CLOUD_CHANGED))
+                    item = row
+                except Exception as e:
+                    return _fail(str(e))
             use_saved(store, cloud_id=cloud_id, name=item.get("label") or "")
             return saved()
         host = chosen_host(args)

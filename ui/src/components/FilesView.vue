@@ -31,6 +31,7 @@ const place = ref<Place>('local');
 // places (cloud.py CloudPrinter.list_files, orders 101-104): no time-lapses, no file details, no print options (the
 // cloud order takes none).
 const onCloud = computed(() => s.status?.transport === 'cloud');
+const cloudFiles = computed(() => onCloud.value && place.value === 'local');
 const onRinkhals = computed(() => s.status?.transport === 'rinkhals');
 const noOptions = computed(() => onCloud.value || onRinkhals.value);
 // Time-lapses are listed for a connected printer (idle or printing).
@@ -59,6 +60,17 @@ function deletionReason(ids: string[]): string {
   const active = st.filename?.replace(/^\/+/, '');
   return active && ids.includes(active) && (!st.job_place || st.job_place === source) ? t('files.deleteActive', { name: active }) : '';
 }
+/** The browser confirms names. Bind the whole selection to the rows it showed, before sending anything. */
+function deleteArgs(ids: string[]) {
+  if (!cloudFiles.value) return { names: ids, ...where() };
+  const refs = new Map<string, string | undefined>();
+  for (const f of local.value) refs.set(f.name, !refs.has(f.name) && typeof f.cloud_ref === 'string' ? f.cloud_ref : undefined);
+  if (cloudListPending.value || ids.length !== files.selected.length || new Set(ids).size !== ids.length
+      || ids.some((name, i) => name !== files.selected[i] || !refs.get(name))) {
+    throw new Error(t('files.changed'));
+  }
+  return { names: ids, cloud_refs: Object.fromEntries(ids.map(name => [name, refs.get(name)])) };
+}
 const backend: OuiFileBackend = {
   async list() {
     const mine = ++listSeq, source = target.value;
@@ -86,7 +98,7 @@ const backend: OuiFileBackend = {
     if (why) throw new Error(why);
     deleting = place.value;
     if (deleting !== 'videos') {
-      const r = await run({ key: 'files-delete', label: t('act.delete'), cmd: 'file_delete', generation, args: { names: ids, ...where() }, quiet: true });
+      const r = await run({ key: 'files-delete', label: t('act.delete'), cmd: 'file_delete', generation, args: deleteArgs(ids), quiet: true });
       if (!r.ok) throw failed(r);
       if (r.result?.unverified || !Array.isArray(r.result?.files)) {
         tracker.notify('unknown', t('files.deleteUnverified'));
@@ -135,7 +147,10 @@ const details = ref<FileDetails | null>(null);
 const detailsError = ref('');
 const detailRefresh = ref(0);
 const selectedFile = computed(() => local.value.find(f => f.name === one.value));
-const revision = computed(() => selectedFile.value && [selectedFile.value.size, selectedFile.value.timestamp]);
+const revision = computed(() => {
+  const f = selectedFile.value;
+  return f && (f.cloud_ref === undefined ? [f.size, f.timestamp] : [f.size, f.timestamp, f.cloud_ref]);
+});
 const fileKey = computed(() => JSON.stringify([target.value, one.value, revision.value]));
 const slotKey = computed(() => JSON.stringify([s.status?.mode, s.status?.loaded_slot,
   s.status?.slots.map(sl => [sl.tray, sl.type, sl.color, sl.status, sl.usable])]));
@@ -272,6 +287,15 @@ const rows = computed(() => (place.value === 'videos'
   : found(local.value, f => f.name).map(({ item: f, match }) => ({ match: match?.hits,
     id: f.name, name: f.name, size: f.size, sizeText: fmt.bytes(f.size), modified: f.timestamp ? seconds(f.timestamp) : null, modifiedText: f.timestamp ? fmt.when(seconds(f.timestamp), s.now / 1000) : undefined,
     kind: kind(f.name), thumb: thumbs.value[f.name] || thumbSrc(f.thumbnail) || null, facts: one.value === f.name ? facts.value : undefined }))));
+// The browser normally keeps a question on reload and drops missing names from a batch. For cloud files
+// the same name can be a different object. Read-only withdraws the whole question before replacing any rows.
+const cloudListPending = computed(() => {
+  if (!cloudFiles.value) return false;
+  if (files.loading || files.error) return true;
+  if (!needle.value) return false;
+  const visible = new Set(rows.value.map(row => row.id));
+  return files.selected.some(name => !visible.has(name));
+});
 const total = computed(() => (place.value === 'videos' ? videos.value.length : local.value.length));
 const labels = computed<OuiFileBrowserLabels>(() => {
   const vid = place.value === 'videos';
@@ -309,7 +333,7 @@ const labels = computed<OuiFileBrowserLabels>(() => {
 
   <!-- The rows are this page's (search, language, the opened file's picture and facts); the rest is the storage's. -->
   <OuiFileBrowser v-else :key="target" fill v-bind="files.props" :files="rows" :ranked="!!needle" :labels="labels" :sort="NEWEST"
-                  :readonly="!!controlsOff || !!cannotDelete" :describedby="cannotDelete ? 'fv-delete-why' : whyId(false)" :data-place="place" view-key="kobracontrol"
+                  :readonly="!!controlsOff || !!cannotDelete || cloudListPending" :describedby="cannotDelete ? 'fv-delete-why' : whyId(false)" :data-place="place" view-key="kobracontrol"
                   v-on="files.on" @open="onOpen">
     <template #toolbar>
       <span v-if="hasVideos || onCloud" class="kc-seg" role="group" :aria-label="t('files.places')" data-test="files-lists">

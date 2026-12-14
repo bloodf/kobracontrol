@@ -64,7 +64,7 @@ export interface StockView {
   /** true when the list is usable; otherwise `reason` says why (absent, stale, waiting, unsupported, or a stock state code). */
   available: boolean; reason: string | null; spooler_reason?: string;
 }
-export interface FileEntry { name: string; size: number; timestamp: number; thumbnail?: string | null }
+export interface FileEntry { name: string; size: number; timestamp: number; cloud_ref?: string; thumbnail?: string | null }
 export interface FilesResult { files: FileEntry[] }
 export interface FileInfo { estimated_s: number | null; layers: number | null; filament_g: number | null; layer_height: number | null;
   nozzle_temp: number | null; bed_temp: number | null; nozzle: number | null; printer_model: string; model_ok: boolean }

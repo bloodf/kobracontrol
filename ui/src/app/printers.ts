@@ -20,9 +20,9 @@ export const current = computed(() => {
     camera_url: String(st.camera_url || '') };
 });
 
-export async function savePrinters(list: SavedPrinter[], active: string, okText?: string): Promise<boolean> {
+export async function savePrinters(list: SavedPrinter[], active: string, okText?: string, account_revision?: string): Promise<boolean> {
   try {
-    await bridge.request({ type: 'save_settings', printer_guard: config.value?.printers_guard, settings: { printers: list, active_printer: active } });
+    await bridge.request({ type: 'save_settings', printer_guard: config.value?.printers_guard, account_revision, settings: { printers: list, active_printer: active } });
     if (okText) tracker.notify('success', okText);
     void hello();
     return true;
@@ -47,14 +47,16 @@ export async function reloadPrinters(): Promise<void> {
 onPrintersChanged(() => void reloadPrinters());
 
 /** The header's and Settings' "Use": this printer from now on (remembered). */
-export async function usePrinter(id: string): Promise<void> {
-  if (!id || id === activeId.value) return;
+export async function usePrinter(id: string, account_revision?: string): Promise<boolean> {
+  if (!id || id === activeId.value) return false;
   try {
     // The same ID-only switch as Fleet. The plugin publishes selection_changed after switching.
-    await bridge.request({ type: 'fleet', printer: id, use: true });
+    await bridge.request({ type: 'fleet', printer: id, use: true, account_revision });
+    return true;
   } catch (e) {
     tracker.notify('error', t('settings.notSaved', { error: message(e) }));
     void reloadPrinters();
+    return false;
   }
 }
 

@@ -22,6 +22,8 @@ export interface RunOptions {
   /** Shown instead of okText when the plugin answers {confirmed: false}: the command was sent, the printer has not reported yet. */
   sentText?: string;
   timeoutMs?: number;
+  /** Reconcile a late success with a fresh read. Never replay the original request. */
+  onLateSuccess?: () => void;
   /** E-stop: a second press is allowed while the first is still unanswered. */
   allowRepeat?: boolean;
   /** Errors reported by the caller itself (e.g. inline next to a form). */
@@ -66,7 +68,10 @@ export class Tracker {
         done();
         this.notify('unknown', this.text('msg.unknown', { action: o.label, seconds: Math.round(timeoutMs / 1000) }), o.key);
         sent.then(
-          () => this.notify('info', this.text('msg.lateOk', { action: o.label }), o.key),
+          () => {
+            this.notify('info', this.text('msg.lateOk', { action: o.label }), o.key);
+            o.onLateSuccess?.();
+          },
           e => this.notify('error', this.text('msg.lateError', { action: o.label, error: message(e) }), o.key),
         );
         return { ok: false, reason: 'timeout' };

@@ -1963,7 +1963,7 @@ def guide_before():
         if values.get("how") == guide.CLOUD:
             get_store().update({"cloud_enabled": True})
             sync_cloud(service(), ask=True)
-    def sign_in_page(args):   # review r5: the browser only starts from the UI thread; guide.sign_in then says it is open
+    def sign_in_page(args):   # review r5: the browser only starts from the UI thread
         args.pop("sign_in_page", None)   # only ever this hook's answer, never the page's
         values = args.get("values") if isinstance(args.get("values"), dict) else {}
         if str(values.get("token") or "").strip() or not get_store().effective()["cloud_enabled"] \
@@ -1975,6 +1975,7 @@ def guide_before():
             if not state["signed_in"]:
                 args["sign_in_page"] = svc.cmd_cloud_open_sign_in()
         except Exception as e:   # the action still offers the address to open by hand
+            args["sign_in_page"] = {"opened": False}
             log("guide: Anycubic's sign-in page not opened (%s)" % e)
     return {"use_printer": lambda args: ask(guide.chosen_host(args)),
             "check_printer": lambda args: ask(_guide_host()), "save_connection": cloud_on, "sign_in": sign_in_page}
@@ -2060,6 +2061,14 @@ class SetUpKobraControl(orca.script.ScriptPluginCapabilityBase):
 
 
 # ====================================================================== Kobra Control tab
+
+def check_cloud_selection(svc, data):
+    """Only the account list carries this guard. Saved printers, including LAN entries, stay independently usable."""
+    if "account_revision" in data:
+        state = svc.cmd_cloud_state(with_revision=True)
+        if not state["signed_in"] or not data["account_revision"] or state.get("account_revision") != data["account_revision"]:
+            raise ValueError(tr(guide.CLOUD_CHANGED))
+
 
 class KobraControlPage(orca.pages.PagesPluginCapabilityBase):
     def get_name(self):
@@ -2231,6 +2240,7 @@ class KobraControlPage(orca.pages.PagesPluginCapabilityBase):
                     # A single-printer caller can predate revision-bearing pages. Bind it to this read.
                     guard = data.get("printer_guard") or ({} if before["printers"] else
                                                          settings.printer_guard(before, full="printers" in changes))
+                check_cloud_selection(svc, data)
                 after = get_store(self).update(changes, guard=guard)
                 set_raw_reports(svc, after["raw_reports"])
                 renames = settings.renames(before, after)
@@ -2286,6 +2296,7 @@ class KobraControlPage(orca.pages.PagesPluginCapabilityBase):
                     tab.let_go(page)
                     result = {}
                 elif data.get("use") is True:   # Open: only the printer in use changes (use_printer), never the list
+                    check_cloud_selection(svc, data)
                     if not use_printer(str(data.get("printer") or "")):
                         raise ValueError(tr(fleet.NOT_LISTED))
                     result = {"id": data.get("printer")}

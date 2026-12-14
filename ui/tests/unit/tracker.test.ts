@@ -43,6 +43,28 @@ test('no answer: unknown outcome that stays, no retry; a late answer replaces it
   assert.match(shown()[0].text, /msg.lateError/);
 });
 
+test('only a late success triggers the optional state refresh and the action is never replayed', async () => {
+  const { tr, sends, advance } = setup();
+  let reads = 0;
+  const run = () => tr.run({ key: 'sign-in', cmd: 'cloud_sign_in', label: 'Sign in', timeoutMs: 5, onLateSuccess: () => { reads++; } });
+  const onTime = run();
+  sends[0].resolve({});
+  await onTime;
+  const denied = run();
+  await advance(5);
+  await denied;
+  sends[1].reject(new Error('denied'));
+  await advance(0);
+  assert.equal(reads, 0);
+  const late = run();
+  await advance(5);
+  await late;
+  sends[2].resolve({});
+  await advance(0);
+  assert.equal(reads, 1);
+  assert.equal(sends.length, 3);
+});
+
 test('errors are reported; E-stop may be pressed again while waiting', async () => {
   const { tr, sends, shown } = setup();
   const e1 = tr.run({ key: 'estop', label: 'E-stop', cmd: 'emergency_stop', allowRepeat: true });

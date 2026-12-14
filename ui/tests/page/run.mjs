@@ -2016,6 +2016,94 @@ test('files: wait for safety checks, then replace stale warnings and decisions',
   assert(!q('img', fileRow('benchy.gcode')), 'a replacement has no inherited preview');
   assert(!byTest('print-start') || byTest('print-start').disabled, 'new details needed before approval');
 `);
+test('files: a same-size, same-time cloud replacement needs new details and confirmation', `
+  await ready(VIEW({transport: 'cloud'}));
+  await tab('files');
+  const name = 'plate.gcode';
+  const listed = cloud_ref => reply(last('cmd', 'files'), {files: [{name, size: 20, timestamp: 30, cloud_ref}]});
+  await listed('original');
+  await click(fileRow(name));
+  await reply(last('cmd', 'file_details'), {name});
+  await click(byTest('print-start'));
+  assert(dialogOpen(), 'asked about the original file');
+  await click(byTest('refresh'));
+  await listed('replacement');
+  await until(() => !dialogOpen(), 'old confirmation withdrawn');
+  eq(cmds('file_print'), [], 'the old selection did not print');
+  if (!byTest('print-panel')) await click(fileRow(name));
+  eq(cmds('file_details').length, 2, 'new identity requires new details');
+  assert(byTest('print-start').disabled, 'waits for the replacement');
+  await reply(last('cmd', 'file_details'), {name});
+  await click(byTest('print-start'));
+  assert(dialogOpen() && dialogText().includes(name), 'asks again');
+  await yes();
+  eq(cmds('file_print').map(m => m.args.revision), [[20, 30, 'replacement']], 'only the confirmed reference');
+`);
+test('files: replacing one cloud file withdraws the whole delete question and binds new references', `
+  await ready(VIEW({transport: 'cloud'})); await tab('files');
+  const a = 'Plate 1.gcode', b = 'peça.gcode';
+  const first = {name: a, size: 12, timestamp: 45, cloud_ref: 'keep-a'};
+  const other = cloud_ref => ({name: b, size: 24, timestamp: 67, cloud_ref});
+  const listed = files => reply(last('cmd', 'files'), {files});
+  await listed([first, other('before')]);
+  await check(a); await check(b);
+  await click(btn('Delete', filesBar()));
+  assert(dialogOpen() && dialogText().includes(a) && dialogText().includes(b), 'asked about both original files');
+  await click(byTest('refresh'));
+  await listed([first, other('after')]);
+  await until(() => !dialogOpen(), 'the previous confirmation was withdrawn');
+  eq(cmds('file_delete'), [], 'no old batch sent');
+  await click(btn('Delete', filesBar()));
+  assert(dialogOpen() && dialogText().includes(b), 'asked again before deleting the replacement');
+  await answer('confirm');
+  eq(cmds('file_delete').map(m => m.args), [{names: [a, b], cloud_refs: {[a]: 'keep-a', [b]: 'after'}}], 'one exact reference per selected path');
+  await reply(last('cmd', 'file_delete'), {files: []});
+  await listed([]);
+  await click(byTest('refresh'));
+  await listed([first, other('another')]);
+  await click(q('.oui-files-table thead input'));
+  await click(btn('Delete', filesBar()));
+  assert(dialogOpen(), 'another batch');
+  await click(byTest('refresh'));
+  await listed([first]);
+  await until(() => !dialogOpen(), 'no reduced batch after one file vanished');
+  eq(cmds('file_delete').length, 1, 'no partial second delete');
+  await click(btn('Delete', filesBar())); await answer('confirm');
+  eq(last('cmd', 'file_delete').args, {names: [a], cloud_refs: {[a]: 'keep-a'}}, 'single file also bound');
+`);
+test('files: a cloud delete cannot follow an equal name to another storage', `
+  await ready(VIEW({transport: 'cloud'})); await tab('files');
+  const name = 'plate.gcode', row = {name, size: 20, timestamp: 30};
+  await reply(last('cmd', 'files'), {files: [{...row, cloud_ref: 'account-file'}]});
+  await check(name); await click(btn('Delete', filesBar()));
+  assert(dialogOpen(), 'asked about the cloud file');
+  await click(q('[data-list="usb"]'));
+  await reply(last('cmd', 'files'), {files: [row]});
+  await until(() => !dialogOpen(), 'storage changed');
+  eq(cmds('file_delete'), [], 'nothing sent to either storage');
+  await check(name); await click(btn('Delete', filesBar())); await answer('confirm');
+  eq(last('cmd', 'file_delete').args, {names: [name], place: 'usb'}, 'USB still deletes by name alone');
+`);
+test('files: a cloud delete never silently drops hidden or unverified files', `
+  await ready(VIEW({transport: 'cloud'})); await tab('files');
+  const first = {name: 'plate.gcode', size: 99, timestamp: 8, cloud_ref: 'first'};
+  const second = {name: 'cube.gcode', size: 45, timestamp: 9};
+  await reply(last('cmd', 'files'), {files: [first, {...second, cloud_ref: 'second'}]});
+  await check(first.name); await check(second.name);
+  await click(btn('Delete', filesBar()));
+  assert(dialogOpen(), 'asked about both');
+  await type(byTest('files-q'), 'cube');
+  await until(() => !dialogOpen(), 'changing the visible selection invalidated the whole batch');
+  eq(cmds('file_delete'), [], 'hidden member was not silently removed from a pending batch');
+  await type(byTest('files-q'), '');
+  await click(byTest('refresh'));
+  await reply(last('cmd', 'files'), {files: [first, second]});
+  await check(first.name);
+  eq(filesCount(), '2 selected', 'includes the file without a reference');
+  await click(btn('Delete', filesBar())); await answer('confirm');
+  eq(cmds('file_delete'), [], 'no name-only command and no partial delete');
+  assert(toasts().includes('verify the selected cloud files'), 'explains how to recover');
+`);
 test('files: an acknowledged but unverified delete is never retried', `
   await ready(VIEW());
   await tab('files');
@@ -3166,7 +3254,137 @@ const CLOUD_JS = `
 const CLOUD_ON = extra => CONFIG({settings: {...SETTINGS, cloud_enabled: true, cloud_printer: '', ...extra}});
 const CLOUD_PRINTERS = [{id: '42', name: 'Garage K2', model: 'Kobra 2 Pro', online: true, printing: false},
   {id: '77', name: 'Office K2', model: 'Kobra 2 Max', online: false, printing: false}];
+const accountState = (revision, email = 'first@example.org') => ({enabled: true, signed_in: !!email, email, account_revision: revision,
+  login_url: 'https://uc.makeronline.com/login/oauth/authorize?state=' + revision});
+async function accountPage(state, settings) {
+  await ready(VIEW());
+  await post(CLOUD_ON(settings));
+  await tab('settings');
+  const request = last('cmd', 'cloud_state');
+  eq(request.args, {with_revision: true}, 'requested the account revision');
+  await reply(request, state);
+}
+async function accountRows(state, printers) {
+  const request = last('cmd', 'cloud_printers');
+  eq(request.args, {with_state: true}, 'state and printers requested together');
+  await reply(request, {state, printers});
+  await reply(last('config'), {});
+}
 `;
+test('anycubic cloud: a failed initial state offers a retry and rechecks on reopen without a printer', CLOUD_JS + `
+  await until(() => last('hello'), 'initial hello');
+  await post(CLOUD_ON({printers: [], printer_name: ''}));
+  await fail(last('hello'), 'No printer', {no_target: true, candidates: [], pending: []});
+  await tab('settings');
+  await fail(last('cmd', 'cloud_state'), 'changed');
+  assert(visible(byTest('cloud-state-retry')) && !text(q('#cloud-h')).includes('Checking the sign-in'), 'checking ended');
+  const n = cmds('cloud_state').length;
+  await click(byTest('cloud-state-retry'));
+  eq(cmds('cloud_state').length, n + 1, 'one deliberate retry');
+  await fail(last('cmd', 'cloud_state'), 'busy');
+  await tab('dash'); await tab('settings');
+  eq(cmds('cloud_state').length, n + 2, 'reopened after a second failure');
+  await reply(last('cmd', 'cloud_state'), accountState('new', ''));
+  assert(byTest('cloud-browser') && !byTest('cloud-state-retry'), 'sign-in available again');
+`);
+test('anycubic cloud: a denied opener replaces a spent link after a failed state read', CLOUD_JS + `
+  const first = accountState('spent', ''), next = accountState('fresh', '');
+  await accountPage(first);
+  assert(byTest('cloud-token').getAttribute('aria-describedby').includes('c-cloud-browser-hint')
+    && text(q('#c-cloud-browser-hint')).includes('don’t paste'), 'the paste field warns about a loaded redirect');
+  await type(byTest('cloud-token'), 'MockSingleUseCode');
+  await click(byTest('cloud-token-sign-in'));
+  await reply(last('cmd', 'cloud_sign_in'), {email: 'first@example.org'});
+  await fail(last('cmd', 'cloud_state'), 'busy');
+  await accountRows(accountState('logged-in'), CLOUD_PRINTERS);
+  await click(byTest('cloud-sign-out')); await yes();
+  await reply(last('cmd', 'cloud_sign_out'), {});
+  assert(!byTest('cloud-link') && !byTest('cloud-printers'), 'sign-out cleared the previous link and rows');
+  const pending = last('cmd', 'cloud_state');
+  await click(byTest('cloud-browser'));
+  await reply(last('cmd', 'cloud_open_sign_in'), {opened: false, url: next.login_url});
+  assert(byTest('cloud-link').open && text(byTest('cloud-link')).includes(next.login_url), 'current manual fallback');
+  await reply(pending, first);
+  assert(byTest('cloud-link').open && !text(byTest('cloud-link')).includes(first.login_url), 'an older read cannot replace the current link');
+  await click(byTest('cloud-browser'));
+  await reply(last('cmd', 'cloud_open_sign_in'), {opened: false, url: 'https://uc.makeronline.com.evil.example/login/oauth/authorize?state=x'});
+  eq(byTest('cloud-link'), null, 'no untrusted or stale address to copy');
+`);
+test('anycubic cloud: refresh and selection never pair rows with a different account', CLOUD_JS + `
+  const first = accountState('a'), second = accountState('b', 'second@example.org');
+  const saved = [{id: 'lan', name: 'Desk', cloud: '', host: '192.0.2.19'}, {id: 'shop', name: 'Office K2', cloud: '77', host: ''}];
+  await accountPage(first, {printers: saved, active_printer: 'lan'});
+  await accountRows(first, [CLOUD_PRINTERS[0]]);
+  const n = cmds('cloud_state').length;
+  await click(byTest('cloud-refresh'));
+  eq(cmds('cloud_state').length, n + 1, 'refresh checks the account');
+  eq(byTest('cloud-printers'), null, 'previous choices withdrawn while checking');
+  await reply(last('cmd', 'cloud_state'), first);
+  await accountRows(second, [CLOUD_PRINTERS[1]]);
+  assert(text(byTest('cloud-email')).includes(second.email) && text(byTest('cloud-printers')).includes('Office K2'), 'list includes its own state');
+  await click(byTest('cloud-use'));
+  const replacement = accountState('c', second.email);
+  await accountRows(replacement, [CLOUD_PRINTERS[1]]);
+  assert(!last('fleet') && !last('save_settings'), 'same email and ID under a new sign-in still need a fresh choice');
+  await click(byTest('cloud-use'));
+  await accountRows(replacement, [CLOUD_PRINTERS[1]]);
+  eq([last('fleet').printer, last('fleet').account_revision], ['shop', 'c'], 'Use is bound to the rechecked account');
+  await fail(last('fleet'), 'account changed');
+  eq(byTest('cloud-printers'), null, 'selection failure requests the latest account');
+  await reply(last('cmd', 'cloud_state'), first);
+  await accountRows(first, [CLOUD_PRINTERS[0]]);
+  await click(byTest('cloud-add'));
+  await accountRows(first, []);
+  assert(!last('save_settings') && !byTest('cloud-add'), 'a printer that left the account cannot be added');
+  await click(byTest('cloud-refresh'));
+  await reply(last('cmd', 'cloud_state'), first);
+  await accountRows(first, [CLOUD_PRINTERS[0]]);
+  await click(byTest('cloud-add'));
+  await accountRows(first, [CLOUD_PRINTERS[0]]);
+  const add = last('save_settings');
+  eq([add.account_revision, add.settings.printers.map(p => p.cloud)], ['a', ['', '77', '42']], 'Add preserves saved entries');
+`);
+test('anycubic cloud: a list error removes stale choices and rechecks the account', CLOUD_JS + `
+  const first = accountState('a');
+  await accountPage(first);
+  await accountRows(first, CLOUD_PRINTERS);
+  await click(byTest('cloud-add'));
+  await fail(last('cmd', 'cloud_printers'), 'account unavailable');
+  assert(!byTest('cloud-printers') && !last('save_settings'), 'a failed membership check cannot save');
+  await reply(last('cmd', 'cloud_state'), first);
+  assert(text(q('#cloud-h')).includes('Press Refresh') && !byTest('cloud-refresh').disabled, 'retry available');
+  await click(byTest('cloud-refresh'));
+  await reply(last('cmd', 'cloud_state'), first);
+  const delayed = last('cmd', 'cloud_printers');
+  await click(byTest('cloud-sign-out')); await yes();
+  await reply(last('cmd', 'cloud_sign_out'), {});
+  await reply(last('cmd', 'cloud_state'), accountState('b', ''));
+  await reply(delayed, {state: first, printers: CLOUD_PRINTERS});
+  assert(byTest('cloud-browser') && !byTest('cloud-printers') && !byTest('cloud-email'), 'no stale list after sign-out');
+`);
+test('anycubic cloud: a late sign-in reconciles the current account without replaying the code', CLOUD_JS + `
+  await accountPage(accountState('start', ''));
+  await type(byTest('cloud-token'), 'MockDelayedCode');
+  const native = window.setTimeout;
+  let expire;
+  window.setTimeout = (fn, ms, ...args) => {
+    if (ms === 60000 && !expire) { expire = fn; return 0; }
+    return native(fn, ms, ...args);
+  };
+  await click(byTest('cloud-token-sign-in'));
+  window.setTimeout = native;
+  expire(); await settle();
+  assert(toasts().includes('no answer after 60 s'), 'timeout reports unknown outcome');
+  const n = cmds('cloud_state').length;
+  await reply(last('cmd', 'cloud_sign_in'), {email: 'outdated@example.org'});
+  assert(toasts().includes('answered late') && !byTest('cloud-email'), 'a late reply cannot supply the account directly');
+  eq(cmds('cloud_state').length, n + 1, 'fresh state read');
+  const live = accountState('live');
+  await reply(last('cmd', 'cloud_state'), live);
+  await accountRows(live, CLOUD_PRINTERS);
+  assert(text(byTest('cloud-email')).includes(live.email) && byTest('cloud-printers'), 'current account and printers');
+  eq([cmds('cloud_sign_in').length, cmds('cloud_find').length], [1, 0], 'no automatic retry or import');
+`);
 test('anycubic cloud: off by default; turning it on and saving shows the sign-in', CLOUD_JS + `
   await ready(VIEW());
   await tab('settings');
@@ -3296,6 +3514,8 @@ test('anycubic cloud: a sign-in already past its end says it ended', CLOUD_JS + 
     login_url: 'https://uc.makeronline.com/login/oauth/authorize?state=x', expires: 1000});
   await until(() => byTest('cloud-expires'), 'end shown');
   assert(text(byTest('cloud-expires')).startsWith('This sign-in ended'), text(byTest('cloud-expires')));
+  eq(text(byTest('cloud-chip')), 'Sign in again', 'the date warns about renewal without declaring a rejected session');
+  assert(text(byTest('cloud-email')).includes('Current session') && text(byTest('cloud-expires')).includes('can’t renew'), 'the existing session is distinct');
   assert(byTest('cloud-browser'), 'sign-in offered');
 `);
 test('anycubic cloud: a sign-in far from its end shows when it ends, no sign-in form', CLOUD_JS + `
@@ -3965,6 +4185,7 @@ test('anycubic cloud: Files lists the cloud storage, prints without options, no 
   await until(() => byTest('print-start'), 'print button for a USB file');
   await click(byTest('print-start')); await yes();
   eq(last('cmd', 'file_print').args.place, 'usb', 'printed from the stick');
+  eq(last('cmd', 'file_print').args.revision, [10, 1764600000], 'USB keeps its two-field revision');
   await reply(last('cmd', 'file_print'), {started: 'stick.gcode'});
   await click(q('[data-test="files-lists"] [data-list="printer"]'));
   await until(() => cmds('files').length === 3, 'the printer asked');

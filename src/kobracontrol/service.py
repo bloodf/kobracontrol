@@ -1611,12 +1611,25 @@ class Service(LocatingMixin, FilesMixin, JobsMixin, StockMixin, UsageMixin, Clou
             raise kobra.KobraError(tr("Anycubic Cloud is off: turn it on under Settings > Anycubic Cloud"))
         return self.cloud
 
-    def cmd_cloud_state(self):
+    def _cloud_revision(self, account, owner):
+        """A page can compare sign-ins without seeing the account's credentials or local identity."""
+        if self.cloud is not account or account.identity is not owner:
+            raise kobra.KobraError(tr("The Anycubic account or printer list changed. Refresh the list and choose again."))
+        with self.lock:
+            if getattr(self, "_cloud_ui_owner", None) is not owner:
+                self._cloud_ui_owner, self._cloud_ui_revision = owner, secrets.token_hex(16)
+            return self._cloud_ui_revision
+
+    def cmd_cloud_state(self, with_revision=False):
         account = self.cloud
+        owner = account.identity if with_revision and account else None
         expired = bool(account and getattr(account, "expired", False))   # signed in, but the cloud ended the session for good
-        return {"enabled": account is not None, "signed_in": bool(account and account.signed_in) and not expired, "expired": expired,
-                "email": account.email if account else "", "can_import": account is not None,
-                "login_url": account.login_url() if account else "", "expires": account.expires if account else 0}
+        state = {"enabled": account is not None, "signed_in": bool(account and account.signed_in) and not expired, "expired": expired,
+                 "email": account.email if account else "", "can_import": account is not None,
+                 "login_url": account.login_url() if account else "", "expires": account.expires if account else 0}
+        if owner is not None:
+            state["account_revision"] = self._cloud_revision(account, owner)
+        return state
 
     def cmd_cloud_find(self):
         """Sign in with the account Anycubic Slicer Next is signed in to, from its logs (read only)."""
@@ -1692,18 +1705,28 @@ class Service(LocatingMixin, FilesMixin, JobsMixin, StockMixin, UsageMixin, Clou
         for conn in gone:
             _background(conn.stop, "cloud-stop")
 
-    def cmd_cloud_printers(self):
+    def cmd_cloud_printers(self, with_state=False):
+        account = self._account()
+        owner = getattr(account, "identity", None)
         out = []
-        for p in self._account().printers():
+        for p in account.printers():
             profile = profiles.get(p.get("machine_type"))
             out.append({"id": str(p.get("id") or ""), "name": str(p.get("name") or ""),
                         "model": profile["name"] if profile else str(p.get("machine_type") or ""),
                         "online": str(p.get("device_status")) == "1", "printing": str(p.get("is_printing")) == "2"})
+        # A peer may have signed in during the request. Never adopt that reply into a different account.
+        if self.cloud is not account or getattr(account, "identity", None) is not owner:
+            raise kobra.KobraError(tr("The Anycubic account or printer list changed. Refresh the list and choose again."))
         if self.on_cloud_printers is not None:
             try:
                 self.on_cloud_printers(out)
             except Exception as e:   # the list still answers; the printers are offered again next time
                 self.log("kobracontrol: cloud printers not saved (%s)" % e)
+        if with_state:
+            state = self.cmd_cloud_state(with_revision=True)
+            if not state["signed_in"] or state["account_revision"] != self._cloud_revision(account, owner):
+                raise kobra.KobraError(tr("The Anycubic account or printer list changed. Refresh the list and choose again."))
+            return {"state": state, "printers": out}
         return out
 
     def cmd_printers_found(self):
