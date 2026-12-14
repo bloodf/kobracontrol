@@ -338,7 +338,7 @@ class Service(LocatingMixin, FilesMixin, JobsMixin, StockMixin, UsageMixin, Clou
         self.lease_until, self.camera_on = 0.0, False
         self.last_frame = None       # the tab's camera's latest JPEG while it runs (ffmpeg): the Printers tab reuses it
         self.camera_mse = False      # the page plays H.264 itself (lease `mse`): Relay, no ffmpeg
-        self._leases = {}            # page ("tab", "device") -> [until, camera, mse]: lease_until & co are their union
+        self._leases = {}            # page ("tab", "device", "web:<page session>") -> [until, camera, mse]: lease_until & co are their union
         self._relay_refused = {}   # stream URL -> (times refused, until): Relay or the page could not play it
         self._told_no_ffmpeg = False   # the ffmpeg path is needed but ffmpeg is missing: told the page once
         self.ledger = usage.Ledger(usage.LedgerStore(ledger_path, log) if ledger_path else None)
@@ -558,6 +558,8 @@ class Service(LocatingMixin, FilesMixin, JobsMixin, StockMixin, UsageMixin, Clou
             self.want_stock()
         with self.lock:
             now = time.monotonic()
+            self._leases = {k: v for k, v in self._leases.items()   # browsers that went away (KBR-003)
+                            if k == page or not k.startswith("web:") or v[0] > now}
             lease = self._leases.setdefault(page, [0.0, False, False])
             lease[0] = 0.0 if hidden else now + LEASE_SECONDS
             if camera is not None:
@@ -570,7 +572,8 @@ class Service(LocatingMixin, FilesMixin, JobsMixin, StockMixin, UsageMixin, Clou
             self.camera_mse = bool(watching) and all(v[2] for v in watching)
             camera_off = camera is False and not watching
         if camera_off:
-            self._relay_refused = {}   # turned off by the user: the next Turn on tries the built-in player again
+            # turned off by the user: the next Turn on tries the built-in player again (a Settings stream: not)
+            self._relay_refused = {k: v for k, v in self._relay_refused.items() if v[1] == math.inf}
             _background(self.stop_cameras, "camera-stop")
 
     def ack_frame(self):
@@ -857,6 +860,14 @@ class Service(LocatingMixin, FilesMixin, JobsMixin, StockMixin, UsageMixin, Clou
         return time.monotonic() < self._relay_refused.get(url, (0, 0.0))[1]
 
     def _refuse(self, url, why):
+        """The printer's own stream may still be booting: tried again later. A stream set in Settings is not FLV:
+        ffmpeg keeps it for the session, until the URL changes (KBR-015)."""
+        with self.lock:
+            target = self.target
+        if url and url == connection.clean_camera_url(getattr(target, "camera_url", "") or ""):
+            self._relay_refused = {**self._relay_refused, url: (1, math.inf)}
+            self.log("kobracontrol camera: %s; using ffmpeg for this stream" % why)
+            return
         times = self._relay_refused.get(url, (0, 0.0))[0] + 1
         wait = min(RELAY_RETRY_S[0] * 5 ** (times - 1), RELAY_RETRY_S[1])
         self._relay_refused = {**self._relay_refused, url: (times, time.monotonic() + wait)}
@@ -1082,7 +1093,9 @@ class Service(LocatingMixin, FilesMixin, JobsMixin, StockMixin, UsageMixin, Clou
                         bindings = {**{k: v for k, v in bindings.items() if v != tagged["id"] and k != g}, g: tagged["id"]}
                         text = tr("S%d now uses the Spoolman spool %s %s") % (g + 1, tagged["vendor"], tagged["name"])
                         self._notice(prefix + (tr("%s (moved from %s)") % (text, was) if was else text), gen)
-                    continue
+                    if g in new_tags or g in ambiguous or slots[g].get("box_id", 0) >= 0:
+                        continue
+                    # the hub's cached sku of a spool loaded without a tap: the colour rules below tell (KBR-011)
                 if g in initial and g not in real:
                     continue
                 bound = next((s for s in spools if s["id"] == bindings.get(g)), None)
@@ -1197,9 +1210,15 @@ class Service(LocatingMixin, FilesMixin, JobsMixin, StockMixin, UsageMixin, Clou
         self._sent(sent)
         return {"nozzle": nozzle, "bed": bed, **({"chamber": chamber} if chamber is not None else {})}
 
+    def _not_read_only(self, data, what):
+        """A status-only model (read_only) refuses the fan and the light too (KBR-016)."""
+        if read_only(data):
+            raise kobra.KobraError(tr(UNKNOWN_MODEL) % (data["mode_id"], what))
+
     def cmd_set_fan(self, pct):
         pct = int(max(0, min(100, _finite(pct))))
         data, printer = self._data(), self._printer()
+        self._not_read_only(data, tr("changing the fan speed"))
         sent = self._sent(printer.set_fan(pct))   # fan/setSpeed, verified on the printer: always sent
         if data["state"] == "printing":
             # Anycubic Slicer Next's Workbench also sets the fan through the running print (UNTESTED): a second
@@ -1209,7 +1228,9 @@ class Service(LocatingMixin, FilesMixin, JobsMixin, StockMixin, UsageMixin, Clou
 
     def cmd_set_light(self, on):
         # Anycubic Slicer Next's camera light (Workbench toggle-light: status 1/0, brightness 100/0)
-        return self._sent(self._printer().set_light(bool(on), 100 if on else 0))
+        printer = self._printer()
+        self._not_read_only(self._data(), tr("switching the light"))
+        return self._sent(printer.set_light(bool(on), 100 if on else 0))
 
     # printer details and Print Assist ------------------------------------------------------------------
     # Messages from Anycubic Slicer Next 2.0.0.3's Workbench page. UNTESTED on our printer (firmware 2.0.2.8): no answer
@@ -1324,9 +1345,8 @@ class Service(LocatingMixin, FilesMixin, JobsMixin, StockMixin, UsageMixin, Clou
         if data["state"] not in ("printing", "paused") or not data["filename"]:
             raise kobra.KobraError(tr("no print is running"))
         raw = self._printer().file_details(data["filename"]).get("objects_skip_parts")
-        names = [str(o.get("name") if isinstance(o, dict) else o) for o in raw if o not in (None, "")] \
-            if isinstance(raw, list) else []
-        return data, [n for n in names if n and n != "None"]
+        names = [o.get("name") if isinstance(o, dict) else o for o in raw] if isinstance(raw, list) else []
+        return data, [str(n) for n in names if n not in (None, "")]   # None before str(): "None" may be a name (KBR-044)
 
     def cmd_objects(self):
         data, names = self._running_objects()
@@ -1341,6 +1361,9 @@ class Service(LocatingMixin, FilesMixin, JobsMixin, StockMixin, UsageMixin, Clou
         unknown = [n for n in names if n not in objects]
         if unknown:
             raise ValueError(tr("not in %s: %s; nothing was skipped") % (data["filename"], ", ".join(unknown)))
+        names = [n for n in names if n not in data["skipped_objects"]]   # already skipped: not sent again (KBR-044)
+        if not names:
+            return {"confirmed": True}
         return self._answer(self._printer().skip_objects(names), tr("the skip"))
 
     # slots and ACE -----------------------------------------------------------------------------------

@@ -208,6 +208,18 @@ class Fleet(unittest.TestCase):
         self.assertIn("does not know this printer model", error)
         self.assertFalse([r for r in fake.requests if isinstance(r["msg"], dict) and r["msg"].get("type") == "tempature"])
 
+    def test_unknown_code_refuses_fan_and_light(self):
+        """KBR-016: an unknown model is status-only: the fan and the light are refused too, nothing sent."""
+        fake, svc = self.start("29999", "Anycubic Kobra 9")
+        conn = svc.connections[fake.host]
+        wait(lambda: conn.connected)
+        before = len(fake.requests)
+        for cmd, args in (("set_fan", {"pct": 50}), ("set_light", {"on": True})):
+            error = self.run_cmd(svc, cmd, **args)["error"]
+            self.assertIn("29999", error)
+        self.assertFalse([r for r in fake.requests[before:] if isinstance(r["msg"], dict)
+                          and r["msg"].get("type") in ("fan", "light")])
+
     def test_one_client_printer_stops_retrying(self):
         fake = FakeKobra().start()
         self.addCleanup(fake.stop)

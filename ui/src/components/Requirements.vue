@@ -36,7 +36,7 @@ async function checkAll(): Promise<void> {
 async function allow(c: Check): Promise<void> {
   allowing.value = c.id;
   try {
-    const r = await bridge.request({ type: 'allow_now', what: c.action === 'allow_printer' ? 'printer' : 'spoolman' });
+    const r = await bridge.request({ type: 'allow_now', what: c.action === 'allow_printer' ? 'printer' : 'spoolman' }, 0);   // OrcaSlicer's dialog
     if (r?.allowed) await checkAll();
     else tracker.notify('error', t('check.notAllowed'));
   } catch (e) {

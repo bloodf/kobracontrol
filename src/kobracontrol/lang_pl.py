@@ -428,6 +428,8 @@ TEXT = {
     "the G-code console works only with a printer reached through Rinkhals on your network: Anycubic's LAN mode and Anycubic Cloud take no G-code; nothing was sent": 'konsola G-code działa tylko z drukarką osiąganą przez Rinkhals w twojej sieci: tryb LAN Anycubic i Anycubic Cloud nie przyjmują G-code; nic nie zostało wysłane',
     'the G-code console is off while the printer prints or is paused; nothing was sent': 'konsola G-code jest wyłączona, gdy drukarka drukuje lub jest wstrzymana; nic nie zostało wysłane',
     'the G-code console': 'konsola G-code',
+    'changing the fan speed': 'sterowanie wentylatorem',
+    'switching the light': 'sterowanie oświetleniem',
     "the printer didn't answer in time; the command may still be running": 'drukarka nie odpowiedziała na czas; polecenie może nadal być wykonywane',
     "that is not the address Anycubic's sign-in ended on: sign in at Anycubic, then copy the whole address of the page that can't open (it starts with https://login/?code=) and paste it here": 'to nie jest adres, na którym zakończyło się logowanie w Anycubic: zaloguj się w Anycubic, a potem skopiuj cały adres strony, której nie da się otworzyć (zaczyna się od https://login/?code=), i wklej go tutaj',
     'that address is from an earlier sign-in: sign in at Anycubic again and paste the new address': 'ten adres pochodzi z wcześniejszego logowania: zaloguj się w Anycubic ponownie i wklej nowy adres',
@@ -455,6 +457,7 @@ TEXT = {
     'That token is not right.': 'Ten token jest nieprawidłowy.',
     'Too many wrong tokens: wait a minute, then try again.': 'Zbyt wiele błędnych tokenów: odczekaj minutę i spróbuj ponownie.',
     'No access token yet: create one in Kobra Control > Settings > Web access in OrcaSlicer.': 'Brak tokenu dostępu: utwórz go w Kobra Control > Ustawienia > Dostęp przez przeglądarkę w OrcaSlicer.',
+    'This address is not allowed. Add the name you use under Kobra Control > Settings > Web access > Host names in OrcaSlicer.': 'Ten adres jest niedozwolony. Dodaj używaną nazwę w Kobra Control > Ustawienia > Dostęp przez przeglądarkę > Nazwy hostów w OrcaSlicer.',
     'This is not available in a web browser; use Kobra Control in OrcaSlicer.': 'To nie jest dostępne w przeglądarce; użyj Kobra Control w OrcaSlicer.',
     'no storage folder for the access token': 'brak folderu na token dostępu',
 }

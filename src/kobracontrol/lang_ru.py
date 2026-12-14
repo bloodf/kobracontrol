@@ -429,6 +429,8 @@ TEXT = {
     "the G-code console works only with a printer reached through Rinkhals on your network: Anycubic's LAN mode and Anycubic Cloud take no G-code; nothing was sent": 'консоль G-кода работает только с принтером, доступным через Rinkhals в вашей сети: режим LAN Anycubic и Anycubic Cloud не принимают G-код; ничего не отправлено',
     'the G-code console is off while the printer prints or is paused; nothing was sent': 'консоль G-кода отключена, пока принтер печатает или стоит на паузе; ничего не отправлено',
     'the G-code console': 'консоль G-кода',
+    'changing the fan speed': 'управление вентилятором',
+    'switching the light': 'управление подсветкой',
     "the printer didn't answer in time; the command may still be running": 'принтер не ответил вовремя; команда, возможно, ещё выполняется',
     # Anycubic Cloud sign-in in the browser (cloud.py, guide.py)
     "that is not the address Anycubic's sign-in ended on: sign in at Anycubic, then copy the whole address of the page that can't open (it starts with https://login/?code=) and paste it here": 'это не тот адрес, который открывается после входа в Anycubic: войдите в Anycubic, затем скопируйте полный адрес страницы, которая не открывается (он начинается с https://login/?code=), и вставьте его сюда',
@@ -457,6 +459,7 @@ TEXT = {
     'That token is not right.': 'Неверный токен.',
     'Too many wrong tokens: wait a minute, then try again.': 'Слишком много неверных токенов: подождите минуту и попробуйте снова.',
     'No access token yet: create one in Kobra Control > Settings > Web access in OrcaSlicer.': 'Токена доступа ещё нет: создайте его в Kobra Control > Настройки > Веб-доступ в OrcaSlicer.',
+    'This address is not allowed. Add the name you use under Kobra Control > Settings > Web access > Host names in OrcaSlicer.': 'Этот адрес не разрешён. Добавьте используемое имя в Kobra Control > Настройки > Веб-доступ > Имена хостов в OrcaSlicer.',
     'This is not available in a web browser; use Kobra Control in OrcaSlicer.': 'В браузере это недоступно; используйте Kobra Control в OrcaSlicer.',
     'no storage folder for the access token': 'нет папки хранения для токена доступа',
 }

@@ -19,6 +19,7 @@ import urllib.parse
 import certs
 import diagnostics
 import kobra
+import mqtt
 import profiles
 import rinkhals
 import settings
@@ -371,8 +372,10 @@ class Connection:
         """A one-client printer refused the MQTT login (after /ctrl answered): count it, and after HELD_AFTER in a
         row say that another app holds the printer and stop retrying on a timer. True when the failure was reported."""
         profile = profiles.get(self.state.view().get("mode_id"))
-        if self.http_failed or self.transport or not (profile and profile["single_client"]) or getattr(error, "code", None) == "denied" \
-                or getattr(error, "no_certificate", False):
+        if error is not None and getattr(error, "code", None) not in (4, 5, mqtt.CLOSED):   # a timeout, TLS, ...: not
+            self._refusals = 0   # another app; the count starts again and the timed retries go on (KBR-009)
+            return False
+        if self.http_failed or self.transport or not (profile and profile["single_client"]):
             return False
         self._refusals += 1
         if self._refusals < HELD_AFTER:

@@ -418,6 +418,46 @@ class PrintFlow(Base):
             self.upload(False)
         self.assertEqual(e.exception.status, 503)
 
+    def test_bridge_upload_under_windows_file_locking(self):
+        """KBR-001: Windows can't remove a file another handle holds open. The outlines are read before the bridge
+        removes its temp file, and a removal that fails anyway never turns a stored upload into a 500."""
+        import threading
+        reading = threading.Event()
+        never = threading.Event()
+        real_remove = os.remove
+
+        def objects(source, size):
+            reading.set()
+            never.wait(0.5)   # a slow read of a large plate
+            reading.clear()
+            return {"shapes": {"A": {"center": [5, 5], "polygon": [[0, 0], [10, 0], [10, 10]]}}, "bed": []}
+
+        def remove(path):
+            if reading.is_set() or any(t.name == "kobracontrol-objects" for t in threading.enumerate()):
+                raise PermissionError(32, "The process cannot access the file because it is being used", path)
+            real_remove(path)
+
+        work = tempfile.mkdtemp()
+        server = bridge.Bridge(0, lambda: KEY, lambda path, name, plate, start:
+                               self.svc.bridge_upload(path, name, plate, start, self.TASK), work,
+                               log=lambda m: None).start()
+        self.addCleanup(server.stop)
+
+        def post():
+            conn = http.client.HTTPConnection("127.0.0.1", server.port, timeout=10)
+            conn.request("POST", "/api/files/local", body=orca_body(), headers={
+                "Host": "127.0.0.1:%d" % server.port, "X-Api-Key": KEY,
+                "Content-Type": "multipart/form-data; boundary=%s" % BOUNDARY})
+            resp = conn.getresponse()
+            resp.read()
+            conn.close()
+            return resp.status
+        with mock.patch.object(jobs.gcode_check, "objects", objects), mock.patch.object(bridge.os, "remove", remove):
+            self.assertEqual(post(), 201)
+        self.assertIn("A", self.svc.object_shapes[(self.fake.host, "cube.gcode")]["shapes"])
+        with mock.patch.object(bridge.os, "remove", side_effect=PermissionError(32, "in use")):
+            self.assertEqual(post(), 201)   # cleanup failure is logged, the upload still answers 201
+
 
 if __name__ == "__main__":
     unittest.main()

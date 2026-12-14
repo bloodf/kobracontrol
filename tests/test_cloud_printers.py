@@ -135,6 +135,18 @@ class Guide(unittest.TestCase):
         self.assertTrue(a["use_printer"]({"item": {"id": "192.0.2.10"}})["ok"])
         self.assertEqual((self.store.effective()["host"], self.store.effective()["printers"]), ("192.0.2.10", []))
 
+    def test_lan_chosen_skips_the_sign_in_with_the_cloud_already_on(self):
+        """KBR-010: the account step goes by the connection step's choice, not by the cloud being on from before."""
+        self.account.token = ""
+        self.account.cmd_cloud_open_sign_in = mock.Mock(return_value={"opened": True, "url": "https://login.x/a"})
+        self.store.update({"cloud_enabled": True})
+        a = guide.actions(self.store, account=self.account, on_cloud=lambda: None)
+        a["save_connection"]({"values": {"how": "cloud"}})
+        a["save_connection"]({"values": {"how": "lan"}})   # changed back to LAN
+        self.assertTrue(a["sign_in"]({"values": {"token": ""}})["ok"])
+        self.account.cmd_cloud_open_sign_in.assert_not_called()
+        self.assertFalse(self.account.signed_in)
+
     def test_a_failed_network_search_still_lists_the_cloud_printers(self):
         """Review r4 (Gemini): an OSError from the multicast search failed the step."""
         def search():

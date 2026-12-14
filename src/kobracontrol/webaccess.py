@@ -82,6 +82,12 @@ def allowed(message):
     return message["type"] != "cmd" or message.get("cmd") in COMMANDS
 
 
+def role():
+    """The remote role as the page reads it (boot data): its controls whose messages are not in here are off, so
+    the page and allowed() go by one table."""
+    return {"kinds": sorted(KINDS), "commands": sorted(COMMANDS)}
+
+
 def remote_config(message):
     """A config message for a remote browser: the settings the page shows, saved printers by name, no secrets."""
     cfg = message.get("settings") if isinstance(message.get("settings"), dict) else {}
@@ -91,10 +97,12 @@ def remote_config(message):
                             for p in cfg.get("printers") or () if isinstance(p, dict)]
     cert = message.get("certificate") if isinstance(message.get("certificate"), dict) else {}
     spooler = message.get("spooler") if isinstance(message.get("spooler"), dict) else {}
+    located = message.get("located") if isinstance(message.get("located"), dict) else {}
     return {"type": "config", "settings": settings, "certificate": {"found": bool(cert.get("found"))},
             "spooler": {"installed": bool(spooler.get("installed")), "dismissed": True},
             "version": message.get("version", ""), "limits": message.get("limits") or {}, "located": None,
-            "agent_id": message.get("agent_id", ""), "setup": {}, "remote": True}
+            "agent_id": message.get("agent_id", ""), "setup": {}, "remote": True,
+            "spoolman_set": bool(cfg.get("spoolman_url") or located.get("spoolman_url"))}   # whether, never where
 
 
 def outbound(message):
@@ -160,6 +168,8 @@ class _Channel(pagehost.Channel):
 
     def incoming(self, sid, message):
         message = super().incoming(sid, message)
+        if isinstance(message, dict):   # the plugin leases per page session (plugin.page_name)
+            message = {**message, "page_session": sid}
         if isinstance(message, dict) and isinstance(message.get("id"), str) and message["id"].startswith(pagehost.REPLY_PREFIX):
             message = {**message, "id": REPLY_PREFIX + message["id"][len(pagehost.REPLY_PREFIX):]}
         return message
@@ -337,17 +347,22 @@ h1 { font-size: 1.25rem; margin: 0; } p { margin: 0; font-size: .9rem; } .err { 
 input, button { font: inherit; padding: .5rem .6rem; border-radius: .4rem; }
 button { cursor: pointer; }
 </style></head>
-<body><form method="post" action="/login">
+<body>%(body)s</body></html>"""
+LOGIN_FORM = """<form method="post" action="/login">
 <h1>Kobra Control</h1>
 <p>%(help)s</p>%(error)s
 <label for="token">%(label)s</label>
 <input id="token" name="token" type="password" autocomplete="current-password" required autofocus maxlength="200">
 <button type="submit">%(button)s</button>
-</form></body></html>"""
+</form>"""
+# A browser refused by its Host or Origin (an address that is not allowed, a proxy's own name): where to fix it, never
+# the name it sent.
+REFUSED_BODY = '<form><h1>Kobra Control</h1><p class="err" role="alert">%(refused)s</p></form>'
 LOGIN_TEXT = {"help": lazy("Enter the access token from Kobra Control > Settings > Web access in OrcaSlicer."),
               "label": lazy("Access token"), "button": lazy("Sign in"), "wrong": lazy("That token is not right."),
               "locked": lazy("Too many wrong tokens: wait a minute, then try again."),
-              "none": lazy("No access token yet: create one in Kobra Control > Settings > Web access in OrcaSlicer.")}
+              "none": lazy("No access token yet: create one in Kobra Control > Settings > Web access in OrcaSlicer."),
+              "refused": lazy("This address is not allowed. Add the name you use under Kobra Control > Settings > Web access > Host names in OrcaSlicer.")}
 
 
 def _html(text):
@@ -385,6 +400,8 @@ class _Handler(bridge._Handler):
         self.web.log("kobracontrol: web access refused a request (%s)" % reason)
         if self.command == "POST":
             self._drain()
+        if reason in ("host", "origin", "site") and (self.command == "GET" or self.path.split("?", 1)[0] == "/login"):
+            return self._page(status, REFUSED_BODY, "")   # a browser navigating, or the sign-in form: say where to fix it
         self._send(status, {"error": "refused"})
 
     def _session(self):
@@ -475,9 +492,13 @@ class _Handler(bridge._Handler):
         return "%s=%s; Path=/; HttpOnly; SameSite=Strict; Max-Age=%d" % (COOKIE, value, max_age)
 
     def _login_page(self, status=200, error=""):
+        self._page(status, LOGIN_FORM, error)
+
+    def _page(self, status, form, error):
         text = {k: _html(tr(v)) for k, v in LOGIN_TEXT.items()}
-        body = LOGIN_HTML % {**text, "lang": i18n.language(), "error": '<p class="err" role="alert">%s</p>' % text[error] if error else ""}
-        self._send(status, body.encode("utf-8"), "text/html; charset=utf-8", LOGIN_CSP)
+        body = form % {**text, "error": '<p class="err" role="alert">%s</p>' % text[error] if error else ""}
+        html = LOGIN_HTML % {"lang": i18n.language(), "body": body}
+        self._send(status, html.encode("utf-8"), "text/html; charset=utf-8", LOGIN_CSP)
 
     def _login(self):
         web, ip = self.web, self.client_address[0] if self.client_address else ""

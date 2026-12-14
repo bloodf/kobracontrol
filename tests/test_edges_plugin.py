@@ -695,17 +695,23 @@ class Language(PluginCase):
     def test_host_language_forms(self):
         plugin._host_lang = "de"
         self.assertEqual(plugin._host_language(ui=False), "de")   # a bridge thread never asks the host
-        with mock.patch.object(orca.host, "app_language", lambda: "pl", create=True):
-            self.assertEqual(plugin._host_language(), "pl")
-        with mock.patch.object(orca.host, "app_language", "es", create=True):
-            self.assertEqual(plugin._host_language(), "es")
-        for odd in ("", 42, None):
-            with mock.patch.object(orca.host, "app_language", odd, create=True):
-                self.assertIsNone(plugin._host_language())
-        with mock.patch.object(orca.host, "app_language", _Raises(), create=True):
+        self.assertFalse(hasattr(orca.host, "app_language"))   # ORG-001: no released OrcaSlicer has it
+        with mock.patch.object(orca.host, "app_info", lambda: {"version": "2.5.3", "language": "ru_RU"}):
+            self.assertEqual(plugin._host_language(), "ru_RU")   # OrcaSlicer 2.5's app_info()
+        with mock.patch.object(orca.host, "app_info", _Raises()):   # an older build: app_language, if it has one
+            with mock.patch.object(orca.host, "app_language", lambda: "pl", create=True):
+                self.assertEqual(plugin._host_language(), "pl")
+            with mock.patch.object(orca.host, "app_language", "es", create=True):
+                self.assertEqual(plugin._host_language(), "es")
+            for odd in ("", 42, None):
+                with mock.patch.object(orca.host, "app_language", odd, create=True):
+                    self.assertIsNone(plugin._host_language())
             plugin._host_lang = "pl"
-            self.assertIsNone(plugin._host_language())
+            self.assertIsNone(plugin._host_language())   # neither one
             self.assertEqual(plugin._host_lang, "pl")   # unreadable: the last one stays
+        with mock.patch.object(orca.host, "app_info", lambda: {"version": "2.5.3"}), \
+                mock.patch.object(orca.host, "app_language", "de", create=True):
+            self.assertEqual(plugin._host_language(), "de")   # app_info without a language
 
     def test_unreadable_settings_keep_the_language(self):
         plugin.i18n.set_language("de")
@@ -1755,7 +1761,9 @@ class PageTab(PageCase):
 
     def test_invalid_settings_save_nothing(self):
         self.page.handle({"type": "save_settings", "id": 6, "settings": {"bridge_port": 80, "host": "10.0.0.2"}})
-        self.assertEqual(self.replies(6), [{"type": "reply", "id": 6, "error": "not a valid setting: bridge_port; nothing was saved"}])
+        # KBR-028: the keys as data, so the page names the fields in its language and marks them
+        self.assertEqual(self.replies(6), [{"type": "reply", "id": 6, "error": "not a valid setting: bridge_port; nothing was saved",
+                                            "invalid": ["bridge_port"]}])
         self.assertEqual(plugin.get_store().effective()["host"], "")
         self.page.handle({"type": "save_settings", "id": 7, "settings": None})   # nothing to save is no error
         self.assertEqual(self.replies(7)[0].get("result"), {"saved": True})

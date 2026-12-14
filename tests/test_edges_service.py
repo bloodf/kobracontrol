@@ -32,6 +32,7 @@ import files  # noqa: E402
 import kobra  # noqa: E402
 import locate  # noqa: E402
 import locating  # noqa: E402
+import mqtt  # noqa: E402
 import peers  # noqa: E402
 import printsetup  # noqa: E402
 import service  # noqa: E402
@@ -363,6 +364,35 @@ class ConnectionOpen(unittest.TestCase):
         self.assertTrue(conn.held)
         self.assertIn("takes one app at a time", conn.error)
         self.assertIn("Anycubic Kobra 3", conn.error)
+
+    def test_only_refused_logins_count_toward_held(self):
+        """KBR-009: timeouts and other MQTT failures on a one-client printer keep the timed retries; only a refused
+        login (CONNACK 4/5, closed during the login) counts, and any other failure starts the count again."""
+        k3 = kobra.Credentials(HOST, "u", "p", "dev", "20024", "Anycubic Kobra 3")
+        conn, _ = new_conn(self, fetch=lambda host, port=18910: k3)
+        timeout = kobra.KobraError("MQTT 10.0.0.1:9883: the printer did not answer the MQTT login within 10 s")
+        refused = kobra.KobraError("MQTT 10.0.0.1:9883: the printer refused the MQTT login (code 5)", code=5)
+
+        def attempt(error):
+            class P(FakePrinter):
+                connect_error = error
+            with mock.patch.object(kobra, "Printer", P):
+                return conn._open()
+        for _ in range(connection.HELD_AFTER + 1):
+            attempt(timeout)
+        self.assertFalse(conn.held)
+        self.assertNotIn("takes one app at a time", conn.error)
+        for error in [refused] * (connection.HELD_AFTER - 1) + [timeout] + [refused] * (connection.HELD_AFTER - 1):
+            attempt(error)
+        self.assertFalse(conn.held)   # the timeout in between started the count again
+        attempt(refused)
+        self.assertTrue(conn.held)
+        conn2, _ = new_conn(self, fetch=lambda host, port=18910: k3)
+        closed = kobra.KobraError("MQTT: " + mqtt.tr(mqtt.CLOSED_IN_LOGIN), code=mqtt.CLOSED)
+        with mock.patch.object(kobra, "Printer", type("P", (FakePrinter,), {"connect_error": closed})):
+            for _ in range(connection.HELD_AFTER):
+                conn2._open()
+        self.assertTrue(conn2.held)
 
     def test_successful_open_logs_and_notifies(self):
         conn, logs, ok = self.open_with(FakePrinter)
@@ -890,6 +920,20 @@ class ServiceCommands(unittest.TestCase):
         for names in (None, [], [""], ["a", 3], "a"):
             with self.assertRaises(ValueError):
                 self.call("skip_objects", names=names)
+        self.printer.skip_objects.assert_not_called()
+
+    def test_an_object_named_none_can_be_skipped_and_skipped_ones_are_not_sent_again(self):
+        """KBR-044: None (no name) is dropped before str(); an object really named "None" stays; names already
+        skipped are left out of the request."""
+        self.conn._view = {**ace_view(), "state": "printing", "filename": "a.gcode", "skipped_objects": ["A"]}
+        self.printer.file_details.return_value = {"objects_skip_parts": ["None", None, "", "A", {"name": None}]}
+        self.assertEqual(self.call("objects")["objects"], ["None", "A"])
+        self.printer.skip_objects.return_value = {"state": "done", "code": 200}
+        with mock.patch.object(service.kobra, "check_reply"):
+            self.call("skip_objects", names=["None", "A"])
+            self.printer.skip_objects.assert_called_once_with(["None"])
+            self.printer.skip_objects.reset_mock()
+            self.assertEqual(self.call("skip_objects", names=["A"]), {"confirmed": True})
         self.printer.skip_objects.assert_not_called()
 
     def test_slot_edits_check_slot_material_and_colour(self):

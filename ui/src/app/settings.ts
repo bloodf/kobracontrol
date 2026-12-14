@@ -3,7 +3,8 @@ import * as bridge from '../core/bridge';
 import { message } from '../core/tracker';
 import { keepEdits } from '../core/logic';
 import { hostList } from '../core/remote';
-import { t, onLangPref } from '../core/i18n';
+import { t, fmt, onLangPref } from '../core/i18n';
+import type { MessageKey } from '../core/messages';
 import { hello, onConfig, s, tracker } from './store';
 import type { Config } from './types';
 
@@ -16,8 +17,21 @@ export const form = reactive({ host: '', name: DEFAULT_NAME, ffmpeg: '', cameraU
   spoolman: '', spoolmanAuto: true, usage: true, tagField: '', printDialog: true, rememberOptions: true,
   bridge: false, bridgePort: 8765, cloud: false, web: false, webBind: '127.0.0.1', webPort: 8780, webHosts: '' });
 export const saving = ref(false);
+/** The fields by their plugin names, as the page labels them (the save bar, a refused save). */
+const FIELD: Record<string, MessageKey> = { host: 'conn.host', printer_name: 'conn.name', ffmpeg_path: 'camset.ffmpeg', camera_url: 'camset.url', spoolman_url: 'conn.sm',
+  spoolman_tag_field: 'sm.tagField', bridge_port: 'bridge.port', web_bind: 'web.bind', web_port: 'web.port', web_hosts: 'web.hosts' };
+export const fieldName = (key: string): string => (FIELD[key] ? t(FIELD[key]) : key);
+/** The settings the plugin refused in the last save (its reply's `invalid`): their fields are marked until a save goes through. */
+export const invalid = ref<string[]>([]);
+export const bad = (key: string): boolean => invalid.value.includes(key);
+/** A refused save in words: the fields by their labels when the plugin named them, else its own text. */
+function notSaved(e: unknown): string {
+  invalid.value = e instanceof bridge.ReplyError ? e.invalid : [];
+  return t('settings.notSaved', { error: invalid.value.length ? t('settings.invalid', { fields: fmt.list(invalid.value.map(fieldName)) }) : message(e) });
+}
 /** A Spoolman address is set here or comes from Spooler: linking spools to slots needs one. */
-export const spoolmanSet = computed(() => !!(config.value?.settings.spoolman_url || s.located?.spoolman_url));
+// Over web access the address stays in OrcaSlicer: the config says only whether one is set (webaccess.remote_config).
+export const spoolmanSet = computed(() => !!(config.value?.settings.spoolman_url || s.located?.spoolman_url || config.value?.spoolman_set));
 let cameraApplied = false;
 
 type Form = typeof form;
@@ -68,7 +82,7 @@ async function saveSwitches(): Promise<void> {
     await bridge.request({ type: 'save_settings', settings: Object.fromEntries(keys.map(k => [k, now[k]])) });
     if (keys.includes('cloud_enabled')) void hello();   // the printer is reached another way now
   } catch (e) {
-    tracker.notify('error', t('settings.notSaved', { error: message(e) }));
+    tracker.notify('error', notSaved(e));
     const back = fromSettings((config.value ?? c).settings);
     Object.assign(form, Object.fromEntries((Object.keys(SWITCHES) as (keyof Form)[]).map(k => [k, back[k]])));
   } finally {
@@ -93,11 +107,12 @@ export async function save(): Promise<void> {
     // only what differs from what is saved: an untouched field never overwrites the printer in use (review r4)
     const now = toSettings(form), keys = differing();
     const r = await bridge.request({ type: 'save_settings', settings: Object.fromEntries(keys.map(k => [k, now[k]])) });
+    invalid.value = [];
     if (r?.connect_error) tracker.notify('error', t('settings.savedBut', { error: r.connect_error }));
     else tracker.notify('success', t('ok.settings'));
     void hello();
   } catch (e) {
-    tracker.notify('error', t('settings.notSaved', { error: message(e) }));
+    tracker.notify('error', notSaved(e));
   } finally {
     saving.value = false;
     void saveSwitches();   // a switch flipped while the typed fields were being saved

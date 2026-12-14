@@ -1359,6 +1359,22 @@ class CameraPlayer(Base):
         wait(lambda: "start" in self.svc.camera.calls)
         self.assertFalse([m for m in self.published if m.get("type") in ("camera_error", "video")])
 
+    def test_a_custom_stream_the_relay_refused_is_not_tried_again(self):
+        """KBR-015: a stream URL set in Settings that is not FLV stays with ffmpeg for the session, also after the
+        camera is turned off and on; another URL is tried with the relay again."""
+        custom = "http://192.0.2.5:8080/stream"
+        self.svc.target.camera_url = custom
+        self.use("http://127.0.0.1:18088/live/t", True)
+        self.assertEqual(self.svc._camera_url(), custom)
+        self.svc._on_relay_error("unsupported", "not an FLV stream")
+        with mock.patch.object(service.time, "monotonic", return_value=time.monotonic() + 100000):
+            self.assertTrue(self.svc._refused(custom))
+        self.svc.touch(camera=False)
+        self.svc.touch(camera=True, mse=True)
+        self.assertTrue(self.svc._refused(custom))
+        self.svc.target.camera_url = "http://192.0.2.5:8080/other.flv"
+        self.assertFalse(self.svc._refused(self.svc._camera_url()))
+
     def test_no_stream_yet_is_said_by_the_relay_not_as_missing_ffmpeg(self):
         self.svc._camera_url = lambda: ""   # the printer has not announced one
         self.svc.touch(camera=True, mse=True)
@@ -2065,6 +2081,7 @@ class ForeignFileDetails(Base):
 
 class RemoteName(unittest.TestCase):
     def test_suffixes(self):   # PrintJob appends ".gcode.3mf" to the project name for LAN prints
+        self.assertEqual(jobs.remote_name("a" * 119 + " b"), "a" * 119 + ".gcode")   # KBR-041: cut, then strip
         for name, want in (("cube.gcode.3mf", "cube.gcode"), ("cube.3mf", "cube.gcode"), ("cube.GCODE", "cube.gcode"),
                            ("cube", "cube.gcode"), ("", "kobracontrol.gcode")):
             self.assertEqual(jobs.remote_name(name), want, name)
