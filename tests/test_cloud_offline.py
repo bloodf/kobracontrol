@@ -455,16 +455,20 @@ class ReviewR4Cloud(unittest.TestCase):
         self.account.control(52074, "pause")   # the job is found, so pause reaches it
         self.assertEqual(self.api.calls[-1]["body"]["project_id"], 8)
 
-    def test_a_print_from_the_printers_own_files_keeps_the_ace_and_asks_once(self):
-        # busy with no account job (a print started on the printer): ACE orders still go, prints are refused, and the
-        # printing jobs are not asked again on every poll
+    def test_a_print_from_the_printers_own_files_blocks_feed_and_asks_once(self):
+        # No account job does not mean idle. Keep the backoff for printer-local jobs.
         self.api.printers[0]["is_printing"] = cloud.BUSY
         self.api.answers["/work/project/getProjects?page=1&limit=%d&print_status=1" % cloud.PROJECTS] = {"code": 1, "data": []}
-        self.assertTrue(self.account.order(52074, cloud.FEED_ORDER, {}))
+        with self.assertRaises(cloud.CloudError):
+            self.account.order(52074, cloud.FEED_ORDER, {})
         with self.assertRaises(cloud.CloudError):
             self.account.start_print(52074, 1)
         self.account.active_project(52074, self.account._fresh(52074))
         self.assertEqual(sum("print_status=" in p for p in self.api.paths()), 1)
+        self.assertNotIn("/work/operation/sendOrder", self.api.paths())
+        self.api.printers[0]["is_printing"] = 1
+        self.assertTrue(self.account.order(52074, cloud.FEED_ORDER, {}))
+        self.assertEqual(self.api.calls[-1]["body"]["order_id"], cloud.FEED_ORDER)
 
     def test_an_idle_printer_asks_nothing_more(self):
         self.account.active_project(52074, self.account._fresh(52074))

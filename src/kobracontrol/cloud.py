@@ -47,6 +47,7 @@ import threading
 import time
 import urllib.parse
 import uuid
+from collections import Counter
 
 import certs
 import cloudlink
@@ -114,6 +115,7 @@ PRINTING = 1                    # ... the only one pause and resume apply to; pa
 BUSY = 2
 MISS_AGAIN = 300.0              # s before a busy printer's job that was not found is looked for again
 ORDERS = {"print": 1, "pause": 2, "resume": 3, "stop": 4}
+SEND_ORDER = "/work/operation/sendOrder"
 # ACE orders (hass-anycubic_cloud const/enums.py AnycubicOrderID)
 DRY_ORDER, FEED_ORDER, SLOT_ORDER, AUTO_FEED_ORDER = 1207, 1208, 1211, 1212
 # hass-anycubic_cloud const/enums.py AnycubicOrderID: PRINT_SETTINGS, SET_LIGHT_STATUS
@@ -144,6 +146,7 @@ OTHER_SIGN_IN = lazy("that address is from an earlier sign-in: sign in at Anycub
 CODE_REFUSED = lazy("Anycubic did not take this sign-in (%s): it lasts 5 minutes and works once; sign in at Anycubic again")
 NOT_SIGNED_IN = lazy("not signed in to Anycubic Cloud: sign in under Settings > Anycubic Cloud")
 NOT_ON_CLOUD = lazy("this is not available over Anycubic Cloud; nothing was sent")
+FILE_CHANGED = lazy("The file changed. Select it again and check the details.")
 OFFLINE = lazy("%s is offline on Anycubic Cloud")
 NOT_ON_ACCOUNT = lazy("printer %s is not on this Anycubic account any more")
 IS_BUSY = lazy("%s is already printing; nothing was sent")
@@ -472,11 +475,18 @@ def https(method, host, path, headers, body=None, timeout=30, size=None, progres
         conn.close()
 
 
-def _int(v):
+def _int(v, *, exact=False):
     try:
-        return int(v)
-    except (TypeError, ValueError):
+        number = int(v)
+    except (TypeError, ValueError, OverflowError):
         return None
+    # IDs and refusal codes may be decimal strings. Never round a different number or accept a boolean.
+    return number if not exact or str(number) == str(v) else None
+
+
+def _positive_int(value):
+    number = _int(value, exact=True)
+    return number if number is not None and number > 0 else None
 
 
 def _obj(v):
@@ -500,7 +510,7 @@ class Account:
         self._gen = 0   # a sign-in or sign-out: a renewal begun before it changes nothing
         self._stamp = self.store.stamp()
         self._data = self.store.load()
-        self._identity = object()   # shared by a sign-in's workbench renewals, never the next account
+        self._identity = uuid.uuid4()   # shared by a sign-in's workbench renewals, never the next account
         self._expired = False
         # the token a broker refusal renewed to (CloudConnection._refused): refused as well, renewing again won't help
         self.broker_renewed = None
@@ -518,7 +528,7 @@ class Account:
         if data != self._data:
             if data.get("access_token") != self._data.get("access_token"):
                 self._renewals = ()
-                self._identity = object()
+                self._identity = uuid.uuid4()
             self._gen += 1
             self._data = data
             self._missed.clear()
@@ -657,7 +667,7 @@ class Account:
             saved = {"access_token": token, "token": data["token"], "email": str(email), "pc_id": pc_id}
             self.store.save(saved)
             if token != self._data.get("access_token"):
-                self._identity = object()
+                self._identity = uuid.uuid4()
             self._data, self._stamp = saved, self.store.stamp()
             self._missed.clear()
             self._expired = False
@@ -675,7 +685,7 @@ class Account:
             self.store.clear()
             self._gen += 1
             self._data, self._stamp = {}, None
-            self._identity = object()
+            self._identity = uuid.uuid4()
             self._missed.clear()
             self._renewals = ()
             self.broker_renewed = None
@@ -712,13 +722,17 @@ class Account:
             return False
 
     # API
-    def call(self, method, path, body=None, signed_in=True, timeout=30, *, owner=None):
+    def call(self, method, path, body=None, signed_in=True, timeout=30, *, owner=None, before_send=None):
         """A signed API call -> its JSON answer; CloudError unless code is 1. A session the cloud refused as rotated
         (INVALID_TOKEN: the account signed in elsewhere) is renewed from the stored sign-in once, and the call made
-        again; when that fails too, `expired` is set and the error raised."""
+        again; when that fails too, `expired` is set and the error raised. before_send(attempt) checks the operation
+        before each signed attempt, including after a renewal. A failed check is never a refusal of the order."""
         original = self.identity if signed_in and owner is None else owner
         for attempt in range(2):
             session = self._session(original) if signed_in else {}
+            if before_send is not None:
+                before_send(attempt)
+                session = self._session(original)   # the checks themselves can renew or observe another sign-in
             try:
                 answer = self._call(method, path, body, session.get("token", ""), timeout)
             except CloudError as e:
@@ -763,7 +777,7 @@ class Account:
             raise CloudError(tr("Anycubic Cloud answered HTTP %d without JSON") % status, code="unreachable")
         if status in (408, 429) or status >= 500:
             raise CloudError(tr("Anycubic Cloud not reachable (%s)") % ("HTTP %d" % status), code="unreachable")
-        if answer.get("code") != 1:
+        if type(answer.get("code")) is not int or answer["code"] != 1:
             # A refusal can echo the query or login body. Neither that payload nor our token belongs in an error.
             message = str(answer.get("msg") or "")
             auth_code = OAUTH_CODE.search(path)
@@ -771,9 +785,10 @@ class Account:
                 if secret:
                     message = message.replace(secret, "[hidden]")
             message = diagnostics.mask(message)[:500]
-            code = _int(answer.get("code"))
+            code = _int(answer.get("code"), exact=True)
             error = CloudError(tr("Anycubic Cloud refused it (code %s): %s") % (code, message), code=code)
             error.answer = {"code": code, "msg": message}
+            error.order_refused = path == SEND_ORDER and code not in (None, 1, INVALID_TOKEN)
             raise error
         return answer
 
@@ -820,27 +835,35 @@ class Account:
                 self._missed[str(pid)] = self.clock() + MISS_AGAIN
         return project
 
-    def upload(self, name, source, size, progress=None, cancelled=None, keep=False):
+    def upload(self, name, source, size, progress=None, cancelled=None, keep=False, *, owner=None):
         """The G-code into the account's cloud storage, unchanged -> its file id. Lock, PUT to the presigned URL,
         claim, then always unlock (deleting the stored object when nothing was claimed). A file printed right away is
         temporary: it does not fill the user's cloud storage (OrcaCubic's is_temp_file). keep: stored to print later
         (Send, Upload only), so it is a normal file that the storage list (Files) shows."""
-        owner = self.identity
+        def check(_attempt=0):
+            if cancelled and cancelled():
+                raise kobra.Cancelled(tr("upload cancelled"))
+
+        owner = self.identity if owner is None else owner
         lock = _obj(self.call("POST", "/v2/cloud_storage/lockStorageSpace",
-                              {"size": int(size), "name": name, "is_temp_file": 0 if keep else 1}, owner=owner).get("data"))
-        url = lock.get("preSignUrl") or lock.get("url")
-        if not lock.get("id") or not isinstance(url, str) or not url.startswith("https://"):
+                              {"size": int(size), "name": name, "is_temp_file": 0 if keep else 1},
+                              owner=owner, before_send=check).get("data"))
+        if not lock.get("id"):
             raise CloudError(tr("Anycubic Cloud gave no upload address"))
         file_id = None
         try:
-            parts = urllib.parse.urlsplit(url)
+            url = lock.get("preSignUrl") or lock.get("url")
+            if not isinstance(url, str) or not url.startswith("https://"):
+                raise CloudError(tr("Anycubic Cloud gave no upload address"))
             try:
+                parts = urllib.parse.urlsplit(url)
                 port = parts.port
             except ValueError:
-                port = -1
+                raise CloudError(tr("Anycubic Cloud gave no upload address")) from None
             if parts.hostname not in UPLOAD_HOSTS or port not in (None, 443):   # only Anycubic's storage takes the G-code
                 raise CloudError(tr("Anycubic Cloud gave no upload address"))
             self._session(owner)
+            check()
             opened = open(source, "rb") if isinstance(source, str) else None
             try:
                 status, raw = self.http("PUT", parts.hostname, parts.path + ("?" + parts.query if parts.query else ""),
@@ -851,8 +874,9 @@ class Account:
                     opened.close()
             if status not in (200, 201):
                 raise CloudError(tr("the cloud storage refused the upload (HTTP %d)") % status)
-            file_id = _int(_obj(self.call("POST", "/v2/profile/newUploadFile",
-                                          {"user_lock_space_id": lock["id"]}, owner=owner).get("data")).get("id"))
+            claim = self.call("POST", "/v2/profile/newUploadFile", {"user_lock_space_id": lock["id"]},
+                              owner=owner, before_send=check)
+            file_id = _positive_int(_obj(claim.get("data")).get("id"))
             if not file_id:
                 raise CloudError(tr("Anycubic Cloud returned no file id for the upload"))
         finally:
@@ -872,74 +896,109 @@ class Account:
             raise CloudError(tr(OFFLINE) % (entry.get("name") or pid), code="offline")
         return entry
 
-    def files(self):
+    def files(self, *, owner=None):
         """The account's G-code files in Anycubic Cloud storage (POST /work/index/files, hass-anycubic_cloud's
         get_user_cloud_files), newest first: [{"id", "filename", "size", "timestamp"}]."""
-        data = self.call("POST", "/work/index/files", {"page": 1, "limit": CLOUD_FILES}).get("data")
+        data = self.call("POST", "/work/index/files", {"page": 1, "limit": CLOUD_FILES}, owner=owner).get("data")
+        if not isinstance(data, list):
+            raise CloudError(tr(FILE_CHANGED))   # not an empty list, particularly after a delete
         out = []
-        for f in data if isinstance(data, list) else []:
+        for f in data:
             name = f.get("old_filename") or f.get("filename") if isinstance(f, dict) else None
-            fid = _int(f.get("id")) if isinstance(f, dict) else None
-            if isinstance(name, str) and name.lower().endswith(".gcode") and fid:
+            if not isinstance(name, str):
+                raise CloudError(tr(FILE_CHANGED))
+            if name.lower().endswith(".gcode"):
+                fid = _positive_int(f.get("id"))
+                if not fid:
+                    raise CloudError(tr(FILE_CHANGED))
                 out.append({"id": fid, "filename": name, "size": _int(f.get("size")) or 0,
                             "timestamp": _int(f.get("time")) or _int(f.get("create_time")) or 0})
         return sorted(out, key=lambda f: -f["timestamp"])
 
-    def delete_files(self, ids):
+    def delete_files(self, ids, *, owner=None, before_send=None):
         """Delete files from the account's cloud storage (POST /work/index/delFiles)."""
-        return self.call("POST", "/work/index/delFiles", {"idArr": [int(i) for i in ids]})
+        return self.call("POST", "/work/index/delFiles", {"idArr": [int(i) for i in ids]},
+                         owner=owner, before_send=before_send)
 
-    def start_print(self, pid, file_id, ams=None, data=None, task=None):
+    def _dispatch(self, owner, pid, order_id, data, check_job, *, name_job=False, ams_info=None, guard=None):
+        """With the order lock held, repeat the operation's checks even on a refused token. A retry belongs
+        to the original job (or idle printer), including orders whose wire format always uses project_id 0."""
+        body = {"order_id": order_id, "printer_id": int(pid), "project_id": 0,
+                "data": data, "ams_info": ams_info, "settings": None}
+        job = None
+
+        def prepare(attempt):
+            nonlocal job
+            # Even a status read may renew. Never combine an old idle reading with a new session's job list.
+            for reread in range(2):
+                if guard:
+                    guard()
+                token = self._session(owner)["token"]
+                current = check_job(self._fresh(pid))
+                if (attempt or reread) and current != job:
+                    raise CloudError(tr(kobra.JOB_CHANGED))
+                job = current
+                if self._session(owner)["token"] == token:
+                    break
+            else:
+                raise CloudError(tr(kobra.JOB_CHANGED))
+            if name_job:
+                body["project_id"] = job
+            if guard:
+                guard()   # cancellation or a new selection during the status requests
+
+        return self.call("POST", SEND_ORDER, body, owner=owner, before_send=prepare)
+
+    def start_print(self, pid, file_id, ams=None, data=None, task=None, *, owner=None, guard=None):
         """Order 1 for an uploaded file, after a fresh look: the printer is online and runs no job (one that started
         while the file uploaded is never interrupted). Only "No file found" is retried. ams: the print/start
         ams_settings ({"use_ams", "ams_box_mapping"}): the cloud order takes the same entries as `ams_info`
         (hass-anycubic_cloud AnycubicProjectCtrlOrderRequest); none for a printer without an ACE. data: the order's
         data instead of the cloud file's (a file on the printer: local_print_data). task: the print window's options as
         the LAN print/start's task_settings (kobra.print_file_payload): see task_settings()."""
-        owner = self.identity
+        def require_idle(entry):
+            if busy(entry) or self.active_project(pid, entry) is not None:
+                raise CloudError(tr(IS_BUSY) % (entry.get("name") or pid))
+
+        owner = self.identity if owner is None else owner
         with self._order:
             mapping = list((ams or {}).get("ams_box_mapping") or [])
             ams_info = {"use_ams": True, "ams_box_mapping": mapping} if mapping and (ams or {}).get("use_ams") else None
-            body = {"order_id": ORDERS["print"], "printer_id": int(pid), "project_id": 0, "ams_info": ams_info, "settings": None,
-                    "data": {"filetype": 0, "file_key": "", "file_name": "", "file_id": int(file_id), "hollow_param": None,
-                             "task_settings": task_settings(task), "is_delete_file": 0, "matrix": "",
-                             "project_type": 1, "punching_param": None, "slice_param": None, "slice_size": None,
-                             "template_id": 0}}
-            if data is not None:
-                body["data"] = data
+            if data is None:
+                data = {"filetype": 0, "file_key": "", "file_name": "", "file_id": int(file_id), "hollow_param": None,
+                        "task_settings": task_settings(task), "is_delete_file": 0, "matrix": "",
+                        "project_type": 1, "punching_param": None, "slice_param": None, "slice_size": None,
+                        "template_id": 0}
             attempt = 0
             while True:
                 # A refused order can be retried only while the selected printer is still idle.
-                entry = self._fresh(pid)
-                if busy(entry) or self.active_project(pid, entry) is not None:
-                    raise CloudError(tr(IS_BUSY) % (entry.get("name") or pid))
                 try:
-                    return self.call("POST", "/work/operation/sendOrder", body, owner=owner)
+                    return self._dispatch(owner, pid, ORDERS["print"], data, require_idle, ams_info=ams_info, guard=guard)
                 except CloudError as e:
-                    sent = _obj(body["data"].get("task_settings"))
+                    if not getattr(e, "order_refused", False):
+                        raise
+                    sent = _obj(data.get("task_settings"))
                     extra = sorted(set(sent) - VERIFIED_TASK)
                     # only an answer that refused the order (never a timeout: the order may have gone through) sends
                     # it again, as the verified order without the unverified options (task_settings())
-                    refused = getattr(e, "answer", None) is not None and e.code != INVALID_TOKEN
-                    if extra and refused and "No file found" not in str(e):
+                    if extra and "No file found" not in e.answer["msg"]:
                         self.log("kobracontrol: Anycubic Cloud refused the print with %s (%s); sending it without them"
                                  % (", ".join(extra), e))
-                        body = {**body, "data": {**body["data"], "task_settings": {k: sent[k] for k in VERIFIED_TASK}}}
+                        data = {**data, "task_settings": {k: sent[k] for k in VERIFIED_TASK}}
                         continue
                     attempt += 1
-                    if "No file found" not in str(e) or attempt == NO_FILE_TRIES:
+                    if "No file found" not in e.answer["msg"] or attempt == NO_FILE_TRIES:
                         raise
                 self.sleep(NO_FILE_WAIT)
 
-    def control(self, pid, action, taskid=None):
+    def control(self, pid, action, taskid=None, *, owner=None):
         """Pause, resume or stop (orders 2, 3, 4) the printer's active job, re-read right before sending: a job that
         already ended, or one in the other state, is never ordered about. One order at a time."""
-        owner = self.identity
-        with self._order:
-            entry = self._fresh(pid)
+        def require_job(entry):
             name = entry.get("name") or pid
             project = self.active_project(pid, entry)
-            if project is None or _int(project.get("id")) is None:
+            job = _positive_int(project.get("id")) if project else None
+            if not job:
                 raise CloudError(tr(NO_JOB) % name)
             if taskid is not None and str(project["id"]) != str(taskid):
                 raise CloudError(tr(kobra.JOB_CHANGED))
@@ -948,37 +1007,48 @@ class Account:
             if action == "pause" and (paused or not printing) or action == "resume" and not (paused and printing):
                 raise CloudError(tr("%s is not possible now: the job on %s is %s; nothing was sent")
                                  % (tr(VERB[action]), name, tr("paused") if paused else tr("printing")))
-            return self.call("POST", "/work/operation/sendOrder", {"order_id": ORDERS[action], "printer_id": int(pid),
-                              "project_id": _int(project["id"]), "data": None, "ams_info": None, "settings": None}, owner=owner)
+            return job
 
-    def order(self, pid, order_id, data, during_job=False, idle=False):
+        owner = self.identity if owner is None else owner
+        with self._order:
+            return self._dispatch(owner, pid, ORDERS[action], None, require_job, name_job=True)
+
+    def order(self, pid, order_id, data, during_job=False, idle=False, *, owner=None, guard=None):
         """An order without a job (the ACE's), after a fresh look: the printer is on the account and online and, unless
         during_job (drying), runs no job or a paused one (the view can be REST_EVERY seconds old); idle: no job at
         all, paused included (a file delete must not take the paused job's file). One order at a time; project_id 0
         as hass-anycubic_cloud sends these. -> True."""
-        owner = self.identity
-        with self._order:
-            entry = self._fresh(pid)
-            project = None if during_job else self.active_project(pid, entry)
-            if project is not None and (idle or not _int(project.get("pause"))):
+        def check_job(entry):
+            if during_job:   # read-only list operations and stopping a dryer
+                return
+            project = self.active_project(pid, entry)
+            if project is None and not busy(entry):
+                return
+            job = _positive_int(project.get("id")) if project else None
+            if idle or not job or _int(project.get("print_status")) != PRINTING or not _positive_int(project.get("pause")):
                 raise CloudError(tr(IS_BUSY) % (entry.get("name") or pid))
-            self.call("POST", "/work/operation/sendOrder", {"order_id": order_id, "printer_id": int(pid), "project_id": 0,
-                      "data": data, "ams_info": None, "settings": None}, owner=owner)
+            return job
+
+        owner = self.identity if owner is None else owner
+        with self._order:
+            self._dispatch(owner, pid, order_id, data, check_job, guard=guard)
         return True
 
-    def job_order(self, pid, order_id, data, need_job=True):
+    def job_order(self, pid, order_id, data, need_job=True, *, owner=None):
         """An order that names the printer's job, re-read right before (the view can be REST_EVERY seconds old):
         print settings (order 6, hass-anycubic_cloud _send_order_change_print_settings) need a running or paused one;
         the light (1233) names it when there is one, else project 0 (hass sends the printer's latest project). One
         order at a time. -> True."""
-        owner = self.identity
-        with self._order:
-            project = self.active_project(pid, self._fresh(pid))
-            job = _int(project.get("id")) if project else None
-            if need_job and job is None:
+        def check_job(entry):
+            project = self.active_project(pid, entry)
+            job = _positive_int(project.get("id")) if project else None
+            if (need_job or project is not None) and job is None:
                 raise CloudError(tr(ONLY_PRINTING))
-            self.call("POST", "/work/operation/sendOrder", {"order_id": order_id, "printer_id": int(pid), "project_id": job or 0,
-                      "data": data, "ams_info": None, "settings": None}, owner=owner)
+            return job or 0
+
+        owner = self.identity if owner is None else owner
+        with self._order:
+            self._dispatch(owner, pid, order_id, data, check_job, name_job=True)
         return True
 
     def mqtt_login(self):
@@ -1077,9 +1147,29 @@ def info_report(entry, project):
     return {"type": "info", "action": "report", "state": "done", "code": 200, "data": data}
 
 
+@dataclasses.dataclass(frozen=True)
+class CloudFile:
+    """Internal reference. A filename lookup is never enough to identify a confirmed cloud print."""
+    owner: uuid.UUID = dataclasses.field(repr=False)
+    printer_id: str
+    name: str
+    file_id: int
+    size: int
+    timestamp: int = 0
+    uploaded_at: float | None = None   # only temporary uploads expire locally
+
+    @property
+    def revision(self):
+        """Opaque to the page and stable across workbench renewals and MQTT reconnects."""
+        key = json.dumps([self.printer_id, self.name, self.file_id, self.size, self.timestamp]).encode()
+        return hashlib.blake2s(key, key=self.owner.bytes, digest_size=16).hexdigest()
+
+
 class CloudPrinter:
     """The kobra.Printer surface over the cloud. Status arrives on the account's MQTT session (`inner`, read only:
     nothing is published on it); every command is a REST order. Anything else raises NOT_ON_CLOUD."""
+
+    _files_lock = threading.Lock()   # only the shared maps, never network I/O
 
     def __init__(self, conn, inner):
         # filename -> cloud file id, kept by the connection: a reconnect makes a new CloudPrinter between an upload and
@@ -1088,7 +1178,7 @@ class CloudPrinter:
         files, uploads = getattr(conn, "cloud_files", None), getattr(conn, "cloud_uploads", None)
         self.conn, self.inner, self._files = conn, inner, files if isinstance(files, dict) else {}
         self._uploads = uploads if isinstance(uploads, dict) else {}
-        self._owner = getattr(conn.account, "identity", None)
+        self._owner = conn._owner if isinstance(conn, CloudConnection) else conn.account.identity
         self._app_topic = False
 
     @property
@@ -1112,27 +1202,28 @@ class CloudPrinter:
         self.conn.poll_now()
 
     def upload(self, filename, source, upload_url, size=None, progress=None, cancelled=None, keep=False):
-        file_id = self._account.upload(filename, source, size, progress, cancelled, keep)
-        if keep:   # stored: listed in Files under that name, never a pending print's temporary file
-            self._uploads.pop(filename, None)
-            self._files[filename] = file_id
-        else:
-            self._uploads[filename] = (file_id, time.monotonic())
-        return {"state": "done", "code": 200}
+        file_id = self._account.upload(filename, source, size, progress, cancelled, keep, owner=self._owner)
+        ref = CloudFile(self._owner, self.conn.printer_id, filename, file_id, size,
+                        uploaded_at=None if keep else time.monotonic())
+        with self._files_lock:
+            if keep:   # stored: listed in Files under that name, never a pending print's temporary file
+                self._uploads.pop(filename, None)
+                self._files[filename] = file_id
+            else:
+                self._uploads[filename] = ref
+        return {"state": "done", "code": 200, "cloud_file": ref}
 
-    def _upload(self, filename):
-        """The id of `filename` sent in this session and not printed yet, None when there is none or it is older than
-        UPLOAD_TTL (a pending print waits less; a file stored since under that name is the newer one then)."""
-        file_id, at = self._uploads.get(filename) or (None, 0.0)
-        if file_id and time.monotonic() - at > UPLOAD_TTL:
-            self._uploads.pop(filename, None)
-            return None
-        return file_id
-
-    def uploaded(self, filename):
+    def uploaded(self, filename, ref=None):
         """Sent to the cloud in this session and not printed yet: what a pending print starts (temporary uploads are
         not in the storage list, so the bridge can't check it there)."""
-        return self._upload(filename) is not None
+        with self._files_lock:
+            current = self._uploads.get(filename)
+            if current is None or (ref is not None and current is not ref):
+                return False
+            if time.monotonic() - current.uploaded_at > UPLOAD_TTL:
+                self._uploads.pop(filename, None)
+                return False
+            return current.owner is self._owner and current.printer_id == self.conn.printer_id
 
     # The Files tab over the cloud: the account's cloud storage ("cloud"), the printer's own ("printer") and its USB
     # stick ("usb"). Those two are REST orders whose answer comes on the account's MQTT; nothing is published there.
@@ -1146,60 +1237,111 @@ class CloudPrinter:
             if creds is not None:
                 self.inner.subscribe(APP_TOPIC % (creds.mode_id, creds.device_id))
         reply = self.inner.expect("file", lambda r: r.get("action") == action, FILE_LIST_WAIT,
-                                  lambda: self._account.order(self.conn.printer_id, order, {}, during_job=True))
+                                  lambda: self._account.order(self.conn.printer_id, order, {}, during_job=True,
+                                                              owner=self._owner))
         reply = kobra.check_reply(reply, tr("the file list"))
         return kobra._file_records(_obj(reply.get("data")).get("records"))
+
+    def _listed(self, f):
+        ref = CloudFile(self._owner, self.conn.printer_id, f["filename"], f["id"], f["size"], f["timestamp"])
+        return {"filename": ref.name, "size": f["size"], "timestamp": f["timestamp"], "cloud_file": ref}
+
+    def unique_files(self, names):
+        """Resolve a whole selection against one fresh snapshot, refusing duplicate names or shared IDs."""
+        files = self._account.files(owner=self._owner)
+        counts = Counter(f["id"] for f in files)
+        wanted = set(names)
+        found = {}
+        for f in files:
+            name = f["filename"]
+            if name in wanted:
+                if name in found or counts[f["id"]] != 1:
+                    raise CloudError(tr(FILE_CHANGED))
+                found[name] = self._listed(f)
+        if found.keys() != wanted:
+            raise CloudError(tr(FILE_CHANGED))
+        return found
+
+    def file_reference(self, name):
+        """OrcaSlicer's native file manager supplies only a name. Do not guess between namesakes."""
+        return self.unique_files([name])[name]["cloud_file"]
 
     def list_files(self, timeout=15, place="cloud"):
         if place in PLACES:
             return self._printer_list(place)
         newest = {}
-        for f in self._account.files():   # newest first; a name used twice is the newest file only, the one
-            newest.setdefault(f["filename"], f)   # Print and Delete act on (the page tells rows apart by name)
-        self._files.update({name: f["id"] for name, f in newest.items()})   # never empty meanwhile (a print may read it)
-        for name in set(self._files) - set(newest):
-            self._files.pop(name, None)
-        return [{k: f[k] for k in ("filename", "size", "timestamp")} for f in newest.values()]
+        for f in self._account.files(owner=self._owner):   # the page tells rows apart by name
+            newest.setdefault(f["filename"], f)   # only the newest is offered for print; delete requires a unique name
+        with self._files_lock:
+            self._files.clear()
+            self._files.update({name: f["id"] for name, f in newest.items()})
+        return [self._listed(f) for f in newest.values()]
 
     def file_details(self, filename, timeout=8):
         return {}   # no slicing details or thumbnail over the cloud: the print uses the loaded slots in order
 
-    def delete_files(self, filenames, timeout=8, place="cloud"):
+    def delete_files(self, filenames, timeout=8, place="cloud", *, cloud_refs=None, guard=None):
+        account = self._account
         if place in PLACES:   # one order per file, data as hass-anycubic_cloud _send_order_delete_local_file
             for name in filenames:
-                self._account.order(self.conn.printer_id, PLACES[place][2], {"filename": name, "filetype": -1, "path": "/"},
-                                        idle=True)
+                account.order(self.conn.printer_id, PLACES[place][2], {"filename": name, "filetype": -1, "path": "/"},
+                              idle=True, owner=self._owner, guard=guard)
             return {"state": "done", "code": 200}
-        ids = [self._files[n] for n in filenames if n in self._files]
-        if not ids:
-            raise CloudError(tr("no file to delete"))
-        self._account.delete_files(ids)
-        for n in filenames:
-            self._files.pop(n, None)   # a name without an id was not in the list: nothing to delete for it
-            self._uploads.pop(n, None)
+        if (not filenames or not isinstance(cloud_refs, dict) or len(cloud_refs) != len(filenames)
+                or cloud_refs.keys() != set(filenames)):
+            raise CloudError(tr(FILE_CHANGED))
+
+        def selection():
+            found = self.unique_files(filenames)
+            refs = {name: found[name]["cloud_file"] for name in filenames}
+            if any(ref.revision != cloud_refs[name] for name, ref in refs.items()):
+                raise CloudError(tr(FILE_CHANGED))
+            return {name: ref.file_id for name, ref in refs.items()}
+
+        ids = selection()
+
+        def check(attempt):
+            if attempt and selection() != ids:
+                raise CloudError(tr(FILE_CHANGED))
+            if guard:
+                guard()
+
+        account.delete_files(ids.values(), owner=self._owner, before_send=check)
+        with self._files_lock:
+            for name, file_id in ids.items():
+                if self._files.get(name) == file_id:
+                    self._files.pop(name)
         return {"state": "done", "code": 200}
 
-    def start_print(self, payload, timeout=15, place="cloud"):
+    def start_print(self, payload, timeout=15, place="cloud", *, cloud_file=None, guard=None):
+        name, task = payload.get("filename"), payload.get("task_settings")
         if place in PLACES:
-            task = payload.get("task_settings")
             self._account.start_print(self.conn.printer_id, 0, payload.get("ams_settings"),
-                                          local_print_data(payload.get("filename"), PLACES[place][3], task), task=task)
-            self.conn.poll_now()
-            return {"state": "done", "code": 200, "action": "start"}
-        name = payload.get("filename")
-        upload = None if payload.get(kobra.LISTED) else self._upload(name)   # picked in Files: the listed file, never a
-        file_id = upload or self._files.get(name)   # temporary upload; else the file just sent wins over a namesake
-        if not file_id or (payload.get(kobra.LISTED) is False and not upload):
-            raise CloudError(tr("%s was not uploaded to Anycubic Cloud in this session; nothing was sent") % name)
-        self._account.start_print(self.conn.printer_id, file_id, payload.get("ams_settings"),
-                                      task=payload.get("task_settings"))
-        if upload:
-            self._uploads.pop(name, None)
+                                      local_print_data(name, PLACES[place][3], task), task=task, owner=self._owner,
+                                      guard=guard)
+        else:
+            listed = bool(payload.get(kobra.LISTED))
+
+            def check():
+                if guard:
+                    guard()
+                if (not isinstance(cloud_file, CloudFile) or cloud_file.owner is not self._owner
+                        or cloud_file.printer_id != self.conn.printer_id or cloud_file.name != name
+                        or listed != (cloud_file.uploaded_at is None) or not listed and not self.uploaded(name, cloud_file)):
+                    raise CloudError(tr("%s was not uploaded to Anycubic Cloud in this session; nothing was sent") % name)
+
+            check()
+            self._account.start_print(self.conn.printer_id, cloud_file.file_id, payload.get("ams_settings"),
+                                      task=task, owner=self._owner, guard=check)
+            if not listed:
+                with self._files_lock:
+                    if self._uploads.get(name) is cloud_file:
+                        self._uploads.pop(name)
         self.conn.poll_now()
         return {"state": "done", "code": 200, "action": "start"}
 
     def _control(self, action, taskid):
-        self._account.control(self.conn.printer_id, action, taskid)
+        self._account.control(self.conn.printer_id, action, taskid, owner=self._owner)
         self.conn.poll_now()
         return {"state": "done", "code": 200}
 
@@ -1214,8 +1356,9 @@ class CloudPrinter:
 
     # The ACE: one order each, with hass-anycubic_cloud's data (_send_order_multi_color_box_*): the LAN's multiColorBox
     # data, except that a retract names no slot and drying sends remain_time null.
-    def _order(self, order_id, box, during_job=False):
-        self._account.order(self.conn.printer_id, order_id, {"multi_color_box": box}, during_job)
+    def _order(self, order_id, box, during_job=False, *, idle=False, guard=None):
+        self._account.order(self.conn.printer_id, order_id, {"multi_color_box": box}, during_job,
+                            idle=idle, owner=self._owner, guard=guard)
         self.conn.poll_now()
         return True
 
@@ -1233,15 +1376,15 @@ class CloudPrinter:
     def set_ams_slot_info(self, box_id, local_slot, type_, color):
         return self._order(SLOT_ORDER, [{"id": box_id, "slots": [{"index": local_slot, "type": type_, "color": list(color)}]}])
 
-    def set_auto_feed(self, ace_id, on):
-        return self._order(AUTO_FEED_ORDER, [{"id": ace_id, "auto_feed": 1 if on else 0}])
+    def set_auto_feed(self, ace_id, on, *, idle=False, guard=None):
+        return self._order(AUTO_FEED_ORDER, [{"id": ace_id, "auto_feed": 1 if on else 0}], idle=idle, guard=guard)
 
     # During a print: order 6 with hass-anycubic_cloud's AnycubicPrintingSettings keys. The fan goes this way only (the
     # cloud has no fan order for an idle printer), so set_printing_fan, which the LAN sends next to set_fan, is a no-op.
     def _settings(self, **values):
         if not PRINT_SETTINGS_ENABLED:
             raise CloudError(tr(SETTINGS_OFF))
-        self._account.job_order(self.conn.printer_id, SETTINGS_ORDER, {"settings": values})
+        self._account.job_order(self.conn.printer_id, SETTINGS_ORDER, {"settings": values}, owner=self._owner)
         self.conn.poll_now()
         return True
 
@@ -1292,7 +1435,7 @@ class CloudPrinter:
 
     def set_light(self, on, brightness=100):
         data = {"type": LIGHT_TYPE, "status": 1 if on else 0, "brightness": int(brightness)}
-        return self._account.job_order(self.conn.printer_id, LIGHT_ORDER, data, need_job=False)
+        return self._account.job_order(self.conn.printer_id, LIGHT_ORDER, data, need_job=False, owner=self._owner)
 
     def __getattr__(self, name):
         if name.startswith("_") or not callable(getattr(kobra.Printer, name, None)):
@@ -1434,7 +1577,9 @@ class CloudConnection(connection.Connection):
             return False
         try:   # as connection.Connection._open: the session is never left behind
             self.printer = CloudPrinter(self, inner)
-            self._poll(initial=True)
+            if self._poll(initial=True) is False:
+                self.printer = None
+                return False   # the poll already closed it and reported why
         except BaseException:
             self.printer = None
             inner.close()
@@ -1509,11 +1654,12 @@ class CloudConnection(connection.Connection):
         return True
 
     def _poll(self, initial=False, side=True):
+        """Return False when the poll ended the session, including during the first broker attachment."""
         if self.printer and self._owner is not self.account.identity:
             self._fail(tr(NOT_SIGNED_IN), False)
             self.printer.close()
             self._wake.set()
-            return
+            return False
         if side and not initial:   # Rinkhals: every loop poll (POLL_EVERY), on the loop thread only, never delaying a command
             self._side_tick()
         if not initial and time.monotonic() < self._rest_at:
@@ -1526,15 +1672,16 @@ class CloudConnection(connection.Connection):
             self.log("kobracontrol: %s: Anycubic Cloud status not read (%s)" % (self.host, e))
             code = getattr(e, "code", None)
             if self._auth_failed(e):
-                return
-            if code in ENDS_SESSION and self.printer and not initial:
+                return False
+            if code in ENDS_SESSION and self.printer:
                 if code in QUIET:
                     self._went_offline(str(e))
                     self.printer.close()
-                    return
+                    return False
                 self._fail(str(e), False)   # shown as not connected now: closing the session tells nobody
                 self.printer.close()   # gone or signed out: the loop reconnects with its backoff
                 self._wake.set()
+                return False
             return
         self.state.apply("info/report", info_report(entry, project))
         self.last_seen = time.time()
@@ -1543,7 +1690,7 @@ class CloudConnection(connection.Connection):
         except kobra.KobraError as e:
             self.log("kobracontrol: %s: Anycubic Cloud ACE not read (%s)" % (self.host, e))
             if self._auth_failed(e):
-                return
+                return False
             boxes = None
         if boxes:
             self.state.apply("multiColorBox/report", boxes)

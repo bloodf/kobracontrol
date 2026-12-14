@@ -22,7 +22,6 @@ sys.path[:0] = [os.path.join(ROOT, "src", "kobracontrol"), os.path.join(ROOT, "t
 
 import cloud  # noqa: E402
 import kobra  # noqa: E402
-import jobs  # noqa: E402
 import service  # noqa: E402
 import settings  # noqa: E402
 from fake_kobra import FakeKobra  # noqa: E402
@@ -1049,9 +1048,13 @@ class CloudConnectionTests(unittest.TestCase):
         self.assertEqual((self.orders[-1]["order_id"], ams["use_ams"], len(ams["ams_box_mapping"])), (1, True, 1))
         self.assertEqual(ams["ams_box_mapping"][0]["ams_index"], 1)
         self.api.answers["/work/index/files"] = {"code": 1, "data": [{"id": 11, "old_filename": "cover.gcode", "size": 9, "time": 5}]}
-        self.assertEqual(self.run_cmd("file_print", name="cover.gcode")["result"], {"started": "cover.gcode"})
+        self.assertEqual(self.print_listed("cover.gcode")["result"], {"started": "cover.gcode"})
         self.assertEqual(self.orders[-1]["data"]["file_id"], 11)
         self.assertTrue(self.orders[-1]["ams_info"]["use_ams"] and self.orders[-1]["ams_info"]["ams_box_mapping"])
+
+    def print_listed(self, name):
+        row = next(f for f in self.run_cmd("files")["result"]["files"] if f["name"] == name)
+        return self.run_cmd("file_print", name=name, revision=[row["size"], row["timestamp"], row["cloud_ref"]])
 
     def upload_plate(self):
         self.orders = []
@@ -1059,40 +1062,35 @@ class CloudConnectionTests(unittest.TestCase):
         path = os.path.join(self.dir, "plate.gcode")
         with open(path, "wb") as f:
             f.write(b"G28\n")
-        self.conn.printer.upload("plate.gcode", path, "cloud", size=4)
+        self.svc.bridge_upload(path, "plate.gcode", 1, True, {})
+        return self.svc.bridge_pending_for("cloud:52074")["id"]
 
     def test_a_listing_never_swaps_an_older_namesake_in_for_the_upload(self):
         """Review r1 (Gemini, GPT): listing the cloud storage between an upload and its print replaced the upload's id
         with an older file of the same name, which was printed instead."""
-        self.upload_plate()
+        pending = self.upload_plate()
         self.api.answers["/work/index/files"] = {"code": 1, "data": [{"id": 11, "old_filename": "plate.gcode", "size": 4, "time": 5}]}
         self.assertEqual([f["name"] for f in self.run_cmd("files")["result"]["files"]], ["plate.gcode"])
-        self.svc.bridge_pending = {"cloud:52074": {"id": "p1", "name": "plate.gcode", "size": 4, "host": "cloud:52074",
-                                                   "task": {k: False for k in jobs.PRINT_OPTIONS}, "at": time.time()}}
-        self.assertEqual(self.run_cmd("bridge_start", id="p1")["result"], {"started": "plate.gcode"})
+        self.assertEqual(self.run_cmd("bridge_start", id=pending)["result"], {"started": "plate.gcode"})
         self.assertEqual(self.orders[-1]["data"]["file_id"], 101639520)
         self.assertFalse(self.conn.printer.uploaded("plate.gcode"))   # printed: the listing's file from now on
-        self.run_cmd("file_print", name="plate.gcode")
+        self.print_listed("plate.gcode")
         self.assertEqual(self.orders[-1]["data"]["file_id"], 11)
 
     def test_a_missing_temporary_upload_never_prints_a_same_size_cloud_namesake(self):
-        self.upload_plate()
+        pending = self.upload_plate()
         self.conn.cloud_uploads.clear()   # the original session or upload expired
         self.api.answers["/work/index/files"] = {"code": 1, "data": [{"id": 11, "old_filename": "plate.gcode",
                                                                      "size": 4, "time": 5}]}
-        self.svc.bridge_pending = {"cloud:52074": {"id": "p1", "name": "plate.gcode", "size": 4, "host": "cloud:52074",
-                                                   "task": {}, "at": time.time()}}
-        self.assertIn("error", self.run_cmd("bridge_start", id="p1"))
+        self.assertIn("error", self.run_cmd("bridge_start", id=pending))
         self.assertEqual(self.orders, [])
         self.assertIsNone(self.svc.bridge_pending_for("cloud:52074"))
 
     def test_the_bridge_starts_a_temporary_upload_the_list_does_not_show(self):
         """Review r1 (Gemini): Upload and Print over the cloud checked the pending file against the storage list, which
         leaves out temporary uploads, so Start always refused."""
-        self.upload_plate()
-        self.svc.bridge_pending = {"cloud:52074": {"id": "p1", "name": "plate.gcode", "size": 4, "host": "cloud:52074",
-                                                   "task": {k: False for k in jobs.PRINT_OPTIONS}, "at": time.time()}}
-        self.assertEqual(self.run_cmd("bridge_start", id="p1")["result"], {"started": "plate.gcode"})
+        pending = self.upload_plate()
+        self.assertEqual(self.run_cmd("bridge_start", id=pending)["result"], {"started": "plate.gcode"})
         self.assertEqual(self.orders[-1]["data"]["file_id"], 101639520)
         self.assertNotIn("/work/index/files", [c["path"] for c in self.api.calls])
         self.assertEqual(self.svc.bridge_pending, {})
@@ -1104,18 +1102,15 @@ class CloudConnectionTests(unittest.TestCase):
         later = time.monotonic() + cloud.UPLOAD_TTL + 1
         with mock.patch.object(cloud.time, "monotonic", lambda: later):
             self.assertFalse(self.conn.printer.uploaded("plate.gcode"))
-        self.run_cmd("file_print", name="plate.gcode")
+        self.print_listed("plate.gcode")
         self.assertEqual(self.orders[-1]["data"]["file_id"], 11)
 
     def test_files_print_never_starts_a_cancelled_upload(self):
         """Review r3 (GPT): a temporary upload whose pending print was cancelled overrode the namesake picked in Files."""
-        self.upload_plate()
-        self.svc.bridge_pending = {"cloud:52074": {"id": "p1", "name": "plate.gcode", "size": 4, "host": "cloud:52074",
-                                                   "task": {k: False for k in jobs.PRINT_OPTIONS}, "at": time.time()}}
-        self.run_cmd("bridge_cancel", id="p1")
+        pending = self.upload_plate()
+        self.run_cmd("bridge_cancel", id=pending)
         self.api.answers["/work/index/files"] = {"code": 1, "data": [{"id": 11, "old_filename": "plate.gcode", "size": 4, "time": 5}]}
-        self.run_cmd("files")
-        self.assertEqual(self.run_cmd("file_print", name="plate.gcode")["result"], {"started": "plate.gcode"})
+        self.assertEqual(self.print_listed("plate.gcode")["result"], {"started": "plate.gcode"})
         self.assertEqual(self.orders[-1]["data"]["file_id"], 11)
         self.assertTrue(self.conn.printer.uploaded("plate.gcode"))   # a print picked in Files changes no upload
 
@@ -1130,9 +1125,13 @@ class CloudConnectionTests(unittest.TestCase):
         self.conn.printer.upload("plate.gcode", path, "cloud", size=4, keep=True)
         self.assertFalse(self.conn.printer.uploaded("plate.gcode"))
         self.api.answers["/work/index/delFiles"] = {"code": 1, "data": None}
-        self.conn.printer.delete_files(["plate.gcode"])
+        self.api.answers["/work/index/files"] = {"code": 1, "data": [
+            {"id": 101639520, "old_filename": "plate.gcode", "size": 4, "time": 9}]}
+        row = self.run_cmd("files")["result"]["files"][0]
+        self.conn.printer.delete_files(["plate.gcode"], cloud_refs={"plate.gcode": row["cloud_ref"]})
+        self.assertEqual(self.api.calls[-1]["body"], {"idArr": [101639520]})
         self.api.answers["/work/index/files"] = {"code": 1, "data": [{"id": 10, "old_filename": "plate.gcode", "size": 4, "time": 5}]}
-        self.run_cmd("file_print", name="plate.gcode")
+        self.print_listed("plate.gcode")
         self.assertEqual(self.orders[-1]["data"]["file_id"], 10)
 
     def test_send_stores_a_normal_file_and_print_a_temporary_one(self):
@@ -1154,7 +1153,7 @@ class CloudConnectionTests(unittest.TestCase):
             {"id": 11, "old_filename": "a.gcode", "size": 4, "time": 5}, {"id": 12, "old_filename": "a.gcode", "size": 6, "time": 9}]}
         rows = self.run_cmd("files")["result"]["files"]
         self.assertEqual([(r["name"], r["size"]) for r in rows], [("a.gcode", 6)])
-        self.run_cmd("file_print", name="a.gcode")
+        self.print_listed("a.gcode")
         self.assertEqual(self.orders[-1]["data"]["file_id"], 12)
 
     def test_a_long_print_behind_many_newer_jobs_is_still_found(self):

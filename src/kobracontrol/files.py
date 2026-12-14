@@ -14,6 +14,7 @@ import ace
 import kobra
 import printsetup
 import profiles
+from cloud import FILE_CHANGED, CloudFile, CloudPrinter
 from i18n import tr
 
 MAX_PATH = 1024   # characters of a Moonraker path (valid_path)
@@ -102,8 +103,15 @@ def _number(value):
     return value if isinstance(value, (int, float)) and not isinstance(value, bool) else 0
 
 
+def _revision(f):
+    rev = (_number(f.get("size")), _number(f.get("timestamp")))
+    ref = f.get("cloud_file")
+    return (*rev, ref.revision) if isinstance(ref, CloudFile) else rev
+
+
 def rows(files, details=None, check=valid_name):
     """Rows for the page, in the printer's order (newest first): {"name", "size", "timestamp", "thumbnail"}.
+    Anycubic account storage also supplies an opaque cloud_ref for print and delete confirmations.
     details: {file name: file_details dict} for the files whose details were requested; thumbnail is a PNG
     data URL, or None while unknown."""
     details = details if isinstance(details, dict) else {}
@@ -114,8 +122,11 @@ def rows(files, details=None, check=valid_name):
             check(name)
         except ValueError:
             continue
-        out.append({"name": name, "size": _number(f.get("size")), "timestamp": _number(f.get("timestamp")),
-                    "thumbnail": _thumbnail(details.get(name))})
+        rev = _revision(f)
+        row = {"name": name, "size": rev[0], "timestamp": rev[1], "thumbnail": _thumbnail(details.get(name))}
+        if len(rev) == 3:
+            row["cloud_ref"] = rev[2]
+        out.append(row)
     return out
 
 
@@ -234,7 +245,7 @@ class FilesMixin:
         listing = printer.list_files(**self._where(printer, place))
         cache = self._dcache(printer, place)
         with self._details_lock:
-            revisions = {f["filename"]: (_number(f.get("size")), _number(f.get("timestamp")))
+            revisions = {f["filename"]: _revision(f)
                          for f in listing if isinstance(f, dict) and isinstance(f.get("filename"), str)}
             for old in list(cache):
                 if old not in revisions or cache[old].get("revision", revisions[old]) != revisions[old]:
@@ -261,7 +272,7 @@ class FilesMixin:
         return {"name": name, "thumbnail": _thumbnail(details), **planned, "pick": slot_choice(planned, view)}
 
     def cmd_file_print(self, name, auto_leveling=False, vibration_compensation=False, flow_calibration=False,
-                       timelapse=False, place="", pending=False, trays=None, filaments=None, revision=None):
+                       timelapse=False, place="", pending=False, trays=None, filaments=None, revision=None, guard=None):
         """pending: the bridge's pending print (cmd_bridge_start), whose Anycubic Cloud upload is temporary; any other
         print starts the file listed under that name, never a temporary upload left from a cancelled print."""
         self._require_idle()
@@ -274,25 +285,39 @@ class FilesMixin:
         chosen = [t if isinstance(t, int) and not isinstance(t, bool) else -1 for t in trays or []]
         if any(t >= 0 for t in chosen):
             mapping, _ = printsetup.chosen_mapping(chosen, list(filaments or []), view["slots"], view["mode"])
-        uploaded = getattr(printer, "uploaded", None)   # Anycubic Cloud's temporary upload: not in the storage list
-        if uploaded is not None:   # Anycubic Cloud: these two are unverified there and never go (cloud.task_settings)
+        via_cloud = getattr(printer, "uploaded", None) is not None
+        if via_cloud:   # Anycubic Cloud: these two are unverified there and never go (cloud.task_settings)
             auto_leveling = vibration_compensation = False
-        cloud = uploaded is not None and where.get("place", "cloud") == "cloud"
-        listed = [{"filename": name}] if pending and cloud and uploaded(name) else printer.list_files(**where)
-        if revision is not None:
-            current = next((f for f in listed if isinstance(f, dict) and f.get("filename") == name), {})
-            if not current or revision != [_number(current.get("size")), _number(current.get("timestamp"))]:
-                raise ValueError(tr("The file changed. Select it again and check the details."))
+        cloud = via_cloud and where.get("place", "cloud") == "cloud"
+        if pending and cloud:   # the temporary upload is not in the storage list
+            listed = [{"filename": name, "size": pending["size"], "cloud_file": pending["cloud_file"]}]
+        elif cloud and isinstance(revision, CloudFile):  # native file manager: the name must still be unambiguous
+            listed = [printer.unique_files([name])[name]]
+            revision = [revision.size, revision.timestamp, revision.revision]
+        else:
+            listed = printer.list_files(**where)
+        current = next((f for f in listed if isinstance(f, dict) and f.get("filename") == name), {})
+        if pending and not cloud:
+            self._check_pending_size(pending, current)
+        if (revision is not None or cloud and not pending) and (not current or revision != list(_revision(current))):
+            raise ValueError(tr(FILE_CHANGED))
         payload = print_payload(listed, name, mapping, auto_leveling, vibration_compensation,
                                 flow_calibration=flow_calibration, timelapse=timelapse, check=checker(printer))
         if cloud:   # CloudPrinter only. A pending upload and a same-named listed file cannot substitute for each other.
             payload = {**payload, kobra.LISTED: not pending}
+            where["cloud_file"] = current["cloud_file"]
+        if guard:
+            guard()
+            if via_cloud:
+                where["guard"] = guard
         printer.start_print(payload, **where)
         return {"started": name}
 
-    def cmd_file_delete(self, names, place=""):
+    def cmd_file_delete(self, names, place="", cloud_refs=None):
+        """Cloud storage needs one confirmed opaque reference per exact filename, all from the same selection."""
         printer = self._printer()
-        names = valid_names(names, checker(printer))
+        requested = names
+        names = valid_names(requested, checker(printer))
         where = self._where(printer, place)
         view = self._view()
         source = place or ("cloud" if view.get("transport") == "cloud" else "printer")
@@ -301,12 +326,28 @@ class FilesMixin:
         if (view.get("state") in ("printing", "paused") and active in names
                 and (not view.get("job_place") or view["job_place"] == source)):
             raise ValueError(tr("The current print uses %s. Remove it from the selection before deleting.") % active)
+        if isinstance(printer, CloudPrinter):
+            generation = self.generation
+
+            def check():
+                if not self._current(generation) or self._conn() is not printer.conn:
+                    raise kobra.KobraError(tr("the selected printer changed; nothing was sent to it"))
+
+            where["guard"] = check
+            if source == "cloud":
+                if len(names) != len(requested):
+                    raise ValueError(tr(FILE_CHANGED))
+                where["cloud_refs"] = cloud_refs
+        if cloud_refs is not None and "cloud_refs" not in where:
+            raise ValueError(tr(FILE_CHANGED))
         printer.delete_files(names, **where)
         cache = self._dcache(printer, place)
         with self._details_lock:   # cmd_files iterates the same dict on another command thread
             for n in names:
                 cache.pop(n, None)
         try:
+            if isinstance(printer, CloudPrinter):
+                check()
             return self.cmd_files(place)
         except (kobra.KobraError, OSError, ValueError):
             # The delete was acknowledged. A failed read cannot establish which names remain.

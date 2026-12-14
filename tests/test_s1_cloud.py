@@ -174,21 +174,25 @@ class CloudFiles(Fixture):
     def test_list_print_delete(self):
         conn = mock.Mock(account=self.account, printer_id="848000")
         printer = cloud.CloudPrinter(conn, mock.Mock())
-        self.assertEqual(printer.list_files(), [{"filename": "newer.gcode", "size": 4096, "timestamp": 1764700000},
-                                                {"filename": "cover.gcode", "size": 2048, "timestamp": 1764600000}])
+        listed = printer.list_files()
+        newer, cover = [row.pop("cloud_file") for row in listed]
+        self.assertEqual(listed, [{"filename": "newer.gcode", "size": 4096, "timestamp": 1764700000},
+                                  {"filename": "cover.gcode", "size": 2048, "timestamp": 1764600000}])
         self.assertEqual(printer.file_details("cover.gcode"), {})
         mapping = [{"paint_index": 0, "ams_index": 1, "material_type": "PETG", "paint_color": [1, 2, 3, 255],
                     "ams_color": [1, 2, 3, 255]}]
-        printer.start_print(kobra.print_file_payload("cover.gcode", 2048, mapping))
+        printer.start_print({**kobra.print_file_payload("cover.gcode", 2048, mapping), kobra.LISTED: True}, cloud_file=cover)
         order = [c["body"] for c in self.api.calls if c["path"] == "/work/operation/sendOrder"][-1]
         self.assertEqual(order["data"]["file_id"], 11)
         self.assertEqual(order["ams_info"], {"use_ams": True, "ams_box_mapping": mapping})
-        printer.start_print(kobra.print_file_payload("newer.gcode", 4096, []))   # no ACE: no ams_info, as before
+        printer.start_print({**kobra.print_file_payload("newer.gcode", 4096, []), kobra.LISTED: True},
+                            cloud_file=newer)   # no ACE: no ams_info, as before
         self.assertIsNone([c["body"] for c in self.api.calls if c["path"] == "/work/operation/sendOrder"][-1]["ams_info"])
-        printer.delete_files(["cover.gcode"])
+        printer.delete_files(["cover.gcode"], cloud_refs={"cover.gcode": cover.revision})
         self.assertEqual(self.api.calls[-1]["body"], {"idArr": [11]})
+        self.api.answers["/work/index/files"] = {"code": 1, "data": CLOUD_FILES[1:]}
         with self.assertRaises(kobra.KobraError):
-            printer.delete_files(["cover.gcode"])
+            printer.delete_files(["cover.gcode"], cloud_refs={"cover.gcode": cover.revision})
         with self.assertRaises(kobra.KobraError):   # still no moves over the cloud
             printer.move_axis(1, 2)
 

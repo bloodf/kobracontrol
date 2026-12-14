@@ -103,19 +103,40 @@ class CloudCameraMixin:
     def cmd_cloud_camera(self):
         """{"kind": "agora", ...} to play; "lan" (not a cloud printer), "none" (no camera) or "kvs" (not supported yet)
         with nothing sent."""
+        generation = self.generation
         conn = self._conn()
         if not isinstance(conn, cloud.CloudConnection):
             return {"kind": "lan"}
-        account, pid = conn.account, conn.printer_id
-        entry = account._fresh(pid)   # also: on the account and online
-        if not has_camera(entry):
-            return {"kind": "none"}
-        found = entry.get("features")
-        if not isinstance(found, (list, dict)):
-            home = cloud._obj(account.call("GET", "/v5/printer/home?printer_id=%d" % int(pid)).get("data"))
-            found = cloud._obj(home.get("printer")).get("features")
-        if not features(found).get(FEATURE):
-            return {"kind": "kvs"}
+        account, pid, owner = conn.account, conn.printer_id, conn._owner
+
+        def check_target(_attempt=0):
+            account._session(owner)
+            if not self._current(generation) or self._conn() is not conn or conn._stop.is_set():
+                raise cloud.CloudError(tr("the selected printer changed; nothing was sent to it"))
+
+        def camera_kind():
+            check_target()
+            entry = account._fresh(pid)   # also: on the account and online
+            check_target()
+            if not has_camera(entry):
+                return "none"
+            found = entry.get("features")
+            if not isinstance(found, (list, dict)):
+                home = account.call("GET", "/v5/printer/home?printer_id=%d" % int(pid),
+                                    owner=owner, before_send=check_target)
+                check_target()
+                found = cloud._obj(cloud._obj(home.get("data")).get("printer")).get("features")
+            return "agora" if features(found).get(FEATURE) else "kvs"
+
+        def before_capture(attempt):
+            if attempt and camera_kind() != "agora":
+                raise cloud.CloudError(tr(NO_CHANNEL))
+            check_target()
+
+        kind = camera_kind()
+        if kind != "agora":
+            return {"kind": kind}
         body = {"order_id": ORDER, "printer_id": int(pid), "shengwang_rtc_support": True}
-        answer = account.call("POST", "/work/operation/sendOrder", body)   # a rotated session is renewed in call()
+        answer = account.call("POST", cloud.SEND_ORDER, body, owner=owner, before_send=before_capture)
+        check_target()   # a late ticket must not be handed to the next viewer
         return agora_ticket(answer.get("data"))

@@ -1270,7 +1270,7 @@ class Service(LocatingMixin, FilesMixin, JobsMixin, StockMixin, UsageMixin, Clou
         assist = printer.query_properties()
         return {"sent": all(sent), "assist": kobra.succeeded(assist) if assist and not kobra.is_ack_only(assist) else False}
 
-    def cmd_assist(self, option, on):
+    def cmd_assist(self, option, on, guard=None):
         """Turn one Print Assist switch on or off (idle printer only). option: "autoFeed" (every ACE's auto-feed,
         as Anycubic Slicer Next does) or one of ASSIST, which the printer must have reported as supported."""
         data = self._allowed("print", tr("changing Print Assist"))
@@ -1280,7 +1280,13 @@ class Service(LocatingMixin, FilesMixin, JobsMixin, StockMixin, UsageMixin, Clou
             if not ids:
                 raise kobra.KobraError(tr("no ACE is connected"))
             printer = self._printer()
-            return self._sent(all([printer.set_auto_feed(i, bool(on)) for i in ids]))
+            extra = {"idle": True, "guard": guard} if isinstance(printer, cloud.CloudPrinter) else {}
+            sent = []
+            for i in ids:
+                if guard:
+                    guard()
+                sent.append(printer.set_auto_feed(i, bool(on), **extra))
+            return self._sent(all(sent))
         number = ASSIST.get(option)
         if number is None:
             raise ValueError(tr("unknown Print Assist option %r") % (option,))
@@ -1478,13 +1484,25 @@ class Service(LocatingMixin, FilesMixin, JobsMixin, StockMixin, UsageMixin, Clou
     # videos' cmd_videos and cmd_video_delete) -------------------------------------------------------------
 
     def cmd_file_print(self, name, auto_leveling=False, vibration_compensation=False, flow_calibration=False,
-                       timelapse=False, place="", pending=False, trays=None, filaments=None, revision=None):
-        conn = self._conn()
+                       timelapse=False, place="", pending=False, trays=None, filaments=None, revision=None, cancelled=None):
+        generation, conn, _ = self._ctx()
+
+        def check():
+            self._check_cancelled(cancelled)
+            if (generation is not None and not self._current(generation)) or self._conn() is not conn:
+                raise kobra.KobraError(tr(STALE))
+            if pending is not False:
+                self._check_pending(conn.host, pending)
+
         task = supported_task(conn.view(), {"auto_leveling": auto_leveling, "vibration_compensation": vibration_compensation,
                                             "flow_calibration": flow_calibration, "timelapse": timelapse})
         with conn.start_lock:   # the idle check and print/start of one job at a time (agent jobs too)
-            return super().cmd_file_print(name, *(bool(task[k]) for k in PRINT_OPTIONS), place=place, pending=bool(pending),
-                                          trays=trays, filaments=filaments, revision=revision)
+            check()
+            result = super().cmd_file_print(name, *(bool(task[k]) for k in PRINT_OPTIONS), place=place, pending=pending,
+                                            trays=trays, filaments=filaments, revision=revision, guard=check)
+            if pending:
+                self._finish_pending(conn.host, pending)   # another Start may already be waiting for this lock
+            return result
 
     def _view(self):
         """status.data of the printer this thread works for (FilesMixin reads its slots and mode)."""

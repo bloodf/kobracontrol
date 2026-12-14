@@ -3208,26 +3208,44 @@ class KobraAgent(pa.PrinterAgentBase):
         """A file already on the printer (OrcaSlicer's file manager). With "Show print setup before sending" on, Kobra
         print setup asks which slot each filament prints from, as for Print; else the loaded slots, as before."""
         sync_language()
+        if cancel_fn and cancel_fn():
+            return ERR_CANCELED
         name = os.path.basename(clean(getattr(params, "dst_file", "")) or clean(params.filename))
         host = self._job_host(params)
+        svc = service()
+        original, generation = host, svc.generation
+        on_cloud = bool(cloud.printer_id(host))
+
+        def cancelled():
+            if cancel_fn and cancel_fn():
+                return True
+            if on_cloud and (svc.generation != generation or self._job_host(params) != original):
+                raise kobra.KobraError(tr("the selected printer changed; nothing was sent to it"))
+            return False
+
         trays, filaments = job_filaments(params)
         trays = self._external_trays(host, trays)
         task = job_task(params, get_store().effective())
         choice = None
-        if get_store().effective()["print_dialog"]:
-            try:
+        try:
+            # OrcaSlicer gives us a name only. Bind the account, printer and unique file before asking.
+            revision = svc.ready(host).printer.file_reference(name) if on_cloud else None
+            if cancelled():
+                return ERR_CANCELED
+            if get_store().effective()["print_dialog"]:
                 if update_fn:
                     update_fn(STAGE_CREATE, 0, tr("Choose the slots and options in the Kobra Control window..."))
                 choice = ask_print(name, getattr(params, "plate_index", 1), self._file_plate(host, name), host, trays,
                                    filaments, task, cancel_fn)
-            except printsetup.Cancelled:
+                trays, filaments, task, host = choice["trays"], choice["filaments"], choice["task"], choice["host"]
+            if cancelled():
                 return ERR_CANCELED
-            except Exception as e:
-                return self._fail(update_fn, ERR_LP_PUBLISH, e)
-            trays, filaments, task, host = choice["trays"], choice["filaments"], choice["task"], choice["host"]
-        chosen = {"trays": trays, "filaments": filaments} if choice else {}   # without it, the loaded slots as before
-        try:
-            service().call(host, "file_print", name=name, **chosen, **task)
+            if host != original and (on_cloud or cloud.printer_id(host)):
+                raise kobra.KobraError(tr("the selected printer changed; nothing was sent to it"))
+            chosen = {"trays": trays, "filaments": filaments} if choice else {}   # without it, the loaded slots as before
+            svc.call(host, "file_print", name=name, revision=revision, cancelled=cancelled, **chosen, **task)
+        except (printsetup.Cancelled, kobra.Cancelled):
+            return ERR_CANCELED
         except Exception as e:
             return self._fail(update_fn, ERR_LP_PUBLISH, e)
         if choice:
