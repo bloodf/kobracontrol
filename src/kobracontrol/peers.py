@@ -1,7 +1,8 @@
 """Finding the Spooler plugin running in this OrcaSlicer, and reading the stock list it publishes.
 
 OrcaSlicer's plugin API has no call that lists the loaded plugins or passes messages between them,
-and no way to hide a plugin's tab (see docs/spooler-contract.md, "Discovery"). The one channel the
+and no way to hide a plugin's tab (see U1 Control's docs/spooler-contract.md, "Detecting Spooler":
+https://github.com/bloodf/u1control/blob/main/docs/spooler-contract.md). The one channel the
 host documents as shared is its data folder: every plugin may read and write there. So each plugin
 writes a small presence file, refreshed every HEARTBEAT seconds while it is loaded:
 
@@ -189,7 +190,8 @@ def _row(raw):
         return None
     fid = raw.get("filament_id")
     colour = COLOUR_RE.match(raw.get("colour") or "") if isinstance(raw.get("colour"), str) else None
-    colours = [m.group(1) for m in (COLOUR_RE.match(c) for c in raw.get("colours") or [] if isinstance(c, str)) if m]
+    colours = [m.group(1) for m in (COLOUR_RE.match(c) for c in (raw.get("colours") if isinstance(raw.get("colours"), list) else [])
+                                                         if isinstance(c, str)) if m]
     return {
         "id": sid,
         "filament_id": fid if isinstance(fid, int) and not isinstance(fid, bool) else None,

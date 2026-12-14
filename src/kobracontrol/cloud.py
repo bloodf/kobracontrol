@@ -474,7 +474,7 @@ def _obj(v):
     if isinstance(v, str) and v[:1] == "{":
         try:
             v = json.loads(v)
-        except ValueError:
+        except kobra.JSON_ERRORS:   # deeply nested: RecursionError
             return {}
     return v if isinstance(v, dict) else {}
 
@@ -667,7 +667,7 @@ class Account:
         status, raw = self.http(method, API_HOST, API_ROOT + path, signed_headers(token), payload, timeout)
         try:
             answer = json.loads(raw)
-        except ValueError:
+        except kobra.JSON_ERRORS:   # deeply nested: RecursionError
             answer = None
         if not isinstance(answer, dict):
             raise CloudError(tr("Anycubic Cloud answered HTTP %d without JSON") % status)

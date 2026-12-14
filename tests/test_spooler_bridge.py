@@ -214,6 +214,28 @@ class SlotMatchTests(unittest.TestCase):
         sb.remember_slot(self.ctx(), self.slot, None, None, [self.path], self.path)
         self.assertEqual(sb.slot_match(self.ctx(), self.slot, None)["source"], "generic")
 
+    def test_forgetting_clears_only_this_printers_choice_and_creates_no_folder(self):
+        """KBR-020: the default (Spooler's, every printer's) and another printer's choice stay; a store whose folder
+        does not exist (Spooler not installed) is not created."""
+        key = "mat:|pla|"
+        sb.filmatch.remember(self.path, {key: "Polymaker PLA"})
+        sb.filmatch.remember(self.path, {key: "Polymaker PLA"}, "Other printer")
+        sb.remember_slot(self.ctx(), self.slot, None, "Polymaker PLA", [self.path], self.path)
+        missing = os.path.join(self.tmp, "spooler", "matches.json")
+        sb.remember_slot(self.ctx(), self.slot, None, None, [missing, self.path], self.path)
+        entry = sb.filmatch.load_matches(self.path)["entries"][key]
+        self.assertEqual(entry.get("default"), "Polymaker PLA")
+        self.assertEqual(entry["printers"], {"Other printer": "Polymaker PLA"})
+        self.assertFalse(os.path.exists(os.path.dirname(missing)))
+
+    def test_a_tag_is_remembered_by_its_normalised_key(self):
+        """KBR-021: the same tag reported with other case or spacing finds the remembered preset."""
+        tagged = {**self.slot, "sku": "AH  PLA-101 ", "tag": "AH  PLA-101"}
+        sb.remember_slot(self.ctx(), tagged, None, "Polymaker PLA", [self.path], self.path)
+        again = {**self.slot, "sku": " ah pla-101", "tag": "ah pla-101"}
+        m = sb.slot_match(self.ctx(), again, None)
+        self.assertEqual((m["name"], m["remembered_key"]), ("Polymaker PLA", "sku:ah pla-101"))
+
     def test_spoolers_store_first_and_written_while_installed(self):
         storage = os.path.join(self.tmp, "orca_plugins", "plugin_data", "kobracontrol")
         os.makedirs(os.path.join(self.tmp, "system"))   # OrcaSlicer's data folder always holds it

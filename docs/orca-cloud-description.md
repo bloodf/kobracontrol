@@ -33,6 +33,8 @@ ACE slots with feed, retract and drying, each linked to a Spoolman spool. Each s
 
 The printer's files with time, layers and filament, a warning when a slot holds another material, plus time-lapses.
 
+While a print runs, Skip objects draws the plate from above: click the objects to skip. A camera stream URL (Settings > Camera) plays Rinkhals mjpg-streamer, go2rtc or a proxy when the printer's own stream has no picture. Web access (off by default) opens the page in a browser on your network or VPN while OrcaSlicer runs, with an access token.
+
 ## How to start
 
 1. Subscribe, open the plugin list (macOS: File > Plugins; Windows/Linux: ▾ next to File > Plugins) and tick Activate on Kobra Control.
@@ -42,7 +44,7 @@ The printer's files with time, layers and filament, a warning when a slot holds 
 
 ## Privacy
 
-LAN mode talks only to your printer and your Spoolman server. Anycubic Cloud is off until you sign in under Settings; it uses Anycubic's unofficial app interface (see the README for the risk). No telemetry. Use it on a network you trust.
+LAN mode talks only to your printer and your Spoolman server. Anycubic Cloud is off until you sign in under Settings; it uses Anycubic's unofficial app interface (see the README for the risk). Web access listens on this computer only until you choose another address. No telemetry. Use it on a network you trust.
 
 Independent project, not made or supported by Anycubic. English, Português, Español, Deutsch, 简体中文, Polski, Русский.
 

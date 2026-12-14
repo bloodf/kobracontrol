@@ -3,8 +3,9 @@ the `orca` module.
 
   report(facts, lan, lines)   the text: plugin and system, the printer and how it is reached, what the LAN search
                               found and why each address was not used, the last kobracontrol log lines
-  mask(text)                  tokens, keys, e-mail and MAC addresses, serials, cloud printer ids and IP addresses
-                              replaced (IPs by a stable [ip-N], so the report still tells the addresses apart)
+  mask(text)                  tokens, keys, passwords, e-mail and MAC addresses, serials and other long ids, UUIDs,
+                              cloud printer ids, IPv4 and IPv6 addresses and the host names in links and host=/Host:
+                              values replaced (by a stable [ip-N] / [host-N], so the report still tells them apart)
   lan_check(search, probe)    the read-only LAN search: SSDP, then GET /info at each sender (the same as Find printers)
   save(folder, text)          kobracontrol-diagnostics-<time>.txt in `folder`, written as a fresh file
 
@@ -28,7 +29,14 @@ _MAC = re.compile(r"\b[0-9A-Fa-f]{2}(?:[:-][0-9A-Fa-f]{2}){5}\b")
 _IP = re.compile(r"\b(?:25[0-5]|2[0-4]\d|1?\d?\d)(?:\.(?:25[0-5]|2[0-4]\d|1?\d?\d)){3}\b")
 _CLOUD_ID = re.compile(r"\bcloud:\d+")
 _SECRET_KV = re.compile(r"(?i)\b(\w*(?:token|password|passwd|pwd|secret|key)\w*|sign|nonce|access_code|username|cn|did|usn)"
-                        r"([\"']?\s*[:=]\s*[\"']?)[^\s\"',;&}]+")   # also api_key, access_token, appSecret, apiKey
+                        r"([\"']?\s*[:=]\s*)(\"(?:[^\"\\\n]|\\.)*\"|'(?:[^'\\\n]|\\.)*'|[^\s\"',;&}]+)")
+# also api_key, access_token, appSecret, apiKey; a quoted value up to its closing quote (it may hold spaces)
+_UUID = re.compile(r"\b[0-9A-Fa-f]{8}(?:-[0-9A-Fa-f]{4}){3}-[0-9A-Fa-f]{12}\b")
+_URL_HOST = re.compile(r"(?i)\b([a-z][a-z0-9+.-]*://(?:\[hidden\]@)?)([a-z0-9-]+(?:\.[a-z0-9-]+)*)")
+_HOST_KV = re.compile(r"(?i)\b(host(?:name)?[\"']?\s*[:=]\s*[\"']?)([a-z0-9-]+(?:\.[a-z0-9-]+)*)")
+_IPV6 = re.compile(r"(?<![\w:])(?:(?:[0-9A-Fa-f]{1,4}:){7}[0-9A-Fa-f]{1,4}"
+                   r"|(?:[0-9A-Fa-f]{1,4}:){0,6}[0-9A-Fa-f]{0,4}::(?:[0-9A-Fa-f]{1,4}:){0,6}[0-9A-Fa-f]{0,4})"
+                   r"(?:%[\w.-]+)?(?![\w:])")   # full, or shortened with ::; a time (12:34:56) is neither
 _BEARER = re.compile(r"(?i)\b((?:bearer|basic|digest)\s+)[^\s\"',;&}]+")
 # A token inside an address: the LAN upload URL's ?s=, the camera stream's /live/<token>, a sign-in's code=/state=
 _URL_SECRET = re.compile(r"([?&](?:s|code|state)=|/live/)[^\s\"',;&}/?#]+")
@@ -46,23 +54,43 @@ def hide_userinfo(text):
 def mask(text):
     """text with every secret and identifier replaced. A dotted quad right after "firmware" or "version" (and a colon)
     is a version (2.6.9.6), not an address, and stays."""
-    ips = {}
+    ips, hosts = {}, {}
     text = _JWT.sub("[token]", str(text))
     text = hide_userinfo(text)
     text = _EMAIL.sub("[email]", text)
     text = _MAC.sub("[mac]", text)
+    text = _UUID.sub("[id]", text)
     text = _CLOUD_ID.sub("cloud:[id]", text)
-    text = _SECRET_KV.sub(lambda m: m.group(1) + m.group(2) + "[hidden]", text)
+    text = _SECRET_KV.sub(lambda m: m.group(1) + m.group(2) + _quoted(m.group(3), "[hidden]"), text)
     text = _BEARER.sub(lambda m: m.group(1) + "[hidden]", text)
     text = _URL_SECRET.sub(lambda m: m.group(1) + "[hidden]", text)
+
+    def host(m):   # a name (a letter in it), not an IPv4 address, which keeps its own [ip-N] below
+        name = m.group(2)
+        if name.lower() == "localhost" or not re.search(r"[A-Za-z]", name) or _IPV6.fullmatch(name):
+            return m.group(0)
+        return m.group(1) + hosts.setdefault(name.lower(), "[host-%d]" % (len(hosts) + 1))
+    text = _URL_HOST.sub(host, text)
+    text = _HOST_KV.sub(host, text)
     text = _LONG_ID.sub("[id]", text)
     text = _HOME.sub(lambda m: (m.group(1) or m.group(2)) + "[user]", text)
+
+    def ipv6(m):
+        if m.group(0).count(":") < 2 or not re.search(r"[0-9A-Fa-f]", m.group(0)):
+            return m.group(0)
+        return ips.setdefault(m.group(0), "[ip-%d]" % (len(ips) + 1))
+    text = _IPV6.sub(ipv6, text)
 
     def ip(m):
         if _VERSION_LABEL.search(text, max(0, m.start() - 40), m.start()):   # "Firmware:   2.6.9.6", "version 2.6.9.6": a version
             return m.group(0)
         return ips.setdefault(m.group(0), "[ip-%d]" % (len(ips) + 1))
     return _IP.sub(ip, text)
+
+
+def _quoted(value, replacement):
+    """replacement inside value's quotes, if it had any."""
+    return value[0] + replacement + value[0] if value[:1] in "\"'" and len(value) > 1 else replacement
 
 
 class LogTail:

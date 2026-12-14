@@ -1,6 +1,7 @@
 """One flat, validated settings store (page, printer agent, scripts). Free of the `orca` module.
-No secrets are kept here: the printer's MQTT credentials live in memory only, the upload bridge's key in its own
-file (bridge.py)."""
+The printer's MQTT credentials live in memory only, the upload bridge's key in its own file (bridge.py). One field may
+hold a secret: a camera stream URL with a user name and password (camera_url, rtsp://user:password@host/...), kept as
+typed in settings.json and settings.json.bak; the page and Save diagnostics hide it (connection.public_url)."""
 
 import contextlib
 import ipaddress

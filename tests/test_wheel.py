@@ -9,6 +9,7 @@ import sys
 import tempfile
 import tomllib
 import unittest
+from unittest import mock
 import zipfile
 from pathlib import Path
 
@@ -26,6 +27,7 @@ EXPECTED = {"kobracontrol/%s.py" % n for n in ("__init__", "_assets") + build.MO
 # (?<![.\w]): a JS method call such as RegExp .exec( in the embedded page is not Python exec().
 FORBIDDEN = re.compile(r"(?<![.\w])exec\(|(?<![.\w])eval\(|__import__|importlib")
 DYNAMIC_BUILTINS = {"exec", "eval", "compile", "__import__"}
+PY_MAX = 150_000   # bytes per Python file in the wheel (Orca Cloud review)
 
 
 class WheelTests(unittest.TestCase):
@@ -180,9 +182,29 @@ class WheelTests(unittest.TestCase):
         again = build.build(out_dir=Path(tempfile.mkdtemp()))
         self.assertEqual(again.read_bytes(), self.path.read_bytes())
 
+    def test_no_python_file_over_the_review_limit(self):
+        """KBR-037: Orca Cloud review takes Python files of at most 150 kB; the next split of plugin.py is planned
+        here, not forced by a refused upload. The page and the vendored player are not Python."""
+        big = {i.filename: i.file_size for i in self.zip.infolist()
+               if i.filename.endswith(".py") and i.file_size > PY_MAX}
+        self.assertEqual(big, {})
+
     def test_sha256sums(self):
         line = (self.path.parent / "SHA256SUMS").read_text("utf-8").strip()
         self.assertEqual(line, "%s  kobracontrol_any.whl" % hashlib.sha256(self.path.read_bytes()).hexdigest())
+
+
+class BuildErrorTests(unittest.TestCase):
+    """KBR-032: a build that can't run raises an ordinary exception, so a test run without ui/node_modules reports
+    one failure and goes on, instead of stopping at SystemExit with no summary."""
+
+    def test_missing_licences_raise_build_error(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            (Path(tmp) / "LICENSE").write_text("x", "utf-8")
+            with mock.patch.object(build, "ROOT", Path(tmp)):
+                with self.assertRaises(build.BuildError):
+                    build.dist_info(PROJECT, {})
+        self.assertTrue(issubclass(build.BuildError, Exception))
 
 
 if __name__ == "__main__":

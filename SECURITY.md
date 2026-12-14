@@ -80,8 +80,12 @@ and kobracontrol cannot add any:
   frames. It stops when the page is idle. OrcaSlicer asks for permission to run that exact command
   when it starts, and again whenever the printer's stream address changes.
 - **Files:** the plugin keeps its settings and its print ledger in its own storage folder. It
-  uploads the G-code you print to the printer. It downloads nothing.
-- **Spooler:** it reads Spooler's files and never writes them.
+  uploads the G-code you print to the printer. It downloads nothing. A camera stream URL you set may carry a user
+  name and password (`rtsp://user:password@host/...`); it is stored as typed in `settings.json` and its backup
+  `settings.json.bak` in that folder, and hidden in the page, in errors and in Save diagnostics.
+- **Spooler:** it reads Spooler's files. The only one it writes is Spooler's `matches.json`, the preset picked for a
+  slot, shared with Spooler and written only while Spooler is installed. For Spooler it also writes
+  `<data>/kobracontrol/presence.json` and `prints.json` in OrcaSlicer's shared plugin data folder.
 
 ### Someone on your network answering the search
 
@@ -115,8 +119,9 @@ Anycubic's cloud. Turning it on changes what leaves your computer:
   moves it, and the light stays off: those commands are refused in the plugin before anything is sent. The
   Files tab lists, prints and deletes files in the account's cloud storage.
 - **Save diagnostics** (Settings > General) writes a text file into the plugin's own storage folder and sends it
-  nowhere. Tokens, keys, e-mail and MAC addresses, serial numbers, cloud printer ids, IP addresses and the user
-  name in folder paths are replaced before it is written.
+  nowhere. Tokens, keys, passwords (also quoted ones with spaces), e-mail and MAC addresses, serial numbers and other
+  long ids, UUIDs, cloud printer ids, IPv4 and IPv6 addresses, host names in links and in `host=`/`Host:` values,
+  and the user name in folder paths are replaced before it is written. File names and printer names stay.
 - **Your sign-in:** the plugin never asks for your password. **Sign in at Anycubic** opens Anycubic's own
   sign-in page (`uc.makeronline.com`) in your system browser (`open`, `xdg-open` or the Windows shell, only for
   that exact host; OrcaSlicer may ask you to allow it), with a random `state`. Anycubic then sends the browser to

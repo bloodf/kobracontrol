@@ -946,8 +946,9 @@ def _merge_boxes(old, new):
     """The known boxes updated with a report's boxes, by id: fields it carries replace the old ones, boxes it
     leaves out stay. ponytail: an unplugged ACE shows until the printer reconnects (a fresh State); a report
     that omits a box is not proof the box is gone."""
-    def key(n, b):   # a box without an id is keyed by its position, so several of them stay apart
-        return b.get("id", ("at", n))
+    def key(n, b):   # a box without a usable id (none, or a list or dict) is keyed by its position, so several stay apart
+        box = b.get("id")
+        return box if isinstance(box, (int, str)) else ("at", n)
     out = {key(n, b): b for n, b in enumerate(old)}
     for n, b in enumerate(new):
         prev = out.get(key(n, b))

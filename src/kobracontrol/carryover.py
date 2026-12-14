@@ -10,11 +10,16 @@ SHARED_FILES: its folder is not keyed by Orca account, so it never takes an Anyc
 
 import json
 import os
-import shutil
+
+import usage
 
 MARKERS = ("kobracontrol-icon.png", "kobracontrol.svg", "addresses.json", "tls")   # a folder only Kobra Control writes
-FILES = ("settings.json", "addresses.json", "cloud.json", "bridge_key.txt", "wizard.json")
-SHARED_FILES = ("settings.json", "addresses.json", "wizard.json")   # no cloud.json (Anycubic sign-in), no bridge_key.txt
+FILES = ("settings.json", "addresses.json", "cloud.json", "bridge_key.txt", "wizard.json", "web_access.json",
+         "holder.json")
+# no cloud.json (Anycubic sign-in), bridge_key.txt or web_access.json (the access token's digest)
+SHARED_FILES = ("settings.json", "addresses.json", "wizard.json", "holder.json")
+TLS_DIR = "tls"                  # a found certificate and the pinned printer fingerprints
+LEDGER_FILE = "usage_ledger.json"
 SUBSCRIBED = "_subscribed"
 PLUGIN_DATA = "plugin_data"
 
@@ -89,6 +94,48 @@ def recover(folder, log=print):
     for name in FILES:   # settings.json first: the printers are what a copy cut short must not lose
         path = source if name in given else rest
         if path and os.path.isfile(os.path.join(path, name)) and not os.path.exists(os.path.join(folder, name)):
-            shutil.copy2(os.path.join(path, name), os.path.join(folder, name))
+            _copy(os.path.join(path, name), os.path.join(folder, name))
+    own_data = source if given is FILES else rest   # an Orca Cloud copy never gives a file install its tls/ or ledger
+    tls = os.path.join(own_data, TLS_DIR) if own_data else ""
+    for name in (os.listdir(tls) if tls and os.path.isdir(tls) else ()):
+        os.makedirs(os.path.join(folder, TLS_DIR), 0o700, exist_ok=True)
+        if os.path.isfile(os.path.join(tls, name)) and not os.path.exists(os.path.join(folder, TLS_DIR, name)):
+            _copy(os.path.join(tls, name), os.path.join(folder, TLS_DIR, name))
+    if own_data:
+        _merge_ledger(os.path.join(own_data, LEDGER_FILE), os.path.join(folder, LEDGER_FILE))
     log("kobracontrol: settings carried over from an earlier install (%s)" % os.path.basename(source))
     return source
+
+
+def _copy(src, dst):
+    """A new 0600 file holding src's bytes: a sign-in or key is never readable more widely, not even for a moment
+    (KBR-017). os.write, not open(fd), as in certs.py; O_EXCL never writes over a file."""
+    with open(src, "rb") as f:
+        data = f.read()
+    fd = os.open(dst, os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_NOFOLLOW", 0), 0o600)
+    try:
+        while data:
+            data = data[os.write(fd, data):]
+    finally:
+        os.close(fd)
+
+
+def _merge_ledger(src, dst):
+    """The earlier install's prints waiting to be booked and its Review list, added to the new folder's ledger under
+    its lock; nothing already there is replaced. An unreadable earlier ledger is left where it is."""
+    try:
+        jobs, unconfirmed, acknowledged = usage.LedgerStore(src).read()
+    except ValueError:
+        return
+    if not (jobs or unconfirmed or acknowledged):
+        return
+
+    def merge(their_jobs, their_unconfirmed, their_acknowledged):
+        known = {j.id for j in their_jobs}
+        ids = lambda entries: {u.get("id") for u in entries}  # noqa: E731
+        seen, done = ids(their_unconfirmed), ids(their_acknowledged)
+        return (their_jobs + [j for j in jobs if j.id not in known],
+                their_unconfirmed + [u for u in unconfirmed if u.get("id") not in seen],
+                their_acknowledged + [u for u in acknowledged if u.get("id") not in done])
+
+    usage.LedgerStore(dst).save(jobs, unconfirmed, acknowledged, merge=merge)

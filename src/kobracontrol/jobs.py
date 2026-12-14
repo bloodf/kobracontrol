@@ -3,6 +3,7 @@ and print/start with the trays the user chose. Mixed into service.Service, which
 _data(conn), log, job_options and remember_job (usage.UsageMixin). Free of the `orca` module."""
 
 import contextlib
+import math
 import os
 import re
 import secrets
@@ -94,7 +95,9 @@ def _plate_weights(z, plate):
             out = {}
             for f in p.iter("filament"):
                 try:
-                    out[int(f.get("id")) - 1] = float(f.get("used_g") or 0)
+                    grams = float(f.get("used_g") or 0)
+                    if math.isfinite(grams) and grams >= 0:   # NaN, inf or negative is never booked (KBR-022)
+                        out[int(f.get("id")) - 1] = grams
                 except (TypeError, ValueError):
                     continue
             return out
