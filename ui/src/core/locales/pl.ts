@@ -395,6 +395,7 @@ export const pl: Record<PolishKey, string> = {
   'sm.usage': 'Księguj w Spoolmanie zużycie filamentu z każdego slotu po zakończeniu wydruku',
   'sm.tagField': 'Pole tagu RFID',
   'sm.tagFieldHelp': 'Eksperymentalne. Klucz dodatkowego pola szpuli w Spoolman (na przykład kobra_tag) z SKU tagu RFID na szpuli. Gdy slot odczyta tag, szpula z tym tagiem zostanie do niego przypisana. Puste wyłącza tę funkcję.',
+  'link.expired': "Ta akcja wygasła. Sprawdź drukarkę, gniazdo i serwer Spoolman, a następnie spróbuj ponownie.",
   'tag.offer': 'Zapamiętaj tag {tag} dla: {name}. Przy następnym odczycie ta szpula zostanie przypisana sama. Tylko dla tagu zapisanego samodzielnie z własnym kodem; kod tagu fabrycznego jest taki sam na każdej szpuli tego produktu.',
   'tag.remember': 'Zapamiętaj',
   'act.tag': 'Zapamiętaj tag dla: {name}',

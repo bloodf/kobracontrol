@@ -1,6 +1,7 @@
 """The plugin's own texts in Russian, keyed by the English text (i18n.tr). Placeholders keep their order."""
 
 TEXT = {
+    'The spool link changed. Check the printer, slot and Spoolman server and try again.': 'Привязка катушки изменилась. Проверьте принтер, слот и сервер Spoolman, затем повторите попытку.',
     'The file changed. Select it again and check the details.': 'Файл изменился. Выберите его снова и проверьте сведения.',
     'the print changed. Nothing was sent. Check the current print and try again.': 'задание изменилось. Команда не отправлена. Проверьте текущее задание и повторите попытку.',
     'Skipping objects requires a supported printer in LAN mode.': 'Для пропуска объектов требуется поддерживаемый принтер в режиме LAN.',

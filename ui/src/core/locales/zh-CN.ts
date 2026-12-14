@@ -370,6 +370,7 @@ export const zhCN: Record<MessageKey, string> = {
   'sm.usage': "打印完成时，将各槽位的耗材丝用量记入 Spoolman",
   'sm.tagField': 'RFID 标签字段',
   'sm.tagFieldHelp': '实验功能。Spoolman 料盘附加字段的键（例如 kobra_tag），其中保存料盘上 RFID 标签的 SKU。槽位读到标签时，会自动关联带有该标签的料盘。留空即关闭。',
+  'link.expired': "此操作已过期。请检查打印机、料槽和 Spoolman 服务器，然后重试。",
   'tag.offer': '为 {name} 记住标签 {tag}：下次读到时自动关联此料盘。仅适用于你自己写入、带独立代码的标签；原厂标签的代码在该产品的每个料盘上都相同。',
   'tag.remember': '记住',
   'act.tag': '为 {name} 记住标签',

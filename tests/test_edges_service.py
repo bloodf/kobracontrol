@@ -1218,8 +1218,58 @@ class ServiceSpoolman(unittest.TestCase):
         with self.bound():
             self.svc.cmd_spools()
             out = self.svc.cmd_bind(0, 2)
-        self.assertEqual(out, {"bindings": {"0": 2}})
+        self.assertEqual(out["bindings"], {"0": 2})
+        self.assertTrue(out["link_token"])
         self.assertEqual(FakeSm.calls, [(2, "Anycubic Kobra X S1"), (1, "")])
+
+    def test_undo_rechecks_the_link_on_the_server_and_rejects_stale_receipts(self):
+        FakeSm.spools_data = [raw_spool(2), raw_spool(5)]
+        with self.bound():
+            token = self.svc.cmd_bind(0, 2)["link_token"]
+            self.assertNotIn("sm.invalid", token)
+            FakeSm.calls.clear()
+            FakeSm.spools_data[0]["location"] = ""
+            FakeSm.spools_data[1]["location"] = "Anycubic Kobra X S1"
+            with self.assertRaises(ValueError):
+                self.svc.cmd_unbind(0, link_token=token)
+            self.assertEqual(FakeSm.calls, [])
+            self.svc.cmd_spools()
+            current = self.svc.cmd_unbind(0)["link_token"]
+            FakeSm.calls.clear()
+            FakeSm.spools_data[1]["location"] = "Other Kobra S4"
+            with self.assertRaises(ValueError):
+                self.svc.cmd_bind(0, 5, link_token=current)
+            self.assertEqual(FakeSm.calls, [])
+            FakeSm.spools_data[1]["location"] = ""
+            self.svc.cmd_bind(0, 5, link_token=current)
+            self.assertEqual(FakeSm.calls, [(5, "Anycubic Kobra X S1")])
+            with self.assertRaises(ValueError):
+                self.svc.cmd_unbind(0, link_token=token)
+            self.assertEqual(len(FakeSm.calls), 1)
+
+    def test_undo_expires_for_another_inherited_server_or_printer(self):
+        FakeSm.spools_data = [raw_spool(5)]
+        self.target.own_spoolman_url = ""
+        self.target.spooler_origin = lambda: "http://a.invalid:8000"
+        with self.bound():
+            token = self.svc.cmd_bind(0, 5)["link_token"]
+            self.target.spooler_origin = lambda: "http://a.invalid:8001"
+            with self.assertRaises(ValueError):
+                self.svc.cmd_unbind(0, link_token=token)
+        self.target = attach(self.svc, self.conn, spoolman_url="http://a.invalid:8000")
+        with self.bound(), self.assertRaises(ValueError):
+            self.svc.cmd_unbind(0, link_token=token)
+        self.assertEqual(FakeSm.calls, [(5, "Anycubic Kobra X S1")])
+
+    def test_undo_a_replacement_restores_only_the_previous_spool(self):
+        FakeSm.spools_data = [raw_spool(2), raw_spool(5, location="Anycubic Kobra X S1")]
+        with self.bound():
+            token = self.svc.cmd_bind(0, 2)["link_token"]
+            FakeSm.calls.clear()
+            with self.assertRaises(ValueError):
+                self.svc.cmd_unbind(0, link_token=token)
+            self.svc.cmd_bind(0, 5, link_token=token)
+            self.assertEqual(FakeSm.calls, [(5, "Anycubic Kobra X S1"), (2, "")])
 
     def test_a_failed_bind_keeps_a_bind_made_meanwhile(self):
         """Neon review #11: a refused bind put back the whole links dict it saw first, wiping another slot's link made

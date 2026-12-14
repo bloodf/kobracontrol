@@ -370,6 +370,7 @@ export const de: Record<MessageKey, string> = {
   'sm.usage': "Filamentverbrauch jedes Slots nach Druckende in Spoolman verbuchen",
   'sm.tagField': 'RFID-Tag-Feld',
   'sm.tagFieldHelp': 'Experimentell. Der Schlüssel eines Spoolman-Zusatzfelds der Spule (zum Beispiel kobra_tag), das die SKU des RFID-Tags der Spule enthält. Liest ein Slot ein Tag, wird die Spule mit diesem Tag mit ihm verknüpft. Leer schaltet das aus.',
+  'link.expired': "Diese Aktion ist abgelaufen. Prüfe Drucker, Steckplatz und Spoolman-Server und versuche es erneut.",
   'tag.offer': 'Tag {tag} für {name} merken: Beim nächsten Lesen wird diese Spule automatisch verknüpft. Nur für ein selbst beschriebenes Tag mit eigenem Code; der Code eines Hersteller-Tags ist auf jeder Spule dieses Produkts gleich.',
   'tag.remember': 'Merken',
   'act.tag': 'Tag für {name} merken',

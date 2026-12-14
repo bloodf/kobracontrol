@@ -425,11 +425,32 @@ class RememberCommand(unittest.TestCase):
         self.addCleanup(delattr, FakeSm, "remember_tag")
         self.svc.spools = [sm.spool_view(raw_spool(7))]
 
-    def test_writes_the_tag_and_the_list_knows_it(self):
+    def link(self):
         attach(self.svc, FakeConn(), spoolman_url="http://sm.invalid", spoolman_tag_field="kobra_tag")
-        self.svc.cmd_remember_tag(7, "  KC-0042 ")
+        FakeSm.spools_data = [raw_spool(7)]
+        self.svc._view = lambda: {"slots": [{"global_index": 2, "tag": "KC-0042"}]}
+        return self.svc.cmd_bind(2, 7)["link_token"]
+
+    def test_writes_the_tag_and_the_list_knows_it(self):
+        token = self.link()
+        self.svc.cmd_remember_tag(7, "  KC-0042 ", slot=2, link_token=token)
         self.assertEqual(self.written, [(7, "kobra_tag", "KC-0042")])
         self.assertEqual(self.svc.spools[0]["extra"], {"kobra_tag": "KC-0042"})
+
+    def test_a_different_tag_binding_or_field_expires_the_offer(self):
+        token = self.link()
+        with self.assertRaises(ValueError):
+            self.svc.cmd_remember_tag(7, "KC-0043", slot=2, link_token=token)
+        with self.assertRaises(ValueError):
+            self.svc.cmd_remember_tag(7, "KC-0042")
+        FakeSm.spools_data[0]["location"] = ""
+        with self.assertRaises(ValueError):
+            self.svc.cmd_remember_tag(7, "KC-0042", slot=2, link_token=token)
+        FakeSm.spools_data[0]["location"] = "Anycubic Kobra X S3"
+        self.svc.target.spoolman_tag_field = "another_field"
+        with self.assertRaises(ValueError):
+            self.svc.cmd_remember_tag(7, "KC-0042", slot=2, link_token=token)
+        self.assertEqual(self.written, [])
 
     def test_refused_without_a_field_a_tag_or_a_spool(self):
         attach(self.svc, FakeConn(), spoolman_url="http://sm.invalid")

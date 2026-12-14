@@ -7,7 +7,7 @@ import Select from 'primevue/select';
 import { OuiBanner, OuiEmpty, OuiHint, OuiIcon, OuiLevel, OuiPageHeader, OuiPanel, OuiSpool, OuiStatus, OuiToolbar } from '@orca-plugins/ui-foundation/src/components';
 import { boxes, chevronDown, chevronRight, external, link as linkIcon, refresh, settings } from '@orca-plugins/ui-foundation/src/icons';
 import { levelTone, spoolFraction } from '../core/spool-level';
-import { s, openLink, openSettings, run, tracker, loadStock, loadSpools, linkDone, controlsOff, targetKnown, stockVisible } from '../app/store';
+import { s, openLink, openSettings, run, tracker, loadStock, loadSpools, linkContext, linkDone, controlsOff, targetKnown, stockVisible } from '../app/store';
 import { config, spoolmanSet as configured } from '../app/settings';
 import { t, tn, tMaybe, fmt } from '../core/i18n';
 import { allowed, remote } from '../core/host';
@@ -122,8 +122,11 @@ async function link(r: Spool) {
   const slot = chosen.value, key = sk.value?.key, name = chosenLabel.value;
   if (slot == null || !key || why.value) return;
   const was = targetSlot.value?.spool_id ?? null;
-  const res = await run({ key: `bind:${slot}`, label: t('act.stockLink'), cmd: 'stock_assign', args: { slot, spool_id: r.id, key }, timeoutMs: 60000 });
-  if (res.ok) { linkDone(slot, name, r.id, was); void loadSpools(true); }
+  const { generation, current } = linkContext();
+  if (!current()) return;
+  const res = await run({ key: `bind:${slot}`, label: t('act.stockLink'), cmd: 'stock_assign', generation, args: { slot, spool_id: r.id, key }, timeoutMs: 60000 });
+  if (!current()) return;
+  if (res.ok) { linkDone(slot, name, r.id, was, res.result?.link_token); void loadSpools(true); }
   void loadStock(false);
 }
 </script>

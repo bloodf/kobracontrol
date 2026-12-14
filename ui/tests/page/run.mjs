@@ -766,6 +766,34 @@ test('drying: running unit shows remaining time, humidity and temperature; stop 
 `);
 
 // ------------------------------------------------------------------ Spoolman and stock
+for (const change of ['printer', 'server', 'binding', 'tag']) {
+  test('Spoolman: delayed actions expire on changed ' + change, `
+    const change = ${JSON.stringify(change)};
+    const tagged = (spool_id, tag = 'KC-0042') => SLOTS().map(s => s.global_index === 4 ? {...s, spool_id, tag} : s);
+    await connect();
+    await post(CONFIG({settings: {...SETTINGS, spoolman_tag_field: 'kobra_tag'}}));
+    await post({type: 'status', data: VIEW({slots: tagged(null)})});
+    await reply(last('cmd', 'spools'), {spools: ROWS, bindings: {}});
+    await pickSpool(4, {material: '', colour: '#fafafa'});
+    await reply(last('cmd', 'bind'), {link_token: 'mine'});
+    await until(() => qa('.oui-toast-action').length === 2, 'Undo and Remember');
+    if (change === 'printer') {
+      await post({type: 'selection_changed'});
+      await reply(last('hello'), {address: '192.0.2.28', printer: 'Other Kobra', generation: 2});
+      await post({type: 'status', data: VIEW({slots: tagged(11)})});
+    } else if (change === 'server') {
+      await post(CONFIG({settings: {...SETTINGS, spoolman_tag_field: 'kobra_tag', spoolman_url: 'http://other.invalid'}}));
+    } else {
+      await post({type: 'status', data: VIEW({slots: change === 'tag' ? tagged(11, 'OTHER') : tagged(7)})});
+    }
+    await click(qa('.oui-toast-action').find(b => text(b) === 'Remember'));
+    if (change !== 'tag') await click(qa('.oui-toast-action').find(b => text(b) === 'Undo'));
+    eq(cmds('remember_tag'), [], 'never save a stale tag');
+    eq(cmds('unbind'), [], 'never clear a different spool');
+    assert(toasts().includes('expired'), 'says why the action stopped');
+  `);
+}
+
 test('Spoolman: a slot links and unlinks at once; the notification undoes it', `
   await ready(VIEW({slots: SLOTS().map(s => (s.global_index === 3 ? {...s, spool_id: 7} : s))}));
   await reply(last('cmd', 'spools'), {spools: ROWS, bindings: {}, via: 'direct'});
@@ -783,19 +811,19 @@ test('Spoolman: a slot links and unlinks at once; the notification undoes it', `
   await pickSpool(4, {material: '', colour: '#fafafa'});   // one white spool: picked at once, no dialog
   assert(!dialogOpen(), 'linking asks nothing: it is undone in one click');
   eq(cmds('bind').map(m => m.args), [{slot: 4, spool_id: 11}], 'bind');
-  await reply(last('cmd', 'bind'), {});
+  await reply(last('cmd', 'bind'), {link_token: 'linked'});
   await until(() => toasts().includes('Acme White linked to ACE 1 · Slot 2.'), 'said: ' + toasts());
   eq(text(q('.oui-toast-action')), 'Undo', 'with Undo');
   await click(q('.oui-toast-action'));
-  eq(cmds('unbind').map(m => m.args), [{slot: 4}], 'Undo puts back what was there: nothing');
+  eq(cmds('unbind').map(m => m.args), [{slot: 4, link_token: 'linked'}], 'Undo puts back what was there: nothing');
   await reply(last('cmd', 'unbind'), {});
   await pickSpool(3, {colour: null});
   assert(!dialogOpen(), 'unlinking asks nothing either');
   eq(cmds('unbind').map(m => m.args)[1], {slot: 3}, 'unbind');
-  await reply(last('cmd', 'unbind'), {});
+  await reply(last('cmd', 'unbind'), {link_token: 'unlinked'});
   await until(() => toasts().includes('Spool unlinked from ACE 1 · Slot 1.'), 'said: ' + toasts());
   await click(qa('.oui-toast-action').pop());
-  eq(cmds('bind').map(m => m.args)[1], {slot: 3, spool_id: 7}, 'Undo links the spool it had');
+  eq(cmds('bind').map(m => m.args)[1], {slot: 3, spool_id: 7, link_token: 'unlinked'}, 'Undo links the spool it had');
 `);
 
 test('Spoolman RFID tag (#155): a hand link to a slot with an unknown tag offers to remember it', `
@@ -803,13 +831,13 @@ test('Spoolman RFID tag (#155): a hand link to a slot with an unknown tag offers
   await connect(); await post(CONFIG({settings: {...SETTINGS, spoolman_tag_field: 'kobra_tag'}})); await post({type: 'status', data: VIEW({slots: TAGGED()})});
   await reply(last('cmd', 'spools'), {spools: ROWS, bindings: {}, via: 'direct'});
   await pickSpool(4, {material: '', colour: '#fafafa'});
-  await reply(last('cmd', 'bind'), {});
+  await reply(last('cmd', 'bind'), {link_token: 'with-tag'});
   await until(() => toasts().includes('Remember tag KC-0042'), 'offered: ' + toasts());
   assert(toasts().includes('a factory tag’s code is the same on every spool'), 'says it is for self-written tags: ' + toasts());
   const remember = qa('.oui-toast-action').find(b => text(b) === 'Remember');
   assert(remember, 'a Remember button: ' + qa('.oui-toast-action').map(text));
   await click(remember);
-  eq(cmds('remember_tag').map(m => m.args), [{spool_id: 11, tag: 'KC-0042'}], 'remember_tag');
+  eq(cmds('remember_tag').map(m => m.args), [{slot: 4, spool_id: 11, tag: 'KC-0042', link_token: 'with-tag'}], 'remember_tag');
   await reply(last('cmd', 'remember_tag'), {});
   await until(() => toasts().includes('Tag KC-0042 saved on Acme White in Spoolman.'), 'said: ' + toasts());
 `);
@@ -1024,10 +1052,10 @@ test('stock tab: choose the slot once on the left, then one Link per row; the no
   await click(q('[data-stock="7"]'));
   assert(!dialogOpen(), 'linking asks nothing: it is undone in one click');
   eq(cmds('stock_assign').map(m => m.args), [{slot: 4, spool_id: 7, key: 's1:3'}], 'stock_assign');
-  await reply(last('cmd', 'stock_assign'), {});
+  await reply(last('cmd', 'stock_assign'), {link_token: 'stock-link'});
   await until(() => toasts().includes('Generic Matte Black linked to ACE 1 · Slot 2.'), 'said: ' + toasts());
   await click(q('.oui-toast-action'));
-  eq(cmds('unbind').map(m => m.args), [{slot: 4}], 'Undo puts the slot back as it was: unlinked');
+  eq(cmds('unbind').map(m => m.args), [{slot: 4, link_token: 'stock-link'}], 'Undo puts the slot back as it was: unlinked');
 `);
 
 test('stock tab: inventory grouping by material, manufacturer or location keeps totals, search and linking', `
