@@ -146,7 +146,8 @@ ffmpeg; the printer's HTTP-FLV stream still plays in the page. The field is edit
 (the Device tab's page cannot ask OrcaSlicer about the stream's host). When you save a new stream on another host,
 OrcaSlicer asks whether Kobra Control may reach that host; the next start asks again with the other addresses.
 A user name and password in the URL (`rtsp://user:password@host/...`) are used for the stream only and are shown
-as `[hidden]` everywhere else.
+as `[hidden]` everywhere else. A stream set here is treated as a camera of its own: it plays for a printer reached
+through Anycubic Cloud too (instead of Anycubic's cloud camera), and while the printer is off or out of reach.
 
 ## 7. G-code checks before sending
 
