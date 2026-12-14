@@ -1,6 +1,9 @@
 """The plugin's own texts in Brazilian Portuguese, keyed by the English text (i18n.tr). Placeholders keep their order."""
 
 TEXT = {
+    'the print changed. Nothing was sent. Check the current print and try again.': 'a impressão mudou. Nada foi enviado. Confira a impressão atual e tente de novo.',
+    'Skipping objects requires a supported printer in LAN mode.': 'Para pular objetos, use uma impressora compatível no modo LAN.',
+    'skipping objects': 'pular objetos',
     # printer states, named inside sentences
     'idle': 'pronta',
     'printing': 'imprimindo',

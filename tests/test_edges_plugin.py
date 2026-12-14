@@ -1631,11 +1631,19 @@ class PageBasics(PageCase):
             getattr(self.svc, method).assert_called_once_with()
 
     def test_cmd_generation_must_be_an_int(self):
-        self.page.handle({"type": "cmd", "id": 1, "cmd": "pause", "gen": True})
-        self.page.handle({"type": "cmd", "id": 2, "cmd": "pause", "gen": 3, "args": {"x": 1}})
-        self.page.handle({"type": "cmd", "id": 3, "cmd": "pause", "gen": "3", "args": None})
+        self.page.handle({"type": "cmd", "id": 1, "cmd": "spools", "gen": True})
+        self.page.handle({"type": "cmd", "id": 2, "cmd": "spools", "gen": 3, "args": {"x": 1}})
+        self.page.handle({"type": "cmd", "id": 3, "cmd": "spools", "gen": "3", "args": None})
         self.assertEqual([c.args for c in self.svc.submit.call_args_list],
-                         [(1, "pause", {}, None), (2, "pause", {"x": 1}, 3), (3, "pause", {}, None)])
+                         [(1, "spools", {}, None), (2, "spools", {"x": 1}, 3), (3, "spools", {}, None)])
+
+    def test_print_controls_need_both_a_run_and_a_generation(self):
+        for cmd in ("pause", "resume", "stop", "objects", "skip_objects"):
+            self.page.handle({"type": "cmd", "id": 1, "cmd": cmd, "gen": 3})
+            self.page.handle({"type": "cmd", "id": 2, "cmd": cmd, "args": {"job_id": "abc"}})
+        self.svc.submit.assert_not_called()
+        self.page.handle({"type": "cmd", "id": 3, "cmd": "stop", "gen": 3, "args": {"job_id": "abc"}})
+        self.svc.submit.assert_called_once_with(3, "stop", {"job_id": "abc"}, 3)
 
     def test_cloud_print_setup_offers_no_option_it_would_drop(self):
         """Review r2 (GPT): over Anycubic Cloud the print setup offered levelling and vibration compensation, which the

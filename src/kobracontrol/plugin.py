@@ -2174,8 +2174,11 @@ class KobraControlPage(orca.pages.PagesPluginCapabilityBase):
             elif kind == "cmd":
                 svc.touch(page=page_name(browser, data))
                 gen = data.get("gen")
-                svc.submit(data.get("id"), data.get("cmd"), data.get("args") or {},
-                           gen if isinstance(gen, int) and not isinstance(gen, bool) else None)
+                cmd, args = data.get("cmd"), data.get("args") or {}
+                if cmd in ("pause", "resume", "stop", "objects", "skip_objects"):
+                    if type(gen) is not int or not isinstance(args, dict) or not args.get("job_id"):
+                        raise ValueError(tr(kobra.JOB_CHANGED))
+                svc.submit(data.get("id"), cmd, args, gen if type(gen) is int else None)
             elif kind == "allow_hosts":   # UI thread: OrcaSlicer's dialog for a printer the search found
                 if browser:   # OrcaSlicer's permission dialogs answer the user in OrcaSlicer's own tab
                     raise TabOnly()
@@ -2289,7 +2292,8 @@ class KobraControlPage(orca.pages.PagesPluginCapabilityBase):
                     result = {"id": data.get("printer")}
                 elif data.get("action") is not None:
                     log("fleet: %s on %s" % (data.get("action"), data.get("printer")))
-                    result = tab.act(rows, str(data.get("printer") or ""), data.get("action"))
+                    result = tab.act(rows, str(data.get("printer") or ""), data.get("action"),
+                                     data.get("job_id") or "", data.get("host") or "")
                 else:
                     result = {"printers": tab.summary(rows, data.get("camera") is not False, page, data.get("have"))}
                 self._post({"type": "reply", "id": data.get("id"), "result": result})

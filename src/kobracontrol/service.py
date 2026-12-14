@@ -209,7 +209,8 @@ def can_flags(view):
             "print": idle and not ro and not rinkhals.needs_lan(view),
             "console": idle and not ro and view.get("transport") == "rinkhals",   # gconsole.py: Rinkhals only
             # skip/start is Anycubic's LAN MQTT; neither the cloud orders nor Moonraker (Rinkhals) carry it here
-            "skip": (running or paused) and view.get("transport") not in ("cloud", "rinkhals")}
+            "skip": (running or paused) and bool(view.get("mode_id")) and not ro
+                    and view.get("transport") in (None, "", "lan")}
 
 
 def offline_message(conn, host):
@@ -1166,8 +1167,12 @@ class Service(LocatingMixin, FilesMixin, JobsMixin, StockMixin, UsageMixin, Clou
         """Settings > Requirements > Check everything: every connection and permission, read-only (checkup.py)."""
         return checkup.run(self, log=self.log)
 
-    def _task_id(self):
-        return self._conn().view()["task_id"] or "-1"
+    def _job(self, flag, what, job_id):
+        """Use the checked snapshot's task id. A second lookup could name a replacement print."""
+        data = self._allowed(flag, what)
+        if job_id is not None and (not job_id or job_id != data.get("job_id")):
+            raise kobra.KobraError(tr(kobra.JOB_CHANGED))
+        return data
 
     def _answer(self, reply, what, in_progress_ok=False):
         """{"confirmed": True} when the printer reported success; KobraError with its code and msg when it
@@ -1182,17 +1187,20 @@ class Service(LocatingMixin, FilesMixin, JobsMixin, StockMixin, UsageMixin, Clou
             raise
         return {"confirmed": True}
 
-    def cmd_pause(self):
-        self._allowed("pause", tr("pausing"))
-        return self._answer(self._printer().pause_print(self._task_id()), tr("the pause"), True)
+    def cmd_pause(self, job_id=None):
+        printer = self._printer()
+        data = self._job("pause", tr("pausing"), job_id)
+        return self._answer(printer.pause_print(data["task_id"] or "-1"), tr("the pause"), True)
 
-    def cmd_resume(self):
-        self._allowed("resume", tr("resuming"))
-        return self._answer(self._printer().resume_print(self._task_id()), tr("the resume"), True)   # reply action not captured
+    def cmd_resume(self, job_id=None):
+        printer = self._printer()
+        data = self._job("resume", tr("resuming"), job_id)
+        return self._answer(printer.resume_print(data["task_id"] or "-1"), tr("the resume"), True)
 
-    def cmd_stop(self):
-        self._allowed("stop", tr("stopping"))
-        return self._answer(self._printer().stop_print(self._task_id()), tr("the stop"), True)
+    def cmd_stop(self, job_id=None):
+        printer = self._printer()
+        data = self._job("stop", tr("stopping"), job_id)
+        return self._answer(printer.stop_print(data["task_id"] or "-1"), tr("the stop"), True)
 
     def cmd_set_temp(self, nozzle=None, bed=None, chamber=None):
         data = self._allowed("heat", tr("heating"))
@@ -1346,32 +1354,39 @@ class Service(LocatingMixin, FilesMixin, JobsMixin, StockMixin, UsageMixin, Clou
         lines = gconsole.check(script)
         return self._printer().console("\n".join(lines))
 
-    def _running_objects(self):
+    def _running_objects(self, job_id=None):
         """(view, object names of the running file), asked of the printer now (file/fileDetails, read-only)."""
         data = self._data()
         if data["state"] not in ("printing", "paused") or not data["filename"]:
             raise kobra.KobraError(tr("no print is running"))
+        if not can_flags(data)["skip"]:
+            raise kobra.KobraError(tr("Skipping objects requires a supported printer in LAN mode."))
+        if job_id is not None and (not job_id or job_id != data.get("job_id")):
+            raise kobra.KobraError(tr(kobra.JOB_CHANGED))
         raw = self._printer().file_details(data["filename"]).get("objects_skip_parts")
+        # The object lookup may take seconds. Never use the previous file's names on a replacement run.
+        data = self._job("skip", tr("skipping objects"), data["job_id"])
         names = [o.get("name") if isinstance(o, dict) else o for o in raw] if isinstance(raw, list) else []
         return data, [str(n) for n in names if n not in (None, "")]   # None before str(): "None" may be a name (KBR-044)
 
-    def cmd_objects(self):
-        data, names = self._running_objects()
+    def cmd_objects(self, job_id=None):
+        data, names = self._running_objects(job_id)
         known = self.object_shapes.get((self._conn().host, data["filename"]), {})
         return {"filename": data["filename"], "objects": names, "skipped": list(data["skipped_objects"]),
                 "shapes": gcode_check.match_shapes(names, known.get("shapes", {})), "bed": known.get("bed", [])}
 
-    def cmd_skip_objects(self, names):
+    def cmd_skip_objects(self, names, job_id=None):
         if not isinstance(names, list) or not names or not all(isinstance(n, str) and n for n in names):
             raise ValueError(tr("no objects chosen"))
-        data, objects = self._running_objects()
+        printer = self._printer()
+        data, objects = self._running_objects(job_id)
         unknown = [n for n in names if n not in objects]
         if unknown:
             raise ValueError(tr("not in %s: %s; nothing was skipped") % (data["filename"], ", ".join(unknown)))
         names = [n for n in names if n not in data["skipped_objects"]]   # already skipped: not sent again (KBR-044)
         if not names:
             return {"confirmed": True}
-        return self._answer(self._printer().skip_objects(names), tr("the skip"))
+        return self._answer(printer.skip_objects(names), tr("the skip"))
 
     # slots and ACE -----------------------------------------------------------------------------------
 

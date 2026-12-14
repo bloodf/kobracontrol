@@ -293,6 +293,7 @@ export const zhCN: Record<MessageKey, string> = {
   'skip.preview': "打印板预览：选择要跳过的对象",
   'skip.skipped': "已跳过",
   'skip.noOutlines': "此文件没有打印板图像：仅本次会话中从 OrcaSlicer 发送且开启了“排除对象”（工艺 > 其他）的文件才有轮廓。请从列表中选择。",
+  'skip.unsupported': "跳过对象需要在局域网模式下使用受支持的打印机。",
   'skip.notCloud': "跳过对象需要打印机的局域网连接；Anycubic Cloud 没有 Kobra Control 可发送的跳过指令。",
   'skip.notRinkhals': "跳过对象需要打印机的局域网模式；目前无法通过 Rinkhals使用。",
   'cam.title': "摄像头",

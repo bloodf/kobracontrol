@@ -1,6 +1,9 @@
 """The plugin's own texts in German, keyed by the English text (i18n.tr). Placeholders keep their order."""
 
 TEXT = {
+    'the print changed. Nothing was sent. Check the current print and try again.': 'Der Druck hat sich geändert. Es wurde nichts gesendet. Prüfe den aktuellen Druck und versuche es erneut.',
+    'Skipping objects requires a supported printer in LAN mode.': 'Zum Überspringen von Objekten ist ein unterstützter Drucker im LAN-Modus erforderlich.',
+    'skipping objects': 'Überspringen von Objekten',
     # printer states, named inside sentences
     'idle': 'bereit',
     'printing': 'mit einem Druck beschäftigt',

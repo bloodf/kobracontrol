@@ -1,6 +1,9 @@
 """The plugin's own texts in Simplified Chinese, keyed by the English text (i18n.tr). Placeholders keep their order."""
 
 TEXT = {
+    'the print changed. Nothing was sent. Check the current print and try again.': '打印任务已更改。未发送任何命令。请检查当前任务并重试。',
+    'Skipping objects requires a supported printer in LAN mode.': '跳过对象需要在局域网模式下使用受支持的打印机。',
+    'skipping objects': '跳过对象',
     # printer states, named inside sentences
     'idle': '空闲',
     'printing': '打印中',

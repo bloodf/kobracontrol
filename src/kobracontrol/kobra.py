@@ -40,6 +40,7 @@ State.view() returns one JSON-serialisable dict with exactly these keys (VIEW_KE
                    "checking", and by a terminal state); preparation phases keep the previous value
   layer, total_layers, elapsed_s, remaining_s         numbers (printer reports minutes; converted to s)
   task_id          str ("" unknown; pass it to pause/resume/stop and print/update helpers)
+  job_id           local identity of the current run, even if a printer reuses task_id and filename
   nozzle_temp, nozzle_target, bed_temp, bed_target    numbers, deg C
   chamber_temp, chamber_target  numbers, deg C; None unless the model has a chamber heater (profiles "chamber_max")
                    and the printer has reported curr_chamber_temp (set: set_idle/printing_temperature chamber=)
@@ -118,6 +119,7 @@ PRINT_JOB_ACTIONS = {"start", "pause", "resume", "stop", "finish", "query", "", 
 PRINTING = PRE_PRINT | {"printing", "resuming", "resumed", "stopping"}
 PAUSED = {"pausing", "paused", "pause"}
 TERMINAL = {"finished", "stoped", "canceled"}
+JOB_CHANGED = lazy("the print changed. Nothing was sent. Check the current print and try again.")
 
 
 class KobraError(Exception):
@@ -824,7 +826,7 @@ def print_file_payload(filename, size, mapping, task=None):
 # state reducer -------------------------------------------------------------------------------------
 EMPTY_BOX_REPORTS = 3   # empty multiColorBox answers in a row that mean "no box at all"
 VIEW_KEYS = ("connected", "state", "preparing", "box_set_failed", "camera_url_rev", "kobra_state", "printer_name", "model", "firmware", "filename", "progress",
-             "layer", "total_layers", "elapsed_s", "remaining_s", "task_id", "nozzle_temp", "nozzle_target",
+             "layer", "total_layers", "elapsed_s", "remaining_s", "task_id", "job_id", "nozzle_temp", "nozzle_target",
              "bed_temp", "bed_target", "chamber_temp", "chamber_target", "fan_pct", "light_on", "light_brightness", "speed_mode", "multi_color_box", "boxes_reported",
              "head_tools_model", "files", "file_details", "upload_url", "camera_url", "camera_urls",
              "camera_active", "storage", "skipped_objects", "pause_reason", "last_error", "updated_at", "last_job", "aux_fan_pct",
@@ -1007,7 +1009,7 @@ class State:
     """Folds report payloads into one view (see the module docstring). Thread-safe."""
 
     def __init__(self, model=""):
-        self.connected = False
+        self._connected = False
         self._in_job = self._error_end = False
         self._lock = threading.Lock()
         self._empty_boxes = 0   # empty box lists in a row (see _on_box)
@@ -1018,9 +1020,21 @@ class State:
             "light_brightness": 80, "speed_mode": 0, "multi_color_box": [], "boxes_reported": False, "head_tools_model": None, "files": [],
             "file_details": {}, "upload_url": "", "camera_url": "", "camera_urls": {}, "camera_active": False,
             "storage": {}, "skipped_objects": [], "pause_reason": None, "last_error": None, "updated_at": 0.0,
-            "box_set_failed": False, "camera_url_rev": 0, "last_job": None,
+            "box_set_failed": False, "camera_url_rev": 0, "last_job": None, "job_id": "",
             "aux_fan_pct": 0, "features": {}, "last_project": None, "phase_unit": None, "phase_channel": None,
             "mac": "", "stats": {}, "assist": None, "mode_id": ""}
+
+    @property
+    def connected(self):
+        return self._connected
+
+    @connected.setter
+    def connected(self, on):
+        with self._lock:
+            if self._connected and not on and self._v["job_id"]:
+                # A full run can finish and another start while the transport is down.
+                self._v["job_id"] = secrets.token_hex(12)
+            self._connected = bool(on)
 
     def set_model(self, mode_id, model):
         """The model code and name from the printer's credentials (profiles.py); a later info/report name wins."""
@@ -1032,13 +1046,13 @@ class State:
     def view(self):
         with self._lock:   # apply() changes all three together
             out, in_job, error_end = copy.deepcopy(self._v), self._in_job, self._error_end
-        out["connected"] = bool(self.connected)
+            out["connected"] = self.connected
         state = normalise(out["kobra_state"]) if out["kobra_state"] else "busy"  # unknown until a first report
         if state == "busy" and in_job:
             state = "printing"
         elif state == "cancelled" and error_end:
             state = "error"
-        out["state"] = state if self.connected else "offline"
+        out["state"] = state if out["connected"] else "offline"
         out["preparing"] = out["state"] == "printing" and self._preparing(out["kobra_state"], in_job)
         return out
 
@@ -1069,22 +1083,24 @@ class State:
             before = self._job_key()
             if handler:
                 handler(self, payload, _dict(payload.get("data")))
-            self._clear_skips_on_new_print(before)
+            self._update_job(before)
             self._v["updated_at"] = time.time()
 
     def _job_key(self):
         return normalise(self._v["kobra_state"]), self._v["filename"], self._v["task_id"]
 
-    def _clear_skips_on_new_print(self, before):
-        """Kobralink clears skipped objects at print start: a print starts when the state enters printing
-        from a non-print state, or when the job's filename or task id changes to a new value. "busy" (the
-        device-level state info/report may carry mid-print) counts as in-print, so it never clears."""
+    def _update_job(self, before):
+        """Name each run once. A pause or a device-level busy report belongs to the same print.
+        A new run can reuse the same file and even the same firmware task id."""
         (was, old_file, old_task), (now, new_file, new_task) = before, self._job_key()
-        active = ("printing", "paused", "busy")
-        if now != "printing":
+        if now not in ("printing", "paused") and not self._in_job:
+            if now != "busy":
+                self._v["job_id"] = ""
             return
-        if (was not in active or (new_file and old_file and new_file != old_file)
+        if (not self._v["job_id"] or was not in ("printing", "paused", "busy")
+                or (new_file and old_file and new_file != old_file)
                 or (new_task and old_task and new_task != old_task)):
+            self._v["job_id"] = secrets.token_hex(12)
             self._v["skipped_objects"] = []
 
     def _print_fields(self, d, kobra_state):

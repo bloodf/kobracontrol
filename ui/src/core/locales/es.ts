@@ -307,6 +307,7 @@ export const es: Record<MessageKey, string> = {
   'skip.preview': "Vista de la placa: elige objetos para omitir",
   'skip.skipped': "omitido",
   'skip.noOutlines': "No hay imagen de la placa para este archivo: los contornos solo vienen de archivos enviados desde OrcaSlicer en esta sesión con Excluir objetos activado (Proceso > Otros). Elige en la lista.",
+  'skip.unsupported': "Para omitir objetos se necesita una impresora compatible en modo LAN.",
   'skip.notCloud': "Omitir objetos necesita la conexión LAN de la impresora; Anycubic Cloud no tiene una orden de omitir que Kobra Control pueda enviar.",
   'skip.notRinkhals': "Omitir objetos necesita el modo LAN de la impresora; aún no está disponible a través de Rinkhals.",
 

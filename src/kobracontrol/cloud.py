@@ -827,7 +827,7 @@ class Account:
                         raise
                 self.sleep(NO_FILE_WAIT)
 
-    def control(self, pid, action):
+    def control(self, pid, action, taskid=None):
         """Pause, resume or stop (orders 2, 3, 4) the printer's active job, re-read right before sending: a job that
         already ended, or one in the other state, is never ordered about. One order at a time."""
         with self._order:
@@ -836,6 +836,8 @@ class Account:
             project = self.active_project(pid, entry)
             if project is None or _int(project.get("id")) is None:
                 raise CloudError(tr(NO_JOB) % name)
+            if taskid is not None and str(project["id"]) != str(taskid):
+                raise CloudError(tr(kobra.JOB_CHANGED))
             paused = _int(project.get("pause")) not in (None, 0)
             printing = _int(project.get("print_status")) == PRINTING
             if action == "pause" and (paused or not printing) or action == "resume" and not (paused and printing):
@@ -1078,19 +1080,19 @@ class CloudPrinter:
         self.conn.poll_now()
         return {"state": "done", "code": 200, "action": "start"}
 
-    def _control(self, action):
-        self.conn.account.control(self.conn.printer_id, action)
+    def _control(self, action, taskid):
+        self.conn.account.control(self.conn.printer_id, action, taskid)
         self.conn.poll_now()
         return {"state": "done", "code": 200}
 
     def pause_print(self, taskid="-1"):
-        return self._control("pause")
+        return self._control("pause", taskid)
 
     def resume_print(self, taskid="-1"):
-        return self._control("resume")
+        return self._control("resume", taskid)
 
     def stop_print(self, taskid="-1"):
-        return self._control("stop")
+        return self._control("stop", taskid)
 
     # The ACE: one order each, with hass-anycubic_cloud's data (_send_order_multi_color_box_*): the LAN's multiColorBox
     # data, except that a retract names no slot and drying sends remain_time null.

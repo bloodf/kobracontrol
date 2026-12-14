@@ -602,12 +602,38 @@ class PrintingCommands(Base):
         self.assertFalse(self.kinds() & {("axis", "move"), ("axis", "turnOff"), ("multiColorBox", "feedFilament"),
                                          ("print", "start"), ("print", "resume")})
 
+    def test_new_job_rejects_controls_confirmed_for_the_previous_run(self):
+        old = self.conn.view()["job_id"]
+        self.set_state("free")
+        self.set_state("printing")
+        for cmd in ("pause", "stop", "objects", "skip_objects"):
+            args = {"names": ["B"]} if cmd == "skip_objects" else {}
+            self.assertIn("print changed", self.run_cmd(cmd, job_id=old, **args)["error"])
+        self.assertFalse(self.kinds() & {("print", "pause"), ("print", "stop"), ("skip", "start"), ("file", "fileDetails")})
+
+    def test_skip_rechecks_job_after_object_lookup(self):
+        old = self.conn.view()["job_id"]
+
+        def changed(name):
+            self.set_state("free")
+            self.set_state("printing")
+            return {"objects_skip_parts": ["B"]}
+
+        with mock.patch.object(self.conn.printer, "file_details", changed):
+            self.assertIn("print changed", self.run_cmd("skip_objects", job_id=old, names=["B"])["error"])
+        self.assertFalse(self.sent("skip", "start"))
+
+    def test_unknown_printer_refuses_skip_before_asking_for_details(self):
+        self.conn.state.set_model("29999", "Unlisted")
+        self.assertIn("error", self.run_cmd("skip_objects", names=["B"]))
+        self.assertFalse(self.kinds() & {("skip", "start"), ("file", "fileDetails")})
+
     def test_pause_and_stop_carry_task_id(self):
         self.fake.reply("print", "pause", {}, state="paused")
         self.assertEqual(self.run_cmd("pause")["result"], {"confirmed": True})
         self.assertEqual(self.sent("print", "pause")[0]["data"], {"taskid": "42"})
         self.fake.reply("print", "stop", {}, state="stoped")
-        self.assertEqual(self.run_cmd("stop")["result"], {"confirmed": True})
+        self.assertEqual(self.run_cmd("stop", job_id=self.conn.view()["job_id"])["result"], {"confirmed": True})
 
     def test_printer_settings_refused_while_printing(self):
         """Print Assist and the printer's name change only on an idle printer."""

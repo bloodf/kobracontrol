@@ -418,6 +418,16 @@ class AccountTests(unittest.TestCase):
             self.account.start_print(52074, 5)
         self.assertIn("not on this Anycubic account", str(e.exception))
 
+    def test_confirmed_stop_is_never_redirected_to_a_new_cloud_project(self):
+        orders = []
+        self.api.send_order = lambda b: orders.append(b) or {"code": 1}
+        self.api.projects = [{"id": 8, "printer_id": 52074, "print_status": 1, "pause": 0}]
+        with self.assertRaisesRegex(cloud.CloudError, "print changed"):
+            self.account.control(52074, "stop", "7")
+        self.assertEqual(orders, [])
+        self.account.control(52074, "stop", "8")
+        self.assertEqual(orders[0]["project_id"], 8)
+
     def test_controls_reread_the_job(self):
         orders = []
         self.api.send_order = lambda b: orders.append(b) or {"code": 1}

@@ -308,6 +308,7 @@ export const en = {
   'skip.preview': "Plate preview: choose objects to skip",
   'skip.skipped': "skipped",
   'skip.noOutlines': "No plate picture for this file: outlines come only from files sent from OrcaSlicer in this session with Exclude objects on (Process > Others). Choose from the list.",
+  'skip.unsupported': "Skipping objects requires a supported printer in LAN mode.",
   'skip.notCloud': "Skipping objects needs the printer's LAN connection; Anycubic Cloud has no skip order Kobra Control can send.",
   'skip.notRinkhals': "Skipping objects needs the printer's LAN mode; it is not available through Rinkhals yet.",
 
@@ -1322,6 +1323,7 @@ export const ptBR: Record<MessageKey, string> = {
   'skip.preview': "Prévia da mesa: escolha objetos para pular",
   'skip.skipped': "pulado",
   'skip.noOutlines': "Sem imagem da mesa para este arquivo: os contornos vêm só de arquivos enviados do OrcaSlicer nesta sessão com Excluir objetos ativado (Processo > Outros). Escolha na lista.",
+  'skip.unsupported': "Para pular objetos, use uma impressora compatível no modo LAN.",
   'skip.notCloud': "Pular objetos exige a conexão LAN da impressora; a Anycubic Cloud não tem um comando de pular que o Kobra Control possa enviar.",
   'skip.notRinkhals': "Pular objetos exige o modo LAN da impressora; ainda não está disponível pelo Rinkhals.",
 

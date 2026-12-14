@@ -293,6 +293,7 @@ export const de: Record<MessageKey, string> = {
   'skip.preview': "Plattenvorschau: Objekte zum Überspringen wählen",
   'skip.skipped': "übersprungen",
   'skip.noOutlines': "Kein Plattenbild für diese Datei: Umrisse gibt es nur für Dateien, die in dieser Sitzung aus OrcaSlicer mit „Objekte ausschließen“ (Prozess > Sonstiges) gesendet wurden. Wähle aus der Liste.",
+  'skip.unsupported': "Zum Überspringen von Objekten ist ein unterstützter Drucker im LAN-Modus erforderlich.",
   'skip.notCloud': "Objekte überspringen braucht die LAN-Verbindung des Druckers; Anycubic Cloud hat keinen Überspringen-Befehl, den Kobra Control senden kann.",
   'skip.notRinkhals': "Objekte überspringen braucht den LAN-Modus des Druckers; über Rinkhals ist es noch nicht verfügbar.",
   'cam.title': "Kamera",

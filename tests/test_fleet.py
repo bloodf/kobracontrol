@@ -73,7 +73,7 @@ class FakeAccount:
         self.calls += 1
         return self._projects
 
-    def control(self, pid, action):
+    def control(self, pid, action, taskid=None):
         self.orders.append((pid, action))
 
 
@@ -566,6 +566,16 @@ class Actions(unittest.TestCase):
         self.assertEqual(self.svc.calls, [("192.0.2.5", "pause")])
         self.assertEqual(self.account.orders, [("7", "stop")])
 
+    def test_fleet_refuses_moved_printer_and_passes_approved_job_to_both_transports(self):
+        with self.assertRaisesRegex(kobra.KobraError, "print changed"):
+            self.fleet.act(self.rows, "a", "stop", "first", "192.0.2.9")
+        self.assertEqual(self.svc.calls, [])
+        with unittest.mock.patch.object(self.svc, "call") as call, unittest.mock.patch.object(self.account, "control") as control:
+            self.fleet.act(self.rows, "a", "stop", "first", "192.0.2.5")
+            self.fleet.act(self.rows, "c", "stop", "8", "cloud:7")
+            call.assert_called_once_with("192.0.2.5", "stop", job_id="first")
+            control.assert_called_once_with("7", "stop", "8")
+
     def test_only_listed_printers_and_known_actions(self):
         with self.assertRaises(ValueError):
             self.fleet.act(self.rows, "zzz", "pause")
@@ -675,7 +685,8 @@ class PluginMessage(unittest.TestCase):
                 fake.act.return_value = {"id": "a", "action": "pause"}
                 inner.patch(plugin, "printers_fleet", lambda svc: fake)
                 inner.patch(plugin, "printer_summaries", lambda: [{"id": "a", "host": "cloud:7"}])
-                for i, msg in enumerate(({"type": "fleet", "have": {"a": 3}}, {"type": "fleet", "printer": "a", "action": "pause"},
+                for i, msg in enumerate(({"type": "fleet", "have": {"a": 3}},
+                                         {"type": "fleet", "printer": "a", "action": "pause", "host": "cloud:7", "job_id": "8"},
                                          {"type": "fleet", "hidden": True}, {"type": "fleet", "camera": False})):
                     inner.page.handle({**msg, "id": i})
                     self.assertTrue(wait_for(lambda: inner.replies(i)), msg)
@@ -690,7 +701,7 @@ class PluginMessage(unittest.TestCase):
                 self.assertIn("not in Settings > Printers", inner.replies(11)[0]["error"])
                 self.assertEqual(sorted(used), ["a", "zz"])
                 self.assertEqual(fake.summary.call_args_list[0].args[3], {"a": 3}, "the pictures the page has")
-                fake.act.assert_called_once_with([{"id": "a", "host": "cloud:7"}], "a", "pause")
+                fake.act.assert_called_once_with([{"id": "a", "host": "cloud:7"}], "a", "pause", "8", "cloud:7")
                 fake.let_go.assert_called_once_with("tab")
                 self.assertEqual([c.args[1:3] for c in fake.summary.call_args_list], [(True, "tab"), (False, "tab")])
         result = unittest.TestResult()

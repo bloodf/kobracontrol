@@ -1,6 +1,9 @@
 """The plugin's own texts in Russian, keyed by the English text (i18n.tr). Placeholders keep their order."""
 
 TEXT = {
+    'the print changed. Nothing was sent. Check the current print and try again.': 'задание изменилось. Команда не отправлена. Проверьте текущее задание и повторите попытку.',
+    'Skipping objects requires a supported printer in LAN mode.': 'Для пропуска объектов требуется поддерживаемый принтер в режиме LAN.',
+    'skipping objects': 'пропуск объектов',
     # printer states, named inside sentences ("принтер %s"): forms that read after masculine "принтер" and also after
     # "пока принтер %s" ("%s is not possible while the printer is %s"); finished/cancelled as "после ..." phrases like Polish
     'idle': 'простаивает',

@@ -54,7 +54,7 @@ const VIEW = extra => ({connected: true, state: 'idle', preparing: false, kobra_
   box_set_failed: false, updated_at: 1700000000, mode: 'ace_hub', slots: SLOTS(), loaded_slot: 3,
   ace_units: [{id: 0, auto_feed: false, drying: DRY0}], can: {pause: false, resume: false, stop: false, move: true, heat: true, feed: true, print: true},
   profile: {known: true, verified: true, name: 'Anycubic Kobra X', mode_id: '20030', single_client: false}, ...extra});
-const PRINTING = extra => VIEW({state: 'printing', kobra_state: 'printing', filename: 'benchy.gcode', progress: 37, layer: 142, total_layers: 380, elapsed_s: 4100, remaining_s: 7000,
+const PRINTING = extra => VIEW({state: 'printing', kobra_state: 'printing', job_id: 'run-a', filename: 'benchy.gcode', progress: 37, layer: 142, total_layers: 380, elapsed_s: 4100, remaining_s: 7000,
   nozzle_temp: 219.6, nozzle_target: 220, bed_temp: 59.8, bed_target: 60, can: {pause: true, resume: false, stop: true, move: false, heat: true, feed: false, print: false}, ...extra});
 const ASSIST = {'0': true, '3': false, '4': true, '5': false};
 const CERT = {found: true, source: 'Anycubic Slicer Next'};
@@ -249,7 +249,7 @@ test('stop asks first: cancel sends nothing, confirm sends stop', `
   eq(cmds('stop'), [], 'cancel sends nothing');
   await click(q('[data-test="stop"]'));
   await yes();
-  eq(cmds('stop').map(m => [m.args, m.gen]), [[{}, 3]], 'confirmed stop for generation 3');
+  eq(cmds('stop').map(m => [m.args, m.gen]), [[{job_id: 'run-a'}, 3]], 'confirmed stop for this run on generation 3');
   await reply(last('cmd', 'stop'), true);
   await until(() => toasts().includes('Stop sent'), 'result shown');
 `);
@@ -389,11 +389,41 @@ test('motion: moves, step choice, home and motors off ask where they must', `
   assert(q('[data-move="x+"]').title.includes('idle or paused') && q('[data-test="motors-off"]').title.includes('idle or paused'), 'and say it in their tooltip: ' + q('[data-move="x+"]').title);
 `);
 
+test('job identity: a new run of the same file cancels Stop and Skip and drops late objects', `
+  await ready(PRINTING());
+  await click(byTest('stop'));
+  assert(dialogOpen(), 'Stop asks first');
+  await post({type: 'status', data: PRINTING({job_id: 'run-b'})});
+  await until(() => !dialogOpen(), 'Stop question closed');
+  eq(cmds('stop'), [], 'nothing stopped');
+  await click(byTest('skip-open'));
+  const first = last('cmd', 'objects');
+  await post({type: 'status', data: PRINTING({job_id: 'run-c'})});
+  await reply(first, {objects: ['old'], skipped: []});
+  await click(byTest('skip-open'));
+  eq(last('cmd', 'objects').args, {job_id: 'run-c'}, 'asked for the new job');
+  await reply(last('cmd', 'objects'), {objects: ['cube_1', 'cube_2'], skipped: []});
+  await click(q('#obj-1'));
+  await click(byTest('skip'));
+  assert(dialogOpen(), 'Skip asks first');
+  await post({type: 'status', data: VIEW()});
+  await post({type: 'status', data: PRINTING({job_id: 'run-d'})});
+  await until(() => !dialogOpen(), 'Skip question closed');
+  eq(cmds('skip_objects'), [], 'nothing skipped');
+  assert(!q('#obj-1'), 'no selection from the previous run');
+`);
+test('job identity: an unknown model explains why skipping is unavailable', `
+  await ready(PRINTING({profile: {known: false}, can: {pause: true, stop: true, skip: false}}));
+  await click(byTest('skip-open'));
+  assert(text(byTest('job-card')).includes('supported printer'), 'explains the model restriction');
+  eq(cmds('objects'), [], 'no object lookup');
+  assert(!byTest('stop').disabled && !byTest('pause').disabled, 'pause and stop still available');
+`);
 test('object skip: the objects command runs when the section opens; list, confirm, skip, error path', `
   await ready(PRINTING());
   assert(!byTest('skip-body') && cmds('objects').length === 0, 'closed: nothing asked yet');
   await click(byTest('skip-open'));
-  eq(cmds('objects').map(m => m.args), [{}], 'objects asked when the section opens');
+  eq(cmds('objects').map(m => m.args), [{job_id: 'run-a'}], 'objects asked for this run');
   assert(text(byTest('skip-body')).includes('Asking the printer'), 'loading state: ' + text(byTest('skip-body')));
   await reply(last('cmd', 'objects'), {filename: 'benchy.gcode', objects: ['cube_1', 'cube_2', 'cube_3'], skipped: ['cube_3']});
   eq(qa('[data-object]').map(e => e.getAttribute('data-object')), ['cube_1', 'cube_2'], 'objects minus skipped');
@@ -403,7 +433,7 @@ test('object skip: the objects command runs when the section opens; list, confir
   assert(dialogOpen() && dialogText().includes('cube_2'), 'asks, naming the object: ' + dialogText()); await no();
   eq(cmds('skip_objects'), [], 'cancel skips nothing');
   await click(byTest('skip')); await yes();
-  eq(cmds('skip_objects').map(m => m.args), [{names: ['cube_2']}], 'skip sent');
+  eq(cmds('skip_objects').map(m => m.args), [{names: ['cube_2'], job_id: 'run-a'}], 'skip sent for this run');
   await reply(last('cmd', 'skip_objects'), true);
   await until(() => cmds('objects').length === 2, 'list asked again after a skip');
   await reply(last('cmd', 'objects'), {filename: 'benchy.gcode', objects: ['cube_1', 'cube_2', 'cube_3'], skipped: ['cube_3', 'cube_2']});
@@ -470,7 +500,7 @@ test('object skip (GitHub #205): the plate picture marks objects by click or key
   await click(byTest('skip'));
   assert(dialogOpen() && dialogText().includes('cube_2') && dialogText().includes('cube_1'), 'the question names them: ' + dialogText());
   await yes();
-  eq(cmds('skip_objects').map(m => m.args), [{names: ['cube_2', 'cube_1']}], 'skip sent');
+  eq(cmds('skip_objects').map(m => m.args), [{names: ['cube_2', 'cube_1'], job_id: 'run-a'}], 'skip sent for this run');
 `);
 
 test('object skip (GitHub #205): no outlines says how to get them; over the cloud or Rinkhals it says why and asks nothing', `
@@ -3159,7 +3189,7 @@ test('printers tab: every saved printer with state, file, temperatures and pictu
   await until(() => last('fleet'), 'the tab asks the plugin');
   assert(last('fleet').camera === true, 'with pictures');
   const PIC = 'data:image/gif;base64,R0lGODlhAQABAAAAACw=';
-  const card = (o) => ({host: '', active: false, cloud: false, online: true, error: '', state: 'idle', filename: '', progress: null, left: null,
+  const card = (o) => ({host: '', active: false, cloud: false, online: true, error: '', state: 'idle', job_id: 'run-fleet', filename: '', progress: null, left: null,
     nozzle: {temp: 25, target: 0}, bed: {temp: 24, target: 0}, image: null, ...o});
   await reply(last('fleet'), {printers: [
     card({id: 'aa1', name: 'Bench Kobra', host: '192.168.1.50', active: true, state: 'printing', filename: 'benchy.gcode', progress: 42, left: 4320,
@@ -3202,7 +3232,8 @@ test('printers tab: every saved printer with state, file, temperatures and pictu
   await click(q('[data-test="fleet-stop"]', a));
   assert(dialogText().includes('Bench Kobra'), 'Stop asks first: ' + dialogText());
   await yes();
-  eq([last('fleet').printer, last('fleet').action], ['aa1', 'stop'], 'stopped after yes');
+  eq([last('fleet').printer, last('fleet').action, last('fleet').job_id, last('fleet').host],
+    ['aa1', 'stop', 'run-fleet', '192.168.1.50'], 'stopped this run on the displayed printer after yes');
   await click(q('[data-test="fleet-open"]', b));
   const m = [...sent()].reverse().find(x => x.type === 'fleet' && x.use);
   eq([m?.printer, m?.use, sent().filter(x => x.type === 'save_settings').length], ['bb2', true, 0], 'Open asks the plugin to use that printer, never saves the list');
@@ -3222,7 +3253,7 @@ test('printers tab: a job still preparing (busy) can be stopped; labels name the
   await tab('fleet');
   await until(() => last('fleet'), 'asked');
   const card = (o) => ({host: '', active: false, cloud: false, online: true, error: '', state: 'idle', filename: '', progress: null, left: null, nozzle: null, bed: null, image: null, ...o});
-  await reply(last('fleet'), {printers: [card({id: 'aa1', name: 'Bench Kobra', active: true}), card({id: 'c42', name: 'Garage K2', cloud: true, state: 'busy', filename: 'cube.gcode'})]});
+  await reply(last('fleet'), {printers: [card({id: 'aa1', name: 'Bench Kobra', active: true}), card({id: 'c42', name: 'Garage K2', host: 'cloud:42', cloud: true, state: 'busy', job_id: '274', filename: 'cube.gcode'})]});
   await until(() => q('[data-printer="c42"]'), 'cards');
   const c = q('[data-printer="c42"]');
   assert(q('[data-test="fleet-stop"]', c), 'Stop for a cloud job that is still preparing, as on the Dashboard');
@@ -3230,7 +3261,7 @@ test('printers tab: a job still preparing (busy) can be stopped; labels name the
   eq(q('[data-test="fleet-stop"]', c).getAttribute('aria-label'), 'Stop print on Garage K2', 'Stop names its printer');
   eq(q('[data-test="fleet-live"]', c).getAttribute('aria-label'), 'Live view of Garage K2', 'Live names its printer');
   await click(q('[data-test="fleet-stop"]', c)); await yes();
-  eq([last('fleet').printer, last('fleet').action], ['c42', 'stop'], 'stopped');
+  eq([last('fleet').printer, last('fleet').action, last('fleet').job_id], ['c42', 'stop', '274'], 'stopped the displayed project');
   await reply(last('fleet'), {id: 'c42', action: 'stop'});
   await until(() => toasts().includes('Garage K2: Stop sent.'), 'said, naming the printer: ' + toasts());
 `);
