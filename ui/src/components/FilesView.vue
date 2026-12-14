@@ -95,6 +95,9 @@ const details = ref<FileDetails | null>(null);
 const detailsError = ref('');
 const thumbs = ref<Record<string, string>>({});
 const options = ref({ leveling: true, vibration: true, flow: false, timelapse: false });
+// Over Anycubic Cloud no option applies (reason.cloud; plugin.print_features says the same to the print window): the
+// switches show off and the print sends them off, never a default the user can't see or change.
+const OFF = { leveling: false, vibration: false, flow: false, timelapse: false };
 // Flow calibration and time-lapse only where the printer says it has them (info/report features; unknown = offered).
 const canFlow = computed(() => s.status?.features?.flow_calibration_support !== false);
 const canTimelapse = computed(() => s.status?.features?.camera_timelapse_support !== false);
@@ -102,7 +105,7 @@ let detailSeq = 0;
 // The print options start from the settings for each file chosen (not again when only the printer answers anew).
 watch(one, () => {
   const st = config.value?.settings;
-  options.value = { leveling: st?.auto_leveling !== false, vibration: st?.vibration_compensation !== false, flow: st?.flow_calibration === true,
+  options.value = onCloud.value ? { ...OFF } : { leveling: st?.auto_leveling !== false, vibration: st?.vibration_compensation !== false, flow: st?.flow_calibration === true,
     timelapse: st?.timelapse === true };
 });
 // Another printer with the same file name selected has other slots: its details are read again once it answers
@@ -165,14 +168,15 @@ const printOff = computed(() => !!controlsOff.value || busy.value.print || track
 async function print() {
   const name = one.value;
   if (!name || printOff.value) return;
-  const flow = canFlow.value && options.value.flow, timelapse = canTimelapse.value && options.value.timelapse;
+  const o = onCloud.value ? OFF : options.value;
+  const flow = canFlow.value && o.flow, timelapse = canTimelapse.value && o.timelapse;
   const slotWarn = pick.value ? [...choice.value!.blocking, ...choice.value!.warnings].map(issueLine).join('\n') : mismatch.value ? t('files.mat.warn', { list: mismatch.value }) : '';
   const warn = [slotWarn,
     info.value && !info.value.model_ok ? t('files.modelOther', { model: info.value.printer_model }) : ''].filter(Boolean).join('\n');
   // The options are the switches right above the button: the question does not read them back, only what is wrong.
   if (!await ask({ title: t('confirm.print.title'), text: t('confirm.print.text', { name, printer: printerName.value }) + (warn ? '\n' + warn : ''),
     yes: t('confirm.print.yes'), no: t('common.cancel'), danger: !!warn })) return;
-  const r = await run({ key: 'print', label: t('act.print'), cmd: 'file_print', args: { name, auto_leveling: options.value.leveling, vibration_compensation: options.value.vibration,
+  const r = await run({ key: 'print', label: t('act.print'), cmd: 'file_print', args: { name, auto_leveling: o.leveling, vibration_compensation: o.vibration,
     flow_calibration: flow, timelapse, ...chosen(), ...where() },
     okText: t('ok.print'), timeoutMs: 60000 });
   if (r.ok) files.selected = [];

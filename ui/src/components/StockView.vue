@@ -10,6 +10,7 @@ import { levelTone, spoolFraction } from '../core/spool-level';
 import { s, openLink, openSettings, run, tracker, loadStock, loadSpools, linkDone, controlsOff, targetKnown, stockVisible } from '../app/store';
 import { config, spoolmanSet as configured } from '../app/settings';
 import { t, tn, tMaybe, fmt } from '../core/i18n';
+import { allowed, remote } from '../core/host';
 import { family, groupSlots, hexOf } from '../core/logic';
 import type { Slot, Spool } from '../app/types';
 
@@ -102,6 +103,8 @@ const age = computed(() => (own.value ? '' : t('stock.meta', { age: fmt.ago(sk.v
 const summary = computed(() => [chosenLabel.value ? t('stock.linkingTo', { slot: chosenLabel.value }) : '',
   shown.value.length < rows.value.length || !chosenLabel.value ? t('stock.count', { shown: shown.value.length, n: rows.value.length }) : ''].filter(Boolean).join(' · '));
 /** No usable list because Spooler is missing or too old: the way forward is Spooler itself. */
+// Over web access the system browser is OrcaSlicer's computer's (open_link stays there), and so are Settings.
+const canLink = allowed('cmd', 'open_link');
 const spoolerUrl = computed(() => { const sp = config.value?.spooler; return sp?.url && (!sp.installed || s.stock?.reason === 'unsupported') ? sp.url : ''; });
 /** Why there is no list: the plugin's own words for Spooler's state, else that this tab needs Spooler. A Spooler that
  *  never publishes a list for Kobra Control ("unsupported") is said so, with the way out: a Spoolman address. */
@@ -213,8 +216,8 @@ async function link(r: Spool) {
   <OuiPanel v-else flush data-test="spoolman-card">
     <OuiEmpty :icon="boxes" :state="s.stockLoading && !s.stock ? 'loading' : 'empty'" :title="none" :text="!configured && !s.spoolsLoaded ? t('sm.help') : sp?.detail || undefined">
       <template v-if="(!configured && !s.spoolsLoaded) || s.stock?.reason === 'unsupported' || spoolerUrl" #actions>
-        <Button v-if="spoolerUrl" size="small" :label="t('spooler.get')" data-test="stock-get-spooler" @click="openLink(spoolerUrl)"><template #icon><OuiIcon :icon="external" :size="14" /></template></Button>
-        <Button v-if="(!configured && !s.spoolsLoaded) || s.stock?.reason === 'unsupported'" severity="secondary" size="small" :label="t('common.openSettings')" @click="openSettings('sm-s-h')"><template #icon><OuiIcon :icon="settings" :size="14" /></template></Button>
+        <Button v-if="spoolerUrl && canLink" size="small" :label="t('spooler.get')" data-test="stock-get-spooler" @click="openLink(spoolerUrl)"><template #icon><OuiIcon :icon="external" :size="14" /></template></Button>
+        <Button v-if="!remote && ((!configured && !s.spoolsLoaded) || s.stock?.reason === 'unsupported')" severity="secondary" size="small" :label="t('common.openSettings')" @click="openSettings('sm-s-h')"><template #icon><OuiIcon :icon="settings" :size="14" /></template></Button>
       </template>
     </OuiEmpty>
   </OuiPanel>

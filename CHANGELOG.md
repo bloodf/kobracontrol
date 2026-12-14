@@ -13,6 +13,21 @@ All notable changes are listed here, in the [Keep a Changelog](https://keepachan
 - **Moving from the Orca Cloud copy back to a file install keeps your printers.** A wheel installed from a file now takes the printers, addresses and setup state of an Orca Cloud install of Kobra Control on this computer, as updates already did, never replacing a file it has. Your Anycubic Cloud sign-in and the upload key stay with the Orca Cloud copy (sign in again), and nothing is taken when more than one Orca account has Kobra Control here, because OrcaSlicer doesn't tell a plugin which account is signed in.
 - **Web access** (Settings > Web access, off by default). Open the Kobra Control page in a browser on this computer, your network or a VPN such as Tailscale while OrcaSlicer runs, and sign in with an access token shown once in Settings. The browser sees the printer and uses its controls; Settings and accounts stay in OrcaSlicer. GitHub #206, thanks @tamquy9999.
 
+### Fixed
+
+- A page request whose answer never comes (a laptop that slept, a dropped connection over web access) now gives up after a minute and says so, instead of waiting for ever: Connecting shows its Retry again, and saving settings, a slot's preset change, the skip list, the Files list, the web access token and the cloud camera stop waiting. Commands keep their own timeouts.
+- Web access: the Stock tab's Link works when Spoolman is set (it was always off with "No Spoolman address"); the browser is told only that an address is set, never the address.
+- Web access: controls that stay in OrcaSlicer are left out or off with one reason ("Open Kobra Control in OrcaSlicer for this") instead of failing after the click: Rename, Print Assist, a slot's preset Change, the cloud camera, Edit layout, the first-run search, printer choice and certificate, and the links to Settings. The page reads which messages are allowed from the web access server itself, so the two can't disagree.
+- Anycubic Cloud prints no longer carry auto-leveling or vibration compensation: no reference sends them over the cloud, so they stay out of every cloud order. The Files tab shows its options off over the cloud and sends them off. Correction to 0.31.0's "Cloud prints now carry the print window's options": the print window locks every option for a cloud printer, so none of them was ever chosen there; only the Files tab sent its defaults.
+- Web access: opening the page at a name that is not allowed (or signing in through a proxy) shows a short page saying to add the name under Kobra Control > Settings > Web access > Host names, instead of a bare `{"error": "refused"}`. The name the browser used is not repeated.
+- Printers tab: a cloud job that is still preparing has a Stop button, as on the Dashboard.
+- Translations: the Printers tab's button labels and the print setup's slot summary are whole sentences with the printer's name in them, so every language can order the words its own way.
+- Print setup: pressing Refresh and then choosing another printer no longer leaves the Refresh spinner running.
+- Skip objects: **Skip selected** is off with the same reason as the other controls while the printer is out of reach, and a skip that got no answer reads the object list again, since it may have been applied.
+- Settings: a value the plugin refuses is named by its label in your language ("check Camera stream URL"), not by its internal key, and its field is marked until a save goes through.
+- Accessibility: an object marked for skipping in the plate preview is hatched and outlined thick, not only red; the jog buttons are 44 px on a touch screen.
+- Settings > Web access: a new access token is taken off the screen once copied, or after a minute, with a note saying so.
+
 ### Security
 
 - The camera's ffmpeg may open only the stream's own protocols (`-protocol_whitelist`), so a redirect or a playlist can't make it read a local file.

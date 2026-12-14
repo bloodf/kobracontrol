@@ -19,6 +19,7 @@ import { s, link, printerName, LOG_MAX } from '../app/store';
 import { config } from '../app/settings';
 import * as bridge from '../core/bridge';
 import { t } from '../core/i18n';
+import { allowed } from '../core/host';
 
 // The dashboard standard (DESIGN.md): the printer in the page header, the print across the top, what you work on
 // (filament, controls) in the main column and what you watch (camera, moves, the printer's facts) beside it.
@@ -71,9 +72,11 @@ const RETIRED = [[{ id: 'job', x: 0, y: 0, w: 7, h: 2 }, { id: 'ace', x: 0, y: 2
 // The layout bar's texts are the foundation's own, in the page language (5.16).
 // Stored with the plugin's settings (settings "dashboard"); what the user saved here wins over a config that is older.
 const saved = ref<unknown>(undefined);
+// Over web access the layout is OrcaSlicer's: it is shown, never edited (the server keeps no layout from a browser).
+const canLayout = allowed('dashboard');
 const layout = computed({
   get: () => replaceRetired(saved.value !== undefined ? saved.value : config.value?.settings.dashboard, RETIRED, defaults.value.items),
-  set: (v: unknown) => { saved.value = v; bridge.post({ type: 'dashboard', value: v }); },
+  set: (v: unknown) => { saved.value = v; if (canLayout) bridge.post({ type: 'dashboard', value: v }); },
 });
 // The camera streams only while its widget is on the open layout.
 watch(() => { const st = validateLayout(layout.value, widgets.value, defaults.value); return st.layouts[st.active].items.map(i => i.id).join(); },
@@ -95,7 +98,7 @@ const editAt = ref<HTMLElement | null>(null);
   <OuiPageHeader v-if="!firstRun && !blank" :title="name" :meta="meta" data-test="printer-head">
     <template v-if="st?.transport === 'cloud'" #meta>{{ meta }} <OuiStatus state="idle" data-test="cloud-tag">{{ t('cloud.title') }}{{ st.rinkhals_host ? ' + Rinkhals' : '' }}</OuiStatus></template>
     <template v-else-if="st?.transport === 'rinkhals'" #meta>{{ meta }} <OuiStatus state="idle" data-test="rinkhals-tag">Rinkhals</OuiStatus><!-- the firmware's name, the same in every language --></template>
-    <template #actions><span ref="editAt" class="kc-dash-edit" /></template>
+    <template #actions><span ref="editAt" class="kc-dash-edit" :hidden="!canLayout || undefined" data-test="dash-edit-at" /></template>
   </OuiPageHeader>
 
   <!-- Always here, also on the first run: the page's messages are moved into it (App.vue). -->

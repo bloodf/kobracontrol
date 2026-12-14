@@ -22,6 +22,8 @@ const reload = () => location.reload();   // web access: the server answers with
 // (another address, another error, another command).
 const retryIn = computed(() => (s.retryAt ? Math.max(0, Math.ceil(s.retryAt - s.now / 1000)) : 0));
 const where = computed(() => s.info?.address ?? '');
+// A way to Settings, where the page has them: not over web access (they stay in OrcaSlicer), not on Settings itself.
+const settingsLink = computed(() => !remote && s.tab !== 'settings');
 // An Upload and Print from OrcaSlicer (upload bridge) never starts by itself: it waits here for Start.
 const waitingPrint = computed(() => s.status?.bridge_pending ?? null);
 function startWaiting(): void {
@@ -101,7 +103,7 @@ const needsLan = computed(() => s.status?.transport === 'rinkhals' && !!s.status
       <KcAlert :show="top === 'target'" id="kc-why" tone="warn" :title="t('fr.target.title')"
                  dismiss-key="no-target">
         {{ t('banner.target') }}
-        <template v-if="s.tab !== 'settings'" #actions>
+        <template v-if="settingsLink" #actions>
           <Button size="small" severity="secondary" :label="t('common.openSettings')" @click="openSettings('conn-h')"><template #icon><OuiIcon :icon="settings" :size="14" /></template></Button>
         </template>
       </KcAlert>
@@ -114,7 +116,7 @@ const needsLan = computed(() => s.status?.transport === 'rinkhals' && !!s.status
           {{ t('target.asleep', { printer: printerName }) }}
           <template v-if="s.lastSeen"> {{ t('target.lastSeen', { age: fmt.ago(s.lastSeen, s.now / 1000) }) }}</template>
         </p>
-        <Button v-if="s.tab !== 'settings'" size="small" severity="secondary" text :label="t('banner.connSettings')" @click="openSettings(current?.cloud ? 'cloud-h' : 'conn-h')" />
+        <Button v-if="settingsLink" size="small" severity="secondary" text :label="t('banner.connSettings')" @click="openSettings(current?.cloud ? 'cloud-h' : 'conn-h')" />
         <Button size="small" severity="secondary" text :label="t('target.tryNow')" @click="hello(true)" />
       </div>
 
@@ -123,7 +125,7 @@ const needsLan = computed(() => s.status?.transport === 'rinkhals' && !!s.status
         {{ offlineWhy }}
         <span v-if="retryIn" data-test="retry-in">{{ t('target.retryIn', { n: retryIn }) }}</span>
         <template #actions>
-          <Button v-if="s.tab !== 'settings'" size="small" severity="secondary" text :label="t('banner.connSettings')" @click="openSettings(current?.cloud ? 'cloud-h' : 'conn-h')" />
+          <Button v-if="settingsLink" size="small" severity="secondary" text :label="t('banner.connSettings')" @click="openSettings(current?.cloud ? 'cloud-h' : 'conn-h')" />
           <Button size="small" severity="secondary" :label="t('target.tryNow')" @click="hello(true)"><template #icon><OuiIcon :icon="refresh" :size="14" /></template></Button>
         </template>
       </KcAlert>

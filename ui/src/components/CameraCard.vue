@@ -6,6 +6,7 @@ import { camera, cameraOff, settings } from '@orca-plugins/ui-foundation/src/ico
 import * as bridge from '../core/bridge';
 import { s, openSettings, controlsOff, link, printerName, noFfmpeg, requirement } from '../app/store';
 import { t } from '../core/i18n';
+import { remote, remoteOff } from '../core/host';
 import type { MessageKey } from '../core/messages';
 import { Player } from '../core/player';
 import { CloudCamera, type CloudCamError, type CloudCamState } from '../core/cloudCamera';
@@ -67,6 +68,8 @@ const CLOUD_WHY: Record<CloudCamError, MessageKey> = {
   ticket: 'cam.cloud.ticket', join: 'cam.cloud.join', nokey: 'cam.cloud.nokey', timeout: 'cam.cloud.timeout', left: 'cam.cloud.left', network: 'cam.cloud.network',
   expired: 'cam.cloud.expired',
 };
+// Over web access the cloud camera stays in OrcaSlicer (its ticket is the Anycubic account's): said, never tried.
+const cloudOff = remoteOff('cmd', 'cloud_camera') || remoteOff('cmd', 'cloud_camera_sdk');
 const cloudMsg = computed(() => (cloudError.value ? t(CLOUD_WHY[cloudError.value], { error: cloudDetail.value }) : t('cam.cloud.connecting')));
 const cloudStart = () => { void cloudCam.start(); };
 let resume = false;   // left because the page was hidden: joined again when it shows
@@ -111,7 +114,10 @@ const alt = computed(() => t('cam.alt', { printer: printerName.value }));
     </template>
     <!-- The same reason as every other control: the page shows one connection state. -->
     <template v-if="onCloud">
-      <OuiEmpty v-if="cloudState === 'off' && link !== 'connected'" compact state="offline" :icon="cameraOff" :title="t('cam.unavailable')">
+      <OuiEmpty v-if="cloudOff" compact state="empty" :icon="cameraOff" :title="t('cam.unavailable')" data-test="cam-remote">
+        <span data-test="cam-why">{{ cloudOff }}</span>
+      </OuiEmpty>
+      <OuiEmpty v-else-if="cloudState === 'off' && link !== 'connected'" compact state="offline" :icon="cameraOff" :title="t('cam.unavailable')">
         <span data-test="cam-why">{{ controlsOff || t('reason.waiting') }}</span>
       </OuiEmpty>
       <OuiCamera v-else-if="cloudState === 'off'" fit="contain" state="off" :style="shape" :alt="alt" :title="t('cam.offTitle')" :text="t('cam.cloud.offHint')">
@@ -131,7 +137,7 @@ const alt = computed(() => t('cam.alt', { printer: printerName.value }));
     </template>
     <OuiEmpty v-else-if="off" compact :state="noFfmpeg ? 'empty' : 'offline'" :icon="cameraOff" :title="t('cam.unavailable')">
       <span data-test="cam-why">{{ why }}</span>
-      <template v-if="noFfmpeg" #actions><Button size="small" severity="secondary" text :label="t('cam.ffmpegSettings')" data-test="cam-req" @click="openSettings('needs-h')" /></template>
+      <template v-if="noFfmpeg && !remote" #actions><Button size="small" severity="secondary" text :label="t('cam.ffmpegSettings')" data-test="cam-req" @click="openSettings('needs-h')" /></template>
     </OuiEmpty>
     <OuiCamera v-else-if="!shown" fit="contain" state="off" :style="shape" :alt="alt" :title="t('cam.offTitle')" :text="ffmpegPending ? t('cam.checkingFfmpeg') : t('cam.offHint')">
       <template #actions><Button severity="secondary" size="small" :label="t('cam.start')" data-focus-key="camera" data-test="camera" @click="toggle"><template #icon><OuiIcon :icon="camera" :size="14" /></template></Button></template>
@@ -143,7 +149,7 @@ const alt = computed(() => t('cam.alt', { printer: printerName.value }));
         <video ref="vid" class="oui-camera-picture" :class="{ 'cam-hidden': !s.video }" muted autoplay playsinline disablepictureinpicture data-test="cam-video" :aria-label="alt"></video>
         <img v-if="!s.video && s.frame" class="oui-camera-picture" :src="s.frame" :alt="alt" draggable="false" @load="bridge.post({ type: 'frame_ack' })">
         <OuiEmpty v-else-if="!s.video" class="cam-empty" :state="s.camError ? 'error' : 'loading'" :icon="cameraOff" :title="msg" role="status" :data-reason="s.camReason">
-          <template v-if="s.camReason === 'no_ffmpeg'" #actions>
+          <template v-if="s.camReason === 'no_ffmpeg' && !remote" #actions>
             <Button size="small" severity="secondary" :label="t('cam.ffmpegSettings')" data-test="cam-settings" @click="openSettings('cam-s-h')"><template #icon><OuiIcon :icon="settings" :size="14" /></template></Button>
           </template>
         </OuiEmpty>

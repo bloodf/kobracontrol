@@ -25,6 +25,23 @@ async function pageWithIcons() {
     { cwd: repo, encoding: 'utf8', maxBuffer: 64 << 20 });
 }
 
+// Web access (KBR-033): the remote role as the server has it (webaccess.role, a config cut by webaccess.outbound), and
+// its own check of what a remote page sent. A scenario with { remote: true } runs with that boot data, and fails when
+// the page sent anything allowed() refuses: the page's gate and the server's table can't drift.
+const PY_WEB = 'import sys, json; sys.path.insert(0, "src/kobracontrol"); import webaccess; ';
+const REMOTE = JSON.parse(execFileSync('python3', ['-c', PY_WEB + `cfg = {"type": "config", "version": "0.1.0", "limits": {"nozzle_max": 300, "bed_max": 100},
+  "settings": {"host": "192.168.1.50", "printer_name": "Bench Kobra", "ui_language": "auto", "camera_enabled": False, "auto_leveling": True,
+    "vibration_compensation": True, "spoolman_url": "http://box:7912", "spoolman_auto": True, "spoolman_report_usage": True, "printers": []},
+  "certificate": {"found": True, "source": "bundled"}, "spooler": {"installed": True, "url": "https://example.org/spooler"}, "located": None}
+print(json.dumps({"role": webaccess.role(), "config": webaccess.outbound(cfg)}))`], { cwd: repo, encoding: 'utf8' }));
+// KBR-008: the print window's options over Anycubic Cloud, as the plugin's print_features gives them (all unsupported):
+// the Files tab must send the same, never a default the window would lock.
+const CLOUD_OPTIONS = JSON.parse(execFileSync('python3', ['-c', 'import sys, json; sys.path[:0] = ["src/kobracontrol", "tests"]; import fake_orca; fake_orca.install_orca(); '
+  + 'import plugin, printsetup; f = plugin.print_features("cloud:42", {"features": {}}); print(json.dumps({k: f[printsetup.FEATURES[k]] for k in printsetup.OPTIONS}))'],
+  { cwd: repo, encoding: 'utf8' }));
+const refusedByServer = sent => JSON.parse(execFileSync('python3', ['-c', PY_WEB + 'print(json.dumps([m for m in json.load(sys.stdin) if not webaccess.allowed(m)]))'],
+  { cwd: repo, encoding: 'utf8', input: JSON.stringify(sent) }));
+
 const PRELUDE = `
 const DRY0 = {status: 0, target_temp: 0, duration: 0, remain_time: 0, humidity: null, current_temp: null};
 const slot = (g, box, i, o) => ({global_index: g, box_id: box, box_pos: box < 0 ? 0 : box + 1, index: i, status: 5, type: 'PLA', color: [229, 72, 77], rfid: null, sku: null,
@@ -393,6 +410,32 @@ test('object skip: the objects command runs when the section opens; list, confir
   eq(qa('[data-object]').map(e => e.getAttribute('data-object')), ['cube_1'], 'list refreshed');
 `);
 
+test('jog pad: 44 px buttons on a touch screen (KBR-030)', `
+  await ready(VIEW());
+  const rules = [...document.styleSheets].flatMap(sh => { try { return [...sh.cssRules]; } catch { return []; } })
+    .filter(r => r.media && r.media.mediaText.includes('pointer: coarse')).map(r => r.cssText).join(' ');
+  assert(rules.includes('.kc-jogxy') && rules.includes('repeat(3, 44px) / repeat(3, 44px)') && rules.includes('.kc-z') && rules.includes('44px 44px 44px / 44px'), 'coarse pointer sizes: ' + rules);
+  const b = q('[data-move="x+"]').getBoundingClientRect();
+  assert(b.width >= 24 && b.height >= 24, 'and at least 24 px with a mouse (WCAG 2.2 minimum): ' + b.width + 'x' + b.height);
+`);
+
+test('object skip: Skip follows the page-wide controls-off reason; a skip without an answer reads the list again (KBR-027)', `
+  await ready(PRINTING());
+  await click(byTest('skip-open'));
+  await reply(last('cmd', 'objects'), {filename: 'benchy.gcode', objects: ['cube_1', 'cube_2'], skipped: []});
+  await click(q('#obj-1'));
+  assert(!byTest('skip').disabled, 'on with an object chosen');
+  await post({type: 'offline', error: 'mqtt lost'});
+  assert(byTest('skip').disabled, 'off while the printer is out of reach');
+  eq(byTest('skip').getAttribute('aria-describedby'), 'kc-why', 'pointing at the page’s reason');
+  assert(byTest('skip').title && byTest('skip').title === byTest('skip-open').title, 'and saying it, as the other controls do: ' + byTest('skip').title);
+  await post({type: 'status', data: PRINTING()});
+  await click(byTest('skip')); await yes();
+  eq(cmds('skip_objects').length, 1, 'sent');
+  const asked = cmds('objects').length;
+  await until(() => cmds('objects').length > asked, 'no answer in time: the list is read again, it may have been applied', 30000);
+`);
+
 test('object skip (GitHub #205): the plate picture marks objects by click or key, lists them in the question, greys skipped ones', `
   await ready(PRINTING());
   await click(byTest('skip-open'));
@@ -412,6 +455,10 @@ test('object skip (GitHub #205): the plate picture marks objects by click or key
   const hit = async (el, init) => { el.dispatchEvent(init ? new KeyboardEvent('keydown', {key: init, bubbles: true, cancelable: true}) : new MouseEvent('click', {bubbles: true})); await settle(); };
   await hit(obj('cube_1'));
   eq(obj('cube_1').getAttribute('data-state'), 'chosen', 'a click marks it');
+  // KBR-030: not by colour alone: a hatch and a thicker outline
+  const cs = getComputedStyle(q('polygon', obj('cube_1'))), plain = getComputedStyle(q('polygon', obj('cube_2')));
+  assert(cs.fill.includes('url(') && cs.fill.includes('kc-skip-hatch'), 'hatched: ' + cs.fill);
+  assert(parseFloat(cs.strokeWidth) >= 2 * parseFloat(plain.strokeWidth), 'outlined thicker: ' + cs.strokeWidth + ' vs ' + plain.strokeWidth);
   eq(obj('cube_1').getAttribute('aria-checked'), 'true', 'checked for a screen reader');
   assert(q('#obj-0').checked, 'the list follows the picture');
   await hit(obj('cube_1'));
@@ -2738,6 +2785,32 @@ test('settings: a failed save keeps the typed values and says why', `
   eq(q('#c-host').value, '10.0.0.9', 'typed values stay');
 `);
 
+test('settings: a refused setting is named by its label in the page language and its field is marked (KBR-028)', `
+  await ready(VIEW());
+  await tab('settings');
+  await type(q('#c-cam-url'), 'ftp://x');
+  await click(byTest('save'));
+  eq(last('save_settings').settings, {camera_url: 'ftp://x'}, 'sent');
+  await fail(last('save_settings'), 'not a valid setting: camera_url; nothing was saved', {invalid: ['camera_url']});
+  assert(alerts().includes('weren’t saved: check Camera stream URL'), 'the field by its label, never the key: ' + alerts());
+  assert(!alerts().includes('camera_url'), 'no internal name');
+  eq(q('#c-cam-url').getAttribute('aria-invalid'), 'true', 'the field is marked');
+  assert(q('#c-cam-url').classList.contains('p-invalid'), 'visibly');
+  eq(q('#c-host').getAttribute('aria-invalid'), null, 'only that one');
+  await type(q('#c-cam-url'), 'http://cam/s');
+  await click(byTest('save'));
+  await reply(last('save_settings'), {});
+  eq(q('#c-cam-url').getAttribute('aria-invalid'), null, 'a save that goes through clears the mark');
+`);
+test('settings (de): a refused setting is named in German', `
+  await ready(VIEW());
+  await tab('settings');
+  await type(q('#c-host'), '10.0.0.9');
+  await click(byTest('save'));
+  await fail(last('save_settings'), 'x', {invalid: ['host', 'web_port']});
+  const want = ${JSON.stringify([de['settings.notSaved'].replace('{error}', de['settings.invalid'].split('{fields}')[0]), de['conn.host'], de['web.port']])};
+  assert(want.every(w => alerts().includes(w)) && !/host|web_port/.test(alerts()), 'want ' + want.join(' … ') + ' in ' + alerts());
+`, { lang: 'de' });
 test('settings: a save that could not connect says so', `
   await ready(VIEW());
   await tab('settings');
@@ -2831,6 +2904,12 @@ test('settings: web access is off and on 127.0.0.1 by default; another address w
   await reply(last('web_new_token'), {token: 'TOKEN-bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb'});
   await until(() => byTest('web-token'), 'token shown');
   eq(byTest('web-token').value, 'TOKEN-bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb', 'the token, once');
+  // KBR-043: not left on screen: Copy takes it away and says so
+  Object.defineProperty(navigator, 'clipboard', {configurable: true, value: {writeText: async v => { window.__copied = v; }}});
+  await click(byTest('web-token-copy'));
+  eq(window.__copied, 'TOKEN-bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb', 'copied');
+  assert(!byTest('web-token') && !text(document.body).includes('TOKEN-b'), 'and gone from the page');
+  assert(text(q('#web-h') ?? document.body).includes('Copied. The token is no longer shown here'), 'with a note');
   await post(CONFIG({web: WEB({enabled: true, running: true, has_token: true})}));
   eq(text(byTest('web-state')), 'Listening on http://127.0.0.1:8780', 'running');
   const asked = __t.sent.filter(m => m.type === 'web_new_token').length;
@@ -2838,6 +2917,16 @@ test('settings: web access is off and on 127.0.0.1 by default; another address w
   await until(() => q('[data-dlg="yes"]'), 'a new token asks first');
   await click(q('[data-dlg="no"]'));
   eq(__t.sent.filter(m => m.type === 'web_new_token').length, asked, 'cancelled: no new token');
+  // a token nobody copied goes after a minute (the page's minute timer, run at once here)
+  await until(() => !dialogOpen(), 'the last question gone');
+  await click(byTest('web-new-token')); await yes();
+  await until(() => __t.sent.filter(m => m.type === 'web_new_token').length > asked, 'asked');
+  const real = window.setTimeout;   // after the ask: its own reply timeout is a minute too
+  window.setTimeout = (fn, ms, ...a) => real(fn, ms === 60000 ? 0 : ms, ...a);
+  await reply(last('web_new_token'), {token: 'TOKEN-cccccccccccccccccccccccccccccccccccccccc'});
+  await until(() => !byTest('web-token'), 'gone after its minute');
+  window.setTimeout = real;
+  assert(!text(document.body).includes('TOKEN-c') && text(q('#web-h') ?? document.body).includes('The token is no longer shown here. Make a new one'), 'with its note: ' + text(q('#web-h') ?? document.body));
 `);
 const CLOUD_JS = `
 const CLOUD_ON = extra => CONFIG({settings: {...SETTINGS, cloud_enabled: true, cloud_printer: '', ...extra}});
@@ -3121,6 +3210,25 @@ test('printers tab: every saved printer with state, file, temperatures and pictu
   await until(() => last('fleet')?.hidden === true, 'leaving the tab lets go of its printers');
   await post(CONFIG({settings: {...SETTINGS, printers: L.slice(0, 1), active_printer: 'aa1'}}));
   await until(() => !q('[data-tab="fleet"]'), 'the tab goes with the second printer');
+`);
+test('printers tab: a job still preparing (busy) can be stopped; labels name the printer through the catalogue', `
+  await ready(VIEW());
+  await post(CONFIG({settings: {...SETTINGS, printers: [{id: 'aa1', name: 'Bench Kobra', host: '192.168.1.50', cloud: ''}, {id: 'c42', name: 'Garage K2', host: '', cloud: '42'}], active_printer: 'aa1'}}));
+  await until(() => q('[data-tab="fleet"]'), 'the Printers tab');
+  await tab('fleet');
+  await until(() => last('fleet'), 'asked');
+  const card = (o) => ({host: '', active: false, cloud: false, online: true, error: '', state: 'idle', filename: '', progress: null, left: null, nozzle: null, bed: null, image: null, ...o});
+  await reply(last('fleet'), {printers: [card({id: 'aa1', name: 'Bench Kobra', active: true}), card({id: 'c42', name: 'Garage K2', cloud: true, state: 'busy', filename: 'cube.gcode'})]});
+  await until(() => q('[data-printer="c42"]'), 'cards');
+  const c = q('[data-printer="c42"]');
+  assert(q('[data-test="fleet-stop"]', c), 'Stop for a cloud job that is still preparing, as on the Dashboard');
+  assert(!q('[data-test="fleet-pause"]', c), 'Pause waits until it prints');
+  eq(q('[data-test="fleet-stop"]', c).getAttribute('aria-label'), 'Stop print on Garage K2', 'Stop names its printer');
+  eq(q('[data-test="fleet-live"]', c).getAttribute('aria-label'), 'Live view of Garage K2', 'Live names its printer');
+  await click(q('[data-test="fleet-stop"]', c)); await yes();
+  eq([last('fleet').printer, last('fleet').action], ['c42', 'stop'], 'stopped');
+  await reply(last('fleet'), {id: 'c42', action: 'stop'});
+  await until(() => toasts().includes('Garage K2: Stop sent.'), 'said, naming the printer: ' + toasts());
 `);
 test('printers: edit name and address (errors inline), a cloud printer keeps its cloud id, remove with a confirm, quick adds skip saved ones', `
   const L = [{id: 'aa1', name: 'Bench Kobra', host: '192.168.1.50', cloud: ''}, {id: 'bb2', name: 'Desk', host: '192.168.1.60', cloud: ''},
@@ -3525,8 +3633,11 @@ test('anycubic cloud: Files lists the cloud storage, prints without options, no 
   await reply(last('cmd', 'file_details'), {name: 'cover.gcode', thumbnail: null});
   await until(() => byTest('print-start'), 'print button');
   assert(byTest('print-options').disabled && text(byTest('options-cloud')) === 'Not available over Anycubic Cloud', 'print options off: the cloud order takes none');
+  eq(qa('[data-test="print-options"] [data-opt] input').filter(i => i.checked).map(i => i.closest('[data-opt]').dataset.opt), [], 'the switches show off: none applies');
   await click(byTest('print-start')); await yes();
   eq(cmds('file_print').map(m => m.args.name), ['cover.gcode'], 'printed by name');
+  const opts = ${JSON.stringify(CLOUD_OPTIONS)};
+  eq(Object.fromEntries(Object.keys(opts).map(k => [k, last('cmd', 'file_print').args[k]])), opts, 'every option off, as the print window has them over the cloud (print_features)');
   await reply(last('cmd', 'file_print'), {started: 'cover.gcode'});
   await click(q('[data-test="files-lists"] [data-list="usb"]'));
   await until(() => cmds('files').length === 2, 'the USB stick asked');
@@ -3932,6 +4043,17 @@ test('print setup: the printer card\'s select switches the job to another saved 
   eq(q('#pd-o-auto_leveling').checked, false, 'the new printer\\'s options');
   await click(byTest('print'));
   eq(submits()[0].options.auto_leveling, false, 'sent with them');
+`, { boot: {mode: 'print', data: {...PRINT_DATA, printer: {...PRINT_DATA.printer, id: 'a', choices: [{id: 'a', name: 'Bench Kobra'}, {id: 'b', name: 'Desk'}]}}} });
+test('print setup: Refresh, then another printer: the new printer\'s page stops the spinner (KBR-026)', PD_HELP + `
+  await until(() => sent().some(m => m.ready), 'ready posted');
+  await click(byTest('refresh'));
+  assert(sent().some(m => m.refresh), 'Refresh asked');
+  await until(() => byTest('refresh').querySelector('.p-button-loading-icon, [class*="spin"]') || byTest('refresh').classList.contains('p-button-loading'), 'spinning');
+  await pick(byTest('printer-pick'), 'Desk');
+  await post({slots: [], state: 'idle'});   // the old printer's slots answer while switching: not this page's
+  const B = JSON.parse(q('#kobra-boot').textContent).data;
+  await post({page: {...B, printer: {...B.printer, name: 'Desk', host: '192.168.1.60', id: 'b'}}});
+  assert(!byTest('refresh').classList.contains('p-button-loading') && !byTest('refresh').disabled, 'no spinner left on: ' + byTest('refresh').className);
 `, { boot: {mode: 'print', data: {...PRINT_DATA, printer: {...PRINT_DATA.printer, id: 'a', choices: [{id: 'a', name: 'Bench Kobra'}, {id: 'b', name: 'Desk'}]}}} });
 test('print setup: no printer select with one printer', PD_HELP + `
   await until(() => sent().some(m => m.ready), 'ready posted');
@@ -4442,6 +4564,94 @@ test('a hidden page lets go of its lease at once and takes it again when shown',
   eq(sent().filter(m => m.type === 'lease').length, n + 1, 'shown again: taken at once');
 `);
 
+// ------------------------------------------------------------------ web access: the remote role (KBR-005, KBR-006, KBR-033)
+// { remote: true }: the boot data and config a web access browser gets (webaccess.role, webaccess.outbound); the runner
+// fails a scenario whose page sent anything webaccess.allowed() refuses.
+test('web access: the Stock tab links spools when Spoolman is set, and its address never reaches the page', `
+  await connect();
+  await post(RCONFIG());
+  await post({type: 'status', data: VIEW()});
+  assert(RCONFIG().spoolman_set === true && !JSON.stringify(RCONFIG()).includes('box:7912'), 'whether, never where');
+  await reply(last('cmd', 'stock'), STOCK());
+  await reply(last('cmd', 'spools'), {spools: ROWS, bindings: {}});
+  await tab('stock');
+  await until(() => q('[data-stock="7"]'), 'the stock list');
+  assert(!q('[data-stock="7"]').disabled, 'Link is on');
+  assert(!text(q('[data-view="stock"]')).includes('No Spoolman address'), 'and nothing says Spoolman is missing: ' + text(q('[data-view="stock"]')));
+  await click(q('[data-stock="7"]'));
+  eq(cmds('stock_assign').map(m => m.args.spool_id), [7], 'linked');
+  await reply(last('cmd', 'stock_assign'), {});
+`, { remote: true });
+
+test('web access: without a Spoolman address the Stock tab says so', `
+  await connect();
+  await post(RCONFIG({spoolman_set: false}));
+  await post({type: 'status', data: VIEW()});
+  await reply(last('cmd', 'stock'), STOCK());
+  await tab('stock');
+  await until(() => q('[data-stock="7"]'), 'the stock list');
+  assert(q('[data-stock="7"]').disabled, 'Link is off');
+  assert(text(q('[data-view="stock"]')).includes('No Spoolman address'), 'and says why');
+  assert(!qa('[data-view="stock"] button').some(b => text(b) === 'Open settings'), 'with no way to a Settings tab this page has not got');
+`, { remote: true });
+
+test('web access: what stays in OrcaSlicer is hidden, or off with one reason', `
+  const WHY = 'Open Kobra Control in OrcaSlicer for this.';
+  await connect();
+  await post(RCONFIG());
+  await post({type: 'status', data: VIEW({assist: ASSIST})});
+  assert(!q('[data-tab="settings"]'), 'no Settings tab');
+  assert(!byTest('rename'), 'no Rename');
+  const sw = qa('[data-assist]');
+  assert(sw.length && sw.every(e => q('input', e).disabled && e.title === WHY), 'Print Assist shows the printer’s values, off, saying why: ' + sw.map(e => e.title).join('|'));
+  assert(!visible(byTest('dash-edit')) && !qa('.oui-dash-bar').some(visible), 'no Edit layout: the layout is OrcaSlicer’s');
+  eq(byTest('sync-project').title, WHY, 'Sync to project says why it is off');
+  assert(byTest('sync-project').disabled, 'and is off');
+  await until(() => last('preset_matches'), 'the slot presets are read');
+  const c = [{name: 'Generic PLA', score: 25, reasons: [['material', 'PLA']]}, {name: 'Polymaker PLA', score: 20, reasons: [['material', 'PLA']]}];
+  await reply(last('preset_matches'), {matches: [{slot: 2, name: 'Generic PLA', source: 'generic', score: 25, reasons: c[0].reasons, confident: true, candidates: c, remembered_key: ''}]});
+  await until(() => q('[data-match="2"] .oui-match-trigger'), 'slot 3 shows its preset');
+  assert(q('[data-match="2"] .oui-match-trigger').disabled, 'with no Change: preset_pick stays in OrcaSlicer');
+  await post({type: 'status', data: VIEW({transport: 'cloud'})});
+  await until(() => byTest('cam-remote'), 'the cloud camera says it is OrcaSlicer’s');
+  assert(text(byTest('cam-remote')).includes(WHY) && !q('[data-test="camera"]', q('.cam-card')), 'instead of a Turn on the server refuses');
+  for (const name of ['stock', 'files', 'dash']) await tab(name);
+`, { remote: true });
+
+test('web access: the first-run cards leave choosing the printer and the certificate to OrcaSlicer', `
+  await until(() => last('hello'), 'hello sent');
+  await post(RCONFIG());
+  await fail(last('hello'), 'Found a printer at 10.0.0.41.', {no_target: true, candidates: [{ip: '10.0.0.41', name: 'Kobra', model: 'Kobra X'}]});
+  await until(() => byTest('first-run-target'), 'the printer offered');
+  assert(!q('[data-pick-ip]') && !byTest('search-again'), 'no Use and no Search again');
+  assert(text(byTest('web-in-orca')).includes('Open Kobra Control in OrcaSlicer'), 'says where instead');
+  assert(!qa('button').some(b => text(b) === 'Connection settings'), 'and no way to Settings');
+  await post({type: 'selection_changed'});
+  await fail(last('hello'), 'No certificate', {no_certificate: true});
+  await until(() => byTest('first-run-cert'), 'the certificate card');
+  assert(!q('input', byTest('first-run-cert')) && text(byTest('web-in-orca')).includes('OrcaSlicer'), 'no certificate search here');
+`, { remote: true });
+
+test('web access: every control on every tab sends only what web access allows', `
+  await connect();
+  await post(RCONFIG());
+  await post({type: 'status', data: PRINTING({assist: ASSIST})});
+  await reply(last('cmd', 'stock'), STOCK());
+  await reply(last('cmd', 'spools'), {spools: ROWS, bindings: {}});
+  const skip = b => b.dataset.test === 'web-sign-out' || !visible(b) || b.disabled;
+  for (const name of ['dash', 'stock', 'files']) {
+    await tab(name);
+    if (name === 'files') await reply(last('cmd', 'files'), {files: [{name: 'benchy.gcode', size: 1, timestamp: 1700000000}]});
+    for (const b of qa('[data-view="' + name + '"] button')) {
+      if (!b.isConnected || skip(b)) continue;
+      b.click(); await settle();
+      if (dialogOpen()) await no();
+      document.activeElement?.dispatchEvent(new KeyboardEvent('keydown', {key: 'Escape', bubbles: true})); await settle();
+    }
+  }
+  assert(sent().filter(m => m.type === 'cmd').length > 3, 'the controls were used: ' + sent().filter(m => m.type === 'cmd').map(m => m.cmd).join(','));
+`, { remote: true });
+
 // ------------------------------------------------------------------ runner
 const workers = poolSize();   // WORKERS, default 2, 1..4: pages of one browser
 const filter = process.argv[2];
@@ -4455,7 +4665,7 @@ try {
   await Promise.all(Array.from({ length: Math.min(workers, chosen.length) }, async (_, worker) => {
     for (let k = worker; k < chosen.length; k += workers) {
       const sc = chosen[k];
-      const boot = { version: 'test', lang: sc.lang ?? 'en', pref: sc.pref ?? 'auto', ...(sc.boot ?? {}) };
+      const boot = { version: 'test', lang: sc.lang ?? 'en', pref: sc.pref ?? 'auto', ...(sc.remote ? { remote: true, role: REMOTE.role } : {}), ...(sc.boot ?? {}) };
       const file = join(dir, `p${k}.html`);
       await writeFile(file, preparePage(page, boot));
       const p = await browser.newPage();
@@ -4470,17 +4680,21 @@ try {
         // A scenario may return { carry }; its `after` runs on the same page loaded again (what the plugin stored, CARRY).
         const body = (code, carry) => `(async () => { ${HELPERS} ${PRELUDE}
           const CARRY = ${JSON.stringify(carry ?? null)};
+          const RCONFIG = extra => ({...${JSON.stringify(REMOTE.config)}, ...extra});
           await until(() => document.querySelector('#app > *'), 'app mounted');
           const __r = await (async () => { ${code} })();
           await settle();
-          return { carry: __r && __r.carry, violations: __t.violations, rejections: __t.rejections, errors: __t.errors };
+          return { carry: __r && __r.carry, violations: __t.violations, rejections: __t.rejections, errors: __t.errors, sent: __t.sent };
         })()`;
         let probe = await p.evaluate(body(sc.body));
-        if (probe.violations.length || probe.rejections.length || probe.errors.length) throw new Error('page problems: ' + JSON.stringify(probe));
+        const { sent: _sent, ...problems } = probe;
+        if (probe.violations.length || probe.rejections.length || probe.errors.length) throw new Error('page problems: ' + JSON.stringify(problems));
+        const refused = sc.remote ? refusedByServer(probe.sent) : [];
+        if (refused.length) throw new Error('sent what web access refuses: ' + JSON.stringify(refused));
         if (sc.after) {
           await p.goto(pathToFileURL(file).href);
           probe = await p.evaluate(body(sc.after, probe.carry));
-          if (probe.violations.length || probe.rejections.length || probe.errors.length) throw new Error('page problems after reload: ' + JSON.stringify(probe));
+          if (probe.violations.length || probe.rejections.length || probe.errors.length) throw new Error('page problems after reload: ' + JSON.stringify({ ...probe, sent: undefined }));
         }
         results.push({ name: sc.name, ok: true, ms: Date.now() - started });
         console.log(`ok   ${sc.name}`);

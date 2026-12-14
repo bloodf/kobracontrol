@@ -87,7 +87,7 @@ const labels = computed(() => ({ open: t('fleet.open'), inUse: t('fleet.inUse'),
 // unanswered one is said, never retried); the plugin refuses a printer that is not saved and checks the state itself.
 type Act = 'pause' | 'resume' | 'stop';
 // bridge.request as is: the Tracker owns the wait and says a late answer (ask20 inside it turned its own timeout into a late error)
-const actions = new Tracker((action, args) => bridge.request({ type: 'fleet', printer: args.id, action }), (key, params) => t(key, params), toast);
+const actions = new Tracker((action, args) => bridge.request({ type: 'fleet', printer: args.id, action }, 0), (key, params) => t(key, params), toast);
 /** The printer's own state ("printing", "paused"): the card's chip is coarser. */
 const raw = (p: OuiFleetPrinter) => { const c = byId.value.get(p.id); return c?.online ? c.state : 'offline'; };
 const busy = (p: OuiFleetPrinter, a: Act) => actions.isBusy(a + ' ' + p.id);
@@ -96,8 +96,8 @@ async function act(p: OuiFleetPrinter, action: Act): Promise<void> {
   const q = QUESTION[action];
   if ((action === 'stop' || byId.value.get(p.id)?.cloud) && !await ask({ title: t(`${q}.title`), text: t(`${q}.text`, { printer: p.name }),
     yes: t(`${q}.yes`), no: t(`${q}.no`), danger: action === 'stop' })) return;
-  const done = await actions.run({ key: action + ' ' + p.id, label: `${p.name}: ${t(`act.${action}`)}`, cmd: action, args: { id: p.id },
-    okText: `${p.name}: ${t(`ok.${action}`)}`, timeoutMs: 15000 });
+  const done = await actions.run({ key: action + ' ' + p.id, label: t('fleet.on', { name: p.name, text: t(`act.${action}`) }), cmd: action, args: { id: p.id },
+    okText: t('fleet.on', { name: p.name, text: t(`ok.${action}`) }), timeoutMs: 15000 });
   if (done.ok) void load();
 }
 
@@ -121,12 +121,13 @@ async function open(id: string): Promise<void> {
   <OuiFleet v-if="printers.length" :printers="printers" :labels="labels" summary sort :dense="printers.length >= DENSE_FROM" @open="open">
     <template #actions="{ printer: p }">
       <Button v-if="byId.get(p.id)?.cloud && p.state !== 'offline' && !remote" size="small" severity="secondary" text :label="t('fleet.live')"
-              :aria-label="t('fleet.live') + ' ' + p.name" data-test="fleet-live" @click="void open(p.id)"><template #icon><OuiIcon :icon="camera" :size="14" /></template></Button>
-      <Button v-if="raw(p) === 'printing'" size="small" severity="secondary" text :label="t('act.pause')" :aria-label="t('act.pause') + ' ' + p.name"
+              :aria-label="t('fleet.liveOn', { name: p.name })" data-test="fleet-live" @click="void open(p.id)"><template #icon><OuiIcon :icon="camera" :size="14" /></template></Button>
+      <Button v-if="raw(p) === 'printing'" size="small" severity="secondary" text :label="t('act.pause')" :aria-label="t('fleet.pauseOn', { name: p.name })"
               :disabled="busy(p, 'pause')" data-test="fleet-pause" @click="act(p, 'pause')"><template #icon><OuiIcon :icon="pauseIcon" :size="14" /></template></Button>
-      <Button v-if="raw(p) === 'paused'" size="small" severity="secondary" text :label="t('act.resume')" :aria-label="t('act.resume') + ' ' + p.name"
+      <Button v-if="raw(p) === 'paused'" size="small" severity="secondary" text :label="t('act.resume')" :aria-label="t('fleet.resumeOn', { name: p.name })"
               :disabled="busy(p, 'resume')" data-test="fleet-resume" @click="act(p, 'resume')"><template #icon><OuiIcon :icon="play" :size="14" /></template></Button>
-      <Button v-if="raw(p) === 'printing' || raw(p) === 'paused'" size="small" severity="danger" text :aria-label="t('act.stop') + ' ' + p.name"
+      <!-- busy: a cloud job that does not print yet (fleet.py); Stop works on it as on the Dashboard, Pause waits -->
+      <Button v-if="raw(p) === 'printing' || raw(p) === 'paused' || raw(p) === 'busy'" size="small" severity="danger" text :aria-label="t('fleet.stopOn', { name: p.name })"
               :title="t('act.stop')" :disabled="busy(p, 'stop')" data-test="fleet-stop" @click="act(p, 'stop')"><template #icon><OuiIcon :icon="stopIcon" :size="14" /></template></Button>
     </template>
   </OuiFleet>
