@@ -4367,10 +4367,10 @@ test('dashboard: named layouts are created, switched, renamed, reset and deleted
   await READY();
   await edit();
   await click(byTest('dash-menu')); await click(q('[data-menu="dash-new"]'));
-  await type(q('#oui-dash-name'), 'default');
+  await type(q('[data-test="dash-name"]'), 'default');
   await click(byTest('dash-name-ok'));
   assert(text(byTest('dash-strip')).includes('Another layout has this name'), 'a name in use is refused');
-  await type(q('#oui-dash-name'), 'Watch');
+  await type(q('[data-test="dash-name"]'), 'Watch');
   await click(byTest('dash-name-ok'));
   eq(saved().layouts.map(l => l.name), ['Default', 'Watch'], 'created');
   eq(saved().active, 1, 'and opened');
@@ -4384,7 +4384,7 @@ test('dashboard: named layouts are created, switched, renamed, reset and deleted
   await pick(byTest('dash-layout'), 'Watch');
   await edit();
   await click(byTest('dash-menu')); await click(q('[data-menu="dash-rename"]'));
-  await type(q('#oui-dash-name'), 'Camera view');
+  await type(q('[data-test="dash-name"]'), 'Camera view');
   await press('Enter');
   eq(saved().layouts.map(l => l.name), ['Default', 'Camera view'], 'renamed');
   await click(byTest('dash-reset'));
@@ -4402,7 +4402,7 @@ test('dashboard: named layouts are created, switched, renamed, reset and deleted
   // a second layout to bring back after the reload
   await edit();
   await click(byTest('dash-menu')); await click(q('[data-menu="dash-new"]'));
-  await type(q('#oui-dash-name'), 'Night');
+  await type(q('[data-test="dash-name"]'), 'Night');
   await press('Enter');
   await click(q('[data-remove="camera"]'));
   await click(byTest('dash-save'));
