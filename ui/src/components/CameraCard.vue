@@ -54,7 +54,9 @@ const msg = computed(() => {
 // Over Anycubic Cloud the page plays the camera itself (core/cloudCamera.ts): the plugin only hands over a ticket and
 // the player, so no lease, no ffmpeg and no stream from the plugin. With Rinkhals at the printer's LAN address, its MJPEG
 // stream comes from the plugin as on the LAN instead.
-const onCloud = computed(() => s.status?.transport === 'cloud' && !s.status?.rinkhals_host);
+// A camera stream URL from Settings is a camera of its own: it plays from the plugin over the cloud as well (KBR-014).
+const custom = computed(() => s.status?.camera_custom === true);
+const onCloud = computed(() => s.status?.transport === 'cloud' && !s.status?.rinkhals_host && !custom.value);
 const cvid = ref<HTMLVideoElement | null>(null);
 const cloudState = ref<CloudCamState>('off');
 const cloudError = ref<CloudCamError | ''>('');
@@ -93,7 +95,7 @@ watch(seen, now => {
   else if (now && resume && onCloud.value) { resume = false; cloudStart(); }
 });
 // No ffmpeg: the camera can't run at all, so it shows as off with that one reason (the plugin does not start it).
-const off = computed(() => noFfmpeg.value || (link.value !== 'connected' && !s.camOn));
+const off = computed(() => noFfmpeg.value || (link.value !== 'connected' && !s.camOn && !custom.value));
 // While a re-check runs the last answer stands; say it is being looked at again rather than only "missing".
 const why = computed(() => (noFfmpeg.value ? t(s.checking ? 'cam.checkingFfmpeg' : 'cam.noFfmpeg') : controlsOff.value || t('reason.waiting')));
 const shown = computed(() => s.camOn && !noFfmpeg.value);

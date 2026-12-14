@@ -677,12 +677,13 @@ def camera_url_for(view, host, log=None, logged=None, override="", resolve=None)
     """The stream to open, or "". A user-set override (Settings > Camera: Rinkhals mjpg-streamer, go2rtc, a
     proxy) is used as given, because the user chose that host. Anything else is the printer's own URL, and
     only when that URL's host is the printer. The printer's URL goes to ffmpeg (or to OrcaSlicer's viewer),
-    so a stream the printer announces elsewhere is never opened."""
-    if not view or not view.get("connected"):
-        return ""
+    so a stream the printer announces elsewhere is never opened. The override plays whatever the printer's state
+    or transport: it is a camera the printer does not serve (KBR-014)."""
     custom = clean_camera_url(override) if isinstance(override, str) else ""
     if custom:
         return custom
+    if not view or not view.get("connected"):
+        return ""
     url = view.get("camera_url") or ""
     try:
         parts = urllib.parse.urlsplit(url)
