@@ -14,6 +14,10 @@ Print from OrcaSlicer, monitor an Anycubic printer and match filaments to ACE sl
 - Kobra 2 Pro, Plus and Max use experimental Anycubic Cloud on stock firmware.
 - Unknown model codes connect read-only.
 
+## Connect through Anycubic Cloud
+
+Leave LAN mode off. Anycubic Slicer Next can stay closed. In **Settings > Anycubic Cloud**, choose **Sign in at Anycubic**. Finish in your browser, paste the final address privately into Kobra Control and choose your printer.
+
 ## Set up a LAN printer
 
 1. In OrcaSlicer 2.5.0 or newer, subscribe and activate Kobra Control under Plugins. Turn on LAN mode on the printer.
@@ -32,7 +36,7 @@ If the built-in player cannot show video, check FFmpeg support for your stream. 
 
 ![Manage the filament in each slot](https://raw.githubusercontent.com/bloodf/kobracontrol/main/assets/orca-cloud/kobracontrol-feature-03-ace-en.png)
 
-**ACE.** Check presets, feed or retract filament and link spools to Spoolman. On experimental Rinkhals connections, temperature setting and ACE drying stay disabled. Starting a print still requires LAN mode.
+**ACE.** Check presets, feed or retract filament and link spools to Spoolman. Cloud and Rinkhals leave heating and ACE drying off. Rinkhals needs LAN mode to start a print.
 
 ![Choose files before you print](https://raw.githubusercontent.com/bloodf/kobracontrol/main/assets/orca-cloud/kobracontrol-feature-04-files-en.png)
 
@@ -40,9 +44,9 @@ If the built-in player cannot show video, check FFmpeg support for your stream. 
 
 ## Connections and privacy
 
-Use a trusted network. LAN mode needs no Anycubic account. Spoolman and external camera connections are optional. **Web access** is off by default and uses a token. It uses plain HTTP and listens only on this computer unless you select another address. For remote access use a trusted VPN.
+Use a trusted network. LAN mode needs no Anycubic account. Spoolman and external cameras are optional. **Web access** is off by default and uses a token. It uses plain HTTP and listens only on this computer unless you select another address. For remote access use a trusted VPN.
 
-**Anycubic Cloud** is off by default and uses an unofficial interface. Signing in stores tokens locally until sign-out. Cloud printing uploads the sliced file to Anycubic storage. The experimental cloud camera connects to Agora while in use. Linux and cameras that use Amazon Kinesis Video Streams are unsupported. Read the risks in the README before enabling cloud access.
+**Anycubic Cloud** is off by default and uses an unofficial interface. Signing in stores tokens locally until sign-out. Cloud printing uploads the sliced file to Anycubic storage. The experimental camera uses Agora. Cloud video is unavailable on Linux and cameras using Amazon Kinesis Video Streams. Read the risks in the README first.
 
 No telemetry. Independent project, not made or supported by Anycubic. English, Português, Español, Deutsch, 简体中文, Polski, Русский.
 
