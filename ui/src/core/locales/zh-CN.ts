@@ -813,6 +813,8 @@ export const zhCN: Record<MessageKey, string> = {
   'cloud.endsSoon': "此次登录将于 {date} 结束。请在此之前重新登录，以保持云端打印机的连接。",
   'cloud.again': "重新登录",
   'cloud.signedIn': "已登录为 {email}",
+  'confirm.cloudSignOut.title': "退出 Anycubic Cloud 登录？",
+  'confirm.cloudSignOut.text': "通过 Anycubic Cloud 连接的所有打印机都会断开，直到你重新登录。",
   'cloud.signOut': "退出登录",
   'cloud.signedInOk': "已以 {email} 登录 Anycubic Cloud。",
   'cloud.signedOutOk': "已退出 Anycubic Cloud。",

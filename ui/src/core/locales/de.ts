@@ -813,6 +813,8 @@ export const de: Record<MessageKey, string> = {
   'cloud.endsSoon': "Diese Anmeldung endet am {date}. Melden Sie sich vorher erneut an, damit die Cloud-Drucker verbunden bleiben.",
   'cloud.again': "Erneut anmelden",
   'cloud.signedIn': "Angemeldet als {email}",
+  'confirm.cloudSignOut.title': "Von Anycubic Cloud abmelden?",
+  'confirm.cloudSignOut.text': "Alle über Anycubic Cloud verbundenen Drucker werden getrennt, bis du dich wieder anmeldest.",
   'cloud.signOut': "Abmelden",
   'cloud.signedInOk': "Bei Anycubic Cloud angemeldet als {email}.",
   'cloud.signedOutOk': "Von Anycubic Cloud abgemeldet.",

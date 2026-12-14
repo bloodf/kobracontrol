@@ -854,6 +854,8 @@ export const pl: Record<PolishKey, string> = {
   'cloud.endsSoon': "To logowanie kończy się {date}. Zaloguj się ponownie wcześniej, aby drukarki w chmurze pozostały połączone.",
   'cloud.again': "Zaloguj się ponownie",
   'cloud.signedIn': "Zalogowano jako {email}",
+  'confirm.cloudSignOut.title': "Wylogować się z Anycubic Cloud?",
+  'confirm.cloudSignOut.text': "Wszystkie drukarki połączone przez Anycubic Cloud zostaną rozłączone, dopóki nie zalogujesz się ponownie.",
   'cloud.signOut': "Wyloguj się",
   'cloud.signedInOk': "Zalogowano do Anycubic Cloud jako {email}.",
   'cloud.signedOutOk': "Wylogowano z Anycubic Cloud.",

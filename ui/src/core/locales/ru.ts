@@ -854,6 +854,8 @@ export const ru: Record<RussianKey, string> = {
   'cloud.endsSoon': 'Сеанс истекает {date}. Войдите снова до этого, чтобы облачные принтеры не отключились.',
   'cloud.again': 'Войти снова',
   'cloud.signedIn': 'Вход выполнен: {email}',
+  'confirm.cloudSignOut.title': "Выйти из Anycubic Cloud?",
+  'confirm.cloudSignOut.text': "Все принтеры, подключённые через Anycubic Cloud, отключатся, пока вы снова не войдёте.",
   'cloud.signOut': 'Выйти',
   'cloud.signedInOk': 'Вход в Anycubic Cloud выполнен: {email}.',
   'cloud.signedOutOk': 'Выход из Anycubic Cloud выполнен.',

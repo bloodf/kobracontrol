@@ -841,6 +841,8 @@ export const es: Record<MessageKey, string> = {
   'cloud.endsSoon': "Esta sesión termina el {date}. Vuelve a iniciar sesión antes para mantener conectadas las impresoras de la nube.",
   'cloud.again': "Volver a iniciar sesión",
   'cloud.signedIn': "Sesión iniciada como {email}",
+  'confirm.cloudSignOut.title': "¿Cerrar sesión en Anycubic Cloud?",
+  'confirm.cloudSignOut.text': "Todas las impresoras conectadas por Anycubic Cloud se desconectan hasta que vuelvas a iniciar sesión.",
   'cloud.signOut': "Cerrar sesión",
   'cloud.signedInOk': "Sesión iniciada en Anycubic Cloud como {email}.",
   'cloud.signedOutOk': "Sesión de Anycubic Cloud cerrada.",
