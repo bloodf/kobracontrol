@@ -21,7 +21,7 @@ import kobra  # noqa: E402
 import mqtt  # noqa: E402
 import service  # noqa: E402
 from fake_kobra import FakeKobra  # noqa: E402
-from test_cloud import ACCESS, PRINTER, FakeApi  # noqa: E402
+from test_cloud import ACCESS, PRINTER, FakeApi, jwt  # noqa: E402
 from test_service import FakeCamera, FakeSpoolman, wait  # noqa: E402
 
 
@@ -332,6 +332,21 @@ class CloudOffline(unittest.TestCase):
         with self.assertRaises(cloud.CloudError):
             printer.delete_files(["old.gcode"])
         self.assertEqual(self.api.paths(), before)
+
+    def test_a_peer_replaces_the_sign_in_while_the_first_status_request_is_in_flight(self):
+        peer = cloud.Account(self.account.store.path, http=self.api)
+        current = self.api.answers["/work/printer/getPrinters"]
+        def replace(_):
+            self.api.answers["/work/printer/getPrinters"] = current
+            peer.sign_in(jwt({"email": "someone@example.com", "exp": 4102444799}))
+            return {"code": 1, "data": []}   # the stale account had no printer
+        self.api.answers["/work/printer/getPrinters"] = replace
+        conn = self.start()
+        wait(lambda: conn.connected, timeout=4)
+        self.assertFalse(conn.held)
+        self.assertEqual(self.fake.client_ids, ["pcf_x"])
+        self.assertIs(conn._owner, self.account.identity)
+        self.assertNotIn("/work/operation/sendOrder", self.api.paths())
 
     def test_a_successful_manual_retry_clears_the_broker_refusal(self):
         self.fake.connack_code = 5

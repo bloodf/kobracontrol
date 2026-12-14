@@ -1370,9 +1370,9 @@ class ServiceCloud(unittest.TestCase):
         for cmd in (svc.cmd_cloud_find, svc.cmd_cloud_sign_out, svc.cmd_cloud_printers):
             with self.assertRaises(kobra.KobraError):
                 cmd()
-        with mock.patch.object(cloud, "slicer_dirs", return_value=[]):
+        with mock.patch.object(cloud, "slicer_dirs", side_effect=AssertionError("unexpected vendor lookup")):
             self.assertEqual(svc.cmd_cloud_state(), {"enabled": False, "signed_in": False, "expired": False, "email": "",
-                                                     "slicer_log": False, "login_url": "", "expires": 0})
+                                                     "can_import": False, "login_url": "", "expires": 0})
 
     def test_find_sign_in_from_the_slicer_logs(self):
         svc, _, _ = bare_service(self)
@@ -1391,9 +1391,9 @@ class ServiceCloud(unittest.TestCase):
         self.assertEqual(svc.cloud.tokens, ["tok", "t2"])
         self.assertEqual(svc.cmd_cloud_sign_out(), {})
         self.assertTrue(svc.cloud.signed_out)
-        with mock.patch.object(cloud, "slicer_dirs", return_value=[_tmpdir(self)]):
+        with mock.patch.object(cloud, "slicer_dirs", side_effect=AssertionError("unexpected vendor lookup")):
             self.assertEqual(svc.cmd_cloud_state(), {"enabled": True, "signed_in": True, "expired": False, "email": "a@b.c",
-                                                     "slicer_log": True, "login_url": "https://uc.makeronline.com/login/oauth/authorize?state=s",
+                                                     "can_import": True, "login_url": "https://uc.makeronline.com/login/oauth/authorize?state=s",
                                                      "expires": 0})
 
     def test_cloud_printer_list_names_models_and_flags(self):

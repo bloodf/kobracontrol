@@ -1345,7 +1345,10 @@ class CloudConnection(connection.Connection):
         # A parked connection must not reattempt a refused login. A different window can replace that
         # sign-in without notifying this process. Check only our local file while waiting for that change.
         while self.held and not self._retry.wait(1):
-            if self.account.store.stamp() != self._held_stamp and self.account.signed_in:
+            # An in-flight request may have seen the new sign-in and rejected its stale response.
+            # In that case the file stamp is current but this connection belongs to the old sign-in.
+            owner = self.account.identity
+            if (owner is not self._owner or self.account._stamp != self._held_stamp) and self.account.signed_in:
                 self._fresh = True
                 self._retry.set()
         super()._backoff(delay)
