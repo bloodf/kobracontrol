@@ -317,7 +317,8 @@ class Server(unittest.TestCase):
     def test_allowed_messages_reach_the_plugin_with_their_ids_made_this_pages(self):
         self.c.login(self.token)
         self.assertEqual(self.c.request("POST", "/orca/message", {"type": "cmd", "cmd": "pause", "id": 4})[0], 204)
-        self.assertEqual(self.messages, [{"type": "cmd", "cmd": "pause", "id": '%s%s:4' % (webaccess.REPLY_PREFIX, SID)}])
+        self.assertEqual(self.messages, [{"type": "cmd", "cmd": "pause", "id": '%s%s:4' % (webaccess.REPLY_PREFIX, SID),
+                                          "page_session": SID}])   # its own service lease (KBR-003)
 
     def test_refused_messages_never_reach_the_plugin(self):
         self.c.login(self.token)
