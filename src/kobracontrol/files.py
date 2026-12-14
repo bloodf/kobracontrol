@@ -211,11 +211,11 @@ class FilesMixin:
 
     _details_lock = threading.Lock()
 
-    def _dcache(self, printer):
-        """{file name: file_details} fetched so far from this printer (thumbnails). One dict per printer, so
-        a file of the same name on another printer never shows this one's thumbnail."""
+    def _dcache(self, printer, place=""):
+        """The last known revision and its thumbnail, by printer, storage and filename."""
         creds = getattr(printer, "creds", None)
-        key = (getattr(creds, "ip", ""), getattr(creds, "device_id", ""))
+        key = (getattr(creds, "ip", ""), getattr(creds, "device_id", ""),
+               getattr(getattr(printer, "conn", None), "printer_id", ""), place)
         with self._details_lock:
             return self.__dict__.setdefault("_details", {}).setdefault(key, {})
 
@@ -232,26 +232,36 @@ class FilesMixin:
         """Fresh list of the printer's files, as page rows (thumbnails known so far included)."""
         printer = self._printer()
         listing = printer.list_files(**self._where(printer, place))
-        cache = self._dcache(printer)
+        cache = self._dcache(printer, place)
         with self._details_lock:
-            names = {f.get("filename") for f in listing}
-            for gone in [n for n in cache if n not in names]:   # deleted (maybe re-uploaded): details are stale
-                del cache[gone]
+            revisions = {f["filename"]: (_number(f.get("size")), _number(f.get("timestamp")))
+                         for f in listing if isinstance(f, dict) and isinstance(f.get("filename"), str)}
+            for old in list(cache):
+                if old not in revisions or cache[old].get("revision", revisions[old]) != revisions[old]:
+                    del cache[old]
+            for name, rev in revisions.items():
+                cache.setdefault(name, {})["revision"] = rev
             details = dict(cache)
         return {"files": rows(listing, details, checker(printer))}
 
-    def cmd_file_details(self, name):
+    def cmd_file_details(self, name, place=""):
         printer = self._printer()
-        details = printer.file_details(checker(printer)(name))
-        cache = self._dcache(printer)
+        self._where(printer, place)
+        name = checker(printer)(name)
+        cache = self._dcache(printer, place)
+        with self._details_lock:
+            entry = cache.setdefault(name, {})
+        details = printer.file_details(name)
         with self._details_lock:   # cmd_files prunes the same dict
-            cache[name] = details
+            if cache.get(name) is not entry:
+                raise ValueError(tr("The file changed. Select it again and check the details."))
+            entry["thumbnail"] = _thumbnail(details)
         view = self._view()
         planned = plan(details, view["slots"], view["mode"], view.get("model") or "", view.get("mode_id") or "20030")
         return {"name": name, "thumbnail": _thumbnail(details), **planned, "pick": slot_choice(planned, view)}
 
     def cmd_file_print(self, name, auto_leveling=False, vibration_compensation=False, flow_calibration=False,
-                       timelapse=False, place="", pending=False, trays=None, filaments=None):
+                       timelapse=False, place="", pending=False, trays=None, filaments=None, revision=None):
         """pending: the bridge's pending print (cmd_bridge_start), whose Anycubic Cloud upload is temporary; any other
         print starts the file listed under that name, never a temporary upload left from a cancelled print."""
         self._require_idle()
@@ -269,6 +279,10 @@ class FilesMixin:
             auto_leveling = vibration_compensation = False
         cloud = uploaded is not None and where.get("place", "cloud") == "cloud"
         listed = [{"filename": name}] if pending and cloud and uploaded(name) else printer.list_files(**where)
+        if revision is not None:
+            current = next((f for f in listed if isinstance(f, dict) and f.get("filename") == name), {})
+            if not current or revision != [_number(current.get("size")), _number(current.get("timestamp"))]:
+                raise ValueError(tr("The file changed. Select it again and check the details."))
         payload = print_payload(listed, name, mapping, auto_leveling, vibration_compensation,
                                 flow_calibration=flow_calibration, timelapse=timelapse, check=checker(printer))
         if cloud and not pending:   # CloudPrinter only (never sent to a printer): the listed file, not an upload
@@ -280,11 +294,15 @@ class FilesMixin:
         printer = self._printer()
         names = valid_names(names, checker(printer))
         printer.delete_files(names, **self._where(printer, place))
-        cache = self._dcache(printer)
+        cache = self._dcache(printer, place)
         with self._details_lock:   # cmd_files iterates the same dict on another command thread
             for n in names:
                 cache.pop(n, None)
-        return self.cmd_files(place)
+        try:
+            return self.cmd_files(place)
+        except (kobra.KobraError, OSError, ValueError):
+            # The delete was acknowledged. A failed read cannot establish which names remain.
+            return {"unverified": True, "acknowledged": names}
 
     # Time-lapse videos. Neither command moves the printer, so both run while it prints too: like the file
     # commands they need only a connected printer.

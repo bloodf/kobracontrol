@@ -2479,9 +2479,8 @@ _open_dialogs_lock = threading.Lock()
 
 
 def print_features(host, data):
-    """The print options the printer at `host` takes: the cloud's print order takes none of them (cloud.start_print),
-    so over Anycubic Cloud each shows as not supported rather than chosen and then dropped."""
-    if cloud.printer_id(host or ""):
+    """Neither Anycubic Cloud nor Rinkhals forwards the print setup switches."""
+    if cloud.printer_id(host or "") or data.get("transport") == "rinkhals":
         return {feature: False for feature in printsetup.FEATURES.values()}
     return data.get("features")
 
@@ -2508,13 +2507,13 @@ def ask_print(name, plate_index, plate, host, trays, filaments, task, cancel_fn,
         remembered = printsetup.remembered_for(cfg["print_memory"], at) if cfg["remember_print_options"] else {}
         options = printsetup.offered_options(cfg, print_features(at, data), task, remembered)
         units = data.get("ace_units") or []
-        auto_feed = all(u.get("auto_feed") for u in units) if units else None
+        auto_feed = all(u.get("auto_feed") for u in units) if units and data.get("transport") != "rinkhals" else None
         ctx.update(host=at, id=cfg["active_printer"], start=start, options=options, auto_feed=auto_feed)
         # upload_only: Kobra print setup before OrcaSlicer's upload offers storing the file while the printer is busy
         ctx["upload_only"] = upload_only and not data["can"]["print"]
         printer = {"name": settings.printer_label(cfg.get("printer_name")), "host": at, "state": data["state"],
                    "can_print": data["can"]["print"], "upload_only": ctx["upload_only"], "model": model_of(data),
-                   "id": cfg["active_printer"],
+                   "id": cfg["active_printer"], "rinkhals": data.get("transport") == "rinkhals",
                    "choices": [{"id": p["id"], "name": p["name"], "address": p["host"] or ("Anycubic Cloud" if p["cloud"] else "")}
                                for p in cfg["printers"]] if settings.active(cfg) else []}
         return printsetup.page_data(printer, job, fils, data, names, start, options, auto_feed,
@@ -2533,10 +2532,11 @@ def ask_print(name, plate_index, plate, host, trays, filaments, task, cancel_fn,
     choice = printsetup.read_answer(answer, fils, data["slots"], data["mode"], start, options, auto_feed)
     ids, described = printsetup.tray_list(choice["trays"], fils, len(trays))
     feed = choice["auto_feed"] if auto_feed is not None and choice["auto_feed"] != auto_feed else None
-    args = [host, choice["remember"], {o["key"]: choice["task"][o["key"]] for o in options if not o["lock"]}]
+    args = None if data.get("transport") == "rinkhals" else [
+        host, choice["remember"], {o["key"]: choice["task"][o["key"]] for o in options if not o["lock"]}]
     return {"host": host, "trays": ids, "filaments": described, "task": choice["task"], "auto_feed": feed,
             "name": printsetup.task_name(choice["name"], job["name"]),
-            "remember": lambda: remember_choice(*args),
+            "remember": (lambda: remember_choice(*args)) if args is not None else (lambda: None),
             # the same, as data: a choice another OrcaSlicer window takes (keep_setup)
             "remember_args": args}
 

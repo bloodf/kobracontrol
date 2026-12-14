@@ -1653,6 +1653,8 @@ class PageBasics(PageCase):
         self.assertEqual({(o["key"], o["on"], o["lock"]) for o in options},
                          {(k, False, "unsupported") for k in plugin.printsetup.OPTIONS})
         self.assertEqual(plugin.print_features("192.0.2.5", {"features": {"x": 1}}), {"x": 1})
+        features = plugin.print_features("192.0.2.5", {"transport": "rinkhals", "features": {}})
+        self.assertEqual(features, {key: False for key in plugin.printsetup.FEATURES.values()})
 
     def test_openers_run_on_the_ui_thread(self):
         """Review r2 (Gemini): a link, the Anycubic sign-in or the diagnostics folder opened from a worker thread, where
@@ -2728,6 +2730,19 @@ class Dialog(PluginCase):
 
 
 class AskPrint(PluginCase):
+    def test_unavailable_rinkhals_options_do_not_overwrite_saved_lan_choices(self):
+        svc = FakeSvc()
+        svc.print_snapshot.return_value = ({**DATA, "transport": "rinkhals"}, {})
+        self.patch(plugin, "service", lambda publish=None: svc)
+        plugin.get_store().update({"remember_print_options": True})
+        self.patch(plugin, "_show_print_dialog", lambda page, host, cancel, data, build:
+                   ({"remember": False, "trays": {}, "options": {}}, data))
+        plate = printsetup.plate_summary(os.path.join(self.storage, "missing.3mf"))
+        setup = plugin.ask_print("cube", 1, plate, "10.0.0.2", [], [], {}, None)
+        setup["remember"]()
+        self.assertTrue(plugin.get_store().effective()["remember_print_options"])
+        self.assertIsNone(setup["remember_args"])
+
     def test_the_printer_changed_while_open(self):
         svc = FakeSvc()
         svc.print_snapshot.return_value = (DATA, {})

@@ -16,6 +16,8 @@ export interface RunOptions {
   label: string;
   cmd: string;
   args?: Record<string, unknown>;
+  /** A batch stays on the printer selected when it began. */
+  generation?: number;
   okText?: string;
   /** Shown instead of okText when the plugin answers {confirmed: false}: the command was sent, the printer has not reported yet. */
   sentText?: string;
@@ -34,12 +36,12 @@ export const DEFAULT_TIMEOUT_MS = 20_000;
 export class Tracker {
   readonly pending = reactive(new Map<string, Pending>());
 
-  private readonly send: (cmd: string, args: Record<string, unknown>) => Promise<any>;
+  private readonly send: (cmd: string, args: Record<string, unknown>, generation?: number) => Promise<any>;
   private readonly text: Text;
   private readonly show: Show;
   private readonly clock: Clock;
 
-  constructor(send: (cmd: string, args: Record<string, unknown>) => Promise<any>, text: Text, show: Show,
+  constructor(send: Tracker['send'], text: Text, show: Show,
     clock: Clock = { now: () => Date.now(), setTimeout: (fn, ms) => setTimeout(fn, ms) }) {
     this.send = send; this.text = text; this.show = show; this.clock = clock;
   }
@@ -55,7 +57,7 @@ export class Tracker {
     const done = () => { if (this.pending.get(o.key) === mine) this.pending.delete(o.key); };
     const timeoutMs = o.timeoutMs ?? DEFAULT_TIMEOUT_MS;
     let timedOut = false;
-    const sent = this.send(o.cmd, o.args ?? {});
+    const sent = this.send(o.cmd, o.args ?? {}, o.generation);
     const timeout = new Promise<'timeout'>(res => this.clock.setTimeout(() => res('timeout'), timeoutMs));
     try {
       const first = await Promise.race([sent.then(r => ({ r })), timeout]);

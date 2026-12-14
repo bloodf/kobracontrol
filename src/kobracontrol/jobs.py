@@ -116,7 +116,7 @@ def supported_task(view, task):
                             ("vibration_compensation", "vibration_compensation_support"),
                             ("flow_calibration", "flow_calibration_support"),
                             ("timelapse", "camera_timelapse_support")):
-        if features.get(feature) is False:
+        if view.get("transport") == "rinkhals" or features.get(feature) is False:
             task[option] = False
     return task
 

@@ -659,7 +659,7 @@ class CloudConnectionTests(unittest.TestCase):
 
     def run_cmd(self, cmd, **args):
         rid = "r%s%f" % (cmd, time.monotonic())
-        self.svc.submit(rid, cmd, args)
+        self.svc.submit(rid, cmd, args, self.svc.generation)
         return wait(lambda: next((m for m in self.published if m.get("type") == "reply" and m.get("id") == rid), None))
 
     def test_status_and_capabilities(self):

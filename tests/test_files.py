@@ -272,6 +272,32 @@ class MixinTests(unittest.TestCase):
         first.files.append({"filename": "a.gcode", "size": 1, "timestamp": 1})
         self.assertIsNone(h.cmd_files()["files"][-1]["thumbnail"])
 
+    def test_replacing_a_file_invalidates_its_preview_and_print_approval(self):
+        h = Host()
+        h.cmd_files()
+        h.cmd_file_details("a.gcode")
+        self.assertTrue(h.cmd_files()["files"][1]["thumbnail"])
+        h.printer.files[1]["timestamp"] = 11
+        self.assertIsNone(h.cmd_files()["files"][1]["thumbnail"])
+        with self.assertRaisesRegex(ValueError, "changed"):
+            h.cmd_file_print("a.gcode", revision=[100, 10])
+        self.assertFalse(h.printer.started)
+        h.cmd_file_print("a.gcode", revision=[100, 11])
+        self.assertEqual(len(h.printer.started), 1)
+
+    def test_an_acknowledged_delete_survives_a_failed_refresh(self):
+        h = Host()
+
+        def failed():
+            raise kobra.KobraError("refresh timed out")
+
+        h.printer.list_files = failed
+        self.assertEqual(h.cmd_file_delete(["a.gcode"]), {"unverified": True, "acknowledged": ["a.gcode"]})
+        self.assertEqual(h.printer.deleted, ["a.gcode"])
+        h.printer.delete_files = lambda names: failed()
+        with self.assertRaisesRegex(kobra.KobraError, "refresh timed out"):
+            h.cmd_file_delete(["b.gcode"])
+
     def test_videos_list_and_delete(self):
         h = Host()
         self.assertEqual([v["name"] for v in h.cmd_videos()["videos"]], ["benchy", "cube"])

@@ -21,7 +21,7 @@ import { issueText as issueTextOf, issueTone, slotName } from './slots';
 
 interface Option { key: string; on: boolean; lock: '' | 'setting' | 'unsupported' }
 interface Data {
-  printer: { name: string; host: string; state: string; can_print: boolean; model?: string;
+  printer: { name: string; host: string; state: string; can_print: boolean; model?: string; rinkhals?: boolean;
     /** Kobra print setup before OrcaSlicer's upload, printer busy: the file may be stored without printing. */ upload_only?: boolean;
     /** The saved printer in use and the ones to pick from (Settings > Printers; none: no choice). */ id?: string; choices?: { id: string; name: string; address?: string }[] };
   job: { name?: string; plate?: number; seconds?: number; grams?: number; metres?: number; thumbnail?: string };
@@ -166,9 +166,10 @@ onBeforeUnmount(() => document.removeEventListener('keydown', onKey, true));
 
     <section aria-labelledby="pd-fils" class="pd-section">
       <h2 id="pd-fils" class="oui-sr">{{ t('pd.filaments') }}</h2>
+      <p v-if="D.printer.rinkhals" class="pd-note">{{ t('files.pick.rinkhals') }}</p>
       <div class="pd-chips">
         <SlotPicker v-for="f in D.filaments" :key="f.index" :filament="f" :slots="slots" :tray="trays[String(f.index)] ?? -1"
-                    :disabled="locked" :invalid="invalid(f.index)" @pick="v => pick(f.index, v)" />
+                    :disabled="locked || D.printer.rinkhals" :invalid="invalid(f.index)" @pick="v => pick(f.index, v)" />
       </div>
       <ul v-if="issues.length" class="pd-issues" role="list" aria-live="polite">
         <li v-for="i in issues" :key="i.id" class="pd-note" :data-tone="tone(i)" :data-kind="i.kind">{{ issueText(i) }}</li>
@@ -202,6 +203,7 @@ onBeforeUnmount(() => document.removeEventListener('keydown', onKey, true));
 
     <section class="pd-section" aria-labelledby="pd-o">
       <h2 id="pd-o" class="pd-h">{{ t('pd.options') }}</h2>
+      <p v-if="D.printer.rinkhals" class="pd-note">{{ t('files.optionsRinkhals') }}</p>
       <div class="pd-opts">
         <div v-for="o in shownOptions" :key="o.key" class="pd-opt" :data-option="o.key" :data-locked="(o.lock || locked) || undefined">
           <label :for="`pd-o-${o.key}`">{{ t(OPTION_LABEL[o.key]) }}</label>
@@ -215,7 +217,7 @@ onBeforeUnmount(() => document.removeEventListener('keydown', onKey, true));
           <ToggleSwitch v-model="autoFeed" input-id="pd-o-feed" :disabled="locked" :pt="{ input: { 'aria-describedby': 'pd-o-feed-why' } }" />
         </div>
       </div>
-      <label class="pd-check" for="pd-remember"><Checkbox v-model="remember" input-id="pd-remember" binary :disabled="sent" data-test="remember" />{{ t('pd.remember') }}</label>
+      <label v-if="!D.printer.rinkhals" class="pd-check" for="pd-remember"><Checkbox v-model="remember" input-id="pd-remember" binary :disabled="sent" data-test="remember" />{{ t('pd.remember') }}</label>
     </section>
   </main>
 

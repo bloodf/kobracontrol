@@ -116,7 +116,7 @@ class Base(unittest.TestCase):
 
     def run_cmd(self, cmd, timeout=8.0, **args):
         rid = "r%d" % len(self.published) + cmd + str(time.monotonic())
-        self.svc.submit(rid, cmd, args)
+        self.svc.submit(rid, cmd, args, self.svc.generation)
         return wait(lambda: next((m for m in self.published if m.get("type") == "reply" and m.get("id") == rid), None),
                     timeout)
 
@@ -227,6 +227,15 @@ class Connect(Base):
         self.svc.submit("x", "connect", {}, gen=self.svc.generation + 5)
         reply = wait(lambda: next((m for m in self.published if m.get("id") == "x"), None))
         self.assertEqual(reply["error"], service.STALE)
+
+    def test_destructive_file_commands_never_default_to_the_current_printer(self):
+        for cmd, args in (("video_delete", {"name": "a.mp4"}), ("file_delete", {"names": ["a.gcode"]}),
+                          ("file_print", {"name": "a.gcode"})):
+            with mock.patch.object(self.svc, "cmd_" + cmd) as command:
+                self.svc.submit(cmd, cmd, args)
+                reply = wait(lambda: next((m for m in self.published if m.get("id") == cmd), None))
+                self.assertEqual(reply.get("error"), service.STALE)
+                command.assert_not_called()
 
     def test_unknown_command(self):
         self.assertIn("unknown command", self.run_cmd("__class__")["error"])

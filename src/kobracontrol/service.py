@@ -585,7 +585,7 @@ class Service(LocatingMixin, FilesMixin, JobsMixin, StockMixin, UsageMixin, Clou
         args = args if isinstance(args, dict) else {}
         with self.lock:
             current, target = self.generation, self.target
-        if gen is not None and gen != current:
+        if (gen is not None and gen != current) or (command in ("video_delete", "file_delete", "file_print") and type(gen) is not int):
             self.publish({"type": "reply", "id": request_id, "error": tr(STALE)})
             return
         conn = self.connections.get(target.host) if target else None
@@ -1469,13 +1469,13 @@ class Service(LocatingMixin, FilesMixin, JobsMixin, StockMixin, UsageMixin, Clou
     # videos' cmd_videos and cmd_video_delete) -------------------------------------------------------------
 
     def cmd_file_print(self, name, auto_leveling=False, vibration_compensation=False, flow_calibration=False,
-                       timelapse=False, place="", pending=False, trays=None, filaments=None):
+                       timelapse=False, place="", pending=False, trays=None, filaments=None, revision=None):
         conn = self._conn()
         task = supported_task(conn.view(), {"auto_leveling": auto_leveling, "vibration_compensation": vibration_compensation,
                                             "flow_calibration": flow_calibration, "timelapse": timelapse})
         with conn.start_lock:   # the idle check and print/start of one job at a time (agent jobs too)
             return super().cmd_file_print(name, *(bool(task[k]) for k in PRINT_OPTIONS), place=place, pending=bool(pending),
-                                          trays=trays, filaments=filaments)
+                                          trays=trays, filaments=filaments, revision=revision)
 
     def _view(self):
         """status.data of the printer this thread works for (FilesMixin reads its slots and mode)."""

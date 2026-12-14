@@ -1,6 +1,7 @@
 """The plugin's own texts in German, keyed by the English text (i18n.tr). Placeholders keep their order."""
 
 TEXT = {
+    'The file changed. Select it again and check the details.': 'Die Datei wurde geändert. Wähle sie erneut aus und prüfe die Details.',
     'the print changed. Nothing was sent. Check the current print and try again.': 'Der Druck hat sich geändert. Es wurde nichts gesendet. Prüfe den aktuellen Druck und versuche es erneut.',
     'Skipping objects requires a supported printer in LAN mode.': 'Zum Überspringen von Objekten ist ein unterstützter Drucker im LAN-Modus erforderlich.',
     'skipping objects': 'Überspringen von Objekten',

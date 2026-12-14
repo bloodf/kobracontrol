@@ -1928,6 +1928,75 @@ test('stale selection: selection_changed cancels a question, clears data and ask
 `);
 
 // ------------------------------------------------------------------ files
+test('files: target changes discard pending details, previews and old lists', `
+  await openDetails(DETAILS());
+  await post({type: 'selection_changed'});
+  await reply(last('hello'), {address: '192.0.2.28', printer: 'Other Kobra', generation: 2});
+  await post({type: 'status', data: VIEW({transport: 'cloud', printer_name: 'Other Kobra'})});
+  await reply(last('cmd', 'files'), {files: [{name: 'benchy.gcode', size: 22, timestamp: 1700000002}]});
+  await until(() => fileRow('benchy.gcode'), 'new row');
+  assert(!q('img', fileRow('benchy.gcode')) && !byTest('print-panel'), 'no picture or selection from the other printer');
+  await click(byTest('refresh'));
+  const cloud = last('cmd', 'files');
+  await click(q('[data-list="usb"]'));
+  const usb = last('cmd', 'files');
+  eq(usb.args, {place: 'usb'}, 'USB queried');
+  await reply(usb, {files: [{name: 'stick.gcode', size: 5, timestamp: 1700000000}]});
+  eq(fileNames(), ['stick.gcode'], 'USB visible first');
+  await reply(cloud, {files: [{name: 'account.gcode', size: 50, timestamp: 1700000001}]});
+  eq(fileNames(), ['stick.gcode'], 'old cloud list did not replace USB files');
+`);
+test('files: wait for safety checks, then replace stale warnings and decisions', `
+  await ready(VIEW());
+  await tab('files');
+  await reply(last('cmd', 'files'), {files: [{name: 'benchy.gcode', size: 200, timestamp: 20}]});
+  await click(fileRow('benchy.gcode'));
+  assert(byTest('print-start').disabled, 'checking model and materials');
+  await reply(last('cmd', 'file_details'), DETAILS({info: {printer_model: 'Other model', model_ok: false}, pick: PICK()}));
+  await click(byTest('print-start'));
+  assert(dialogOpen() && dialogText().includes('Other model') && dialogText().includes('ABS'), 'both warnings visible');
+  await post({type: 'status', data: VIEW({slots: SLOTS().map(s => ({...s, type: 'PETG'}))})});
+  await until(() => !dialogOpen(), 'changed slots close the question');
+  eq(cmds('file_print'), [], 'no automatic print');
+  assert(byTest('print-start').disabled, 'new slot check pending');
+  await fail(last('cmd', 'file_details'), 'printer timed out');
+  await click(byTest('print-start'));
+  assert(dialogOpen() && dialogText().includes('printer timed out'), 'the user knows the check failed');
+  await no();
+  await click(byTest('retry-details'));
+  assert(byTest('print-start').disabled, 'requires the new reply');
+  await reply(last('cmd', 'file_details'), DETAILS());
+  assert(!byTest('retry-details') && !byTest('print-start').disabled, 'retry got the missing details');
+  await click(byTest('refresh'));
+  await reply(last('cmd', 'files'), {files: [{name: 'benchy.gcode', size: 200, timestamp: 21}]});
+  assert(!q('img', fileRow('benchy.gcode')), 'a replacement has no inherited preview');
+  assert(!byTest('print-start') || byTest('print-start').disabled, 'new details needed before approval');
+`);
+test('files: an acknowledged but unverified delete is never retried', `
+  await ready(VIEW());
+  await tab('files');
+  await reply(last('cmd', 'files'), {files: [{name: 'a.gcode', size: 1, timestamp: 17}]});
+  await click(q('.oui-files-table thead input'));
+  await click(btn('Delete', filesBar())); await answer('confirm');
+  await reply(last('cmd', 'file_delete'), {acknowledged: ['a.gcode'], unverified: true});
+  await until(() => cmds('files').length === 2, 'refresh, not another delete');
+  await reply(last('cmd', 'files'), {files: []});
+  assert(toasts().includes('could not verify') && !toasts().includes('Delete failed'), 'reports uncertainty: ' + toasts());
+  eq(cmds('file_delete').length, 1, 'no repeat');
+`);
+test('files: a partial delete reports the remaining name count and never repeats', `
+  await ready(VIEW());
+  await tab('files');
+  const rows = ['a', 'b'].map(name => ({name: name + '.gcode', size: 1, timestamp: 17}));
+  await reply(last('cmd', 'files'), {files: rows});
+  await click(q('.oui-files-table thead input'));
+  await click(btn('Delete', filesBar())); await answer('confirm');
+  await reply(last('cmd', 'file_delete'), {files: [rows[1]]});
+  await until(() => cmds('files').length === 2, 'refresh');
+  await reply(last('cmd', 'files'), {files: [rows[1]]});
+  assert(toasts().includes('1 of 2 could not be deleted') && !toasts().includes('2 files deleted'), 'reports the partial delete: ' + toasts());
+  eq(cmds('file_delete').length, 1, 'no repeat');
+`);
 test('files: list, select a file for its details, the print options, print and cancel', `
   await ready(VIEW({storage: {total: 8000, used: 2000}}));
   await tab('files');
@@ -1954,7 +2023,7 @@ test('files: list, select a file for its details, the print options, print and c
   await no();
   eq(cmds('file_print'), [], 'cancel prints nothing');
   await click(byTest('print-start')); await yes();
-  eq(cmds('file_print').map(m => m.args), [{name: 'benchy.gcode', auto_leveling: true, vibration_compensation: false, flow_calibration: false, timelapse: true}],
+  eq(cmds('file_print').map(m => m.args), [{name: 'benchy.gcode', revision: [4200000, 1700000000], auto_leveling: true, vibration_compensation: false, flow_calibration: false, timelapse: true}],
     'file_print with each option');
   await reply(last('cmd', 'file_print'), true);
   await until(() => !byTest('print-panel'), 'panel closes when printing');
@@ -2107,7 +2176,7 @@ test('files: select several, delete asks once with the count and the names, and 
   eq(filesCount(), '2 selected', 'and keeps the selection');
   await click(btn('Delete', filesBar())); await answer('confirm');
   eq(cmds('file_delete').map(m => m.args), [{names: ['a.gcode', 'c.gcode']}], 'one file_delete with both names');
-  await reply(last('cmd', 'file_delete'), true);
+  await reply(last('cmd', 'file_delete'), {files: [F('b')]});
   await until(() => cmds('files').length === 2, 'list refreshed');
   await reply(last('cmd', 'files'), {files: [F('b')]});
   assert(toasts().includes('2 files deleted.'), 'says so: ' + toasts());
@@ -2120,7 +2189,7 @@ test('files: select several, delete asks once with the count and the names, and 
   assert(dialogOpen() && dialogText().includes('Delete 1 file?') && dialogText().includes('b.gcode'), 'Delete key asks: ' + dialogText());
   await answer('confirm');
   eq(cmds('file_delete').map(m => m.args)[1], {names: ['b.gcode']}, 'deleted from the keyboard');
-  await reply(last('cmd', 'file_delete'), true);
+  await reply(last('cmd', 'file_delete'), {files: []});
   await until(() => cmds('files').length === 3, 'list refreshed');
   await reply(last('cmd', 'files'), {files: []});
   assert(text(q('[data-view="files"] .oui-files-scroll')).includes('No files on the printer'), 'empty state');
@@ -2274,6 +2343,22 @@ test('time-lapses: delete asks first, sends each file name, refreshes the list a
   eq(cmds('file_delete'), [], 'never the file command');
 `);
 
+for (const switching of [true, false]) test('time-lapses: switch during deletion, connecting = ' + switching, `
+  const V = (n, t) => ({filename: n + '.mp4', name: n, created: t, duration: 60, size: 1000, empty: false});
+  await openVideos([V('a', 3), V('b', 2)]);
+  await click(q('.oui-files-table thead input'));
+  await click(btn('Delete', filesBar())); await answer('confirm');
+  await until(() => cmds('video_delete').length === 1, 'first sent');
+  const first = last('cmd', 'video_delete');
+  await post({type: 'selection_changed'});
+  if (!${switching}) {
+    await reply(last('hello'), {address: '192.0.2.28', printer: 'Different printer', generation: 2});
+    await post({type: 'status', data: VIEW({printer_name: 'Different printer'})});
+  }
+  await reply(first, {deleted: 'a.mp4'});
+  await until(() => toasts().includes('1 of 2'), 'count of skipped deletions');
+  eq(cmds('video_delete').map(m => [m.args.name, m.gen]), [['a.mp4', 1]], 'second deletion never sent');
+`);
 test('time-lapses: several are deleted one message each, in turn, behind one question; a failure says how many are left', `
   const V = (n, t) => ({filename: n + '.mp4', name: n, created: t, duration: 60, size: 1000, empty: false});
   await openVideos([V('a', 3), V('b', 2), V('c', 1)]);
@@ -2432,7 +2517,9 @@ test('files: another printer answering reads the file details again, for that pr
   await reply(last('hello'), {address: '192.0.2.60', printer: 'Other Kobra', generation: 7});
   await post({type: 'status', data: VIEW()});
   if (last('cmd', 'files').gen === 7) await reply(last('cmd', 'files'), {files: [{name: 'benchy.gcode', size: 4200000, timestamp: 1700000000}]});
-  if (!fileRow('benchy.gcode')?.getAttribute('aria-selected')) await click(fileRow('benchy.gcode'));
+  await until(() => fileRow('benchy.gcode'), 'the new printer listed a file with that name');
+  assert(fileRow('benchy.gcode').getAttribute('aria-selected') !== 'true', 'the new file is not selected');
+  await click(fileRow('benchy.gcode'));
   await until(() => last('cmd', 'file_details').gen === 7, 'details asked of the new printer');
   assert(first !== 7, 'first asked of the earlier printer');
   eq(cmds('file_details').filter(m => m.gen == null).length, 0, 'never asked with no printer');
@@ -2450,6 +2537,12 @@ test('files: through Rinkhals the slot picker says why it is not offered', `
   await reply(last('cmd', 'file_details'), {name: 'benchy.gcode', thumbnail: PNG, pick: null});
   await until(() => byTest('pick-rinkhals'), 'reason shown');
   assert(text(byTest('pick-rinkhals')).includes('Rinkhals') && !byTest('slot-pick'), 'no picker: ' + text(byTest('pick-rinkhals')));
+  assert(!q('[data-list="videos"]'), 'no unsupported time-lapses');
+  assert(byTest('print-options').disabled && text(byTest('print-options')).includes('Rinkhals'), 'options disabled with reason');
+  assert(!qa('[data-test="print-options"] input').some(i => i.checked), 'unsupported options off');
+  await click(byTest('print-start')); await yes();
+  const args = last('cmd', 'file_print').args;
+  assert(!args.auto_leveling && !args.vibration_compensation && !args.flow_calibration && !args.timelapse, 'no unsupported options sent');
 `);
 
 test('files: a file sliced for another printer or with no loaded slot is flagged', `
@@ -3983,6 +4076,14 @@ const submits = () => __t.submits;
 async function openPicker(f) { chip(f).click(); await until(() => q('.p-popover [role=radio]') && !q('.p-popover[class*="enter-active"]'), 'picker open'); await settle(); }
 async function choose(f, tray) { await openPicker(f); q('.p-popover [data-tray="' + tray + '"]').click(); await until(() => !q('.p-popover'), 'picker closed'); await settle(); }
 `;
+test('print setup: Rinkhals explains why options and slot choices are unavailable', PD_HELP + `
+  await until(() => sent().some(m => m.ready), 'ready posted');
+  assert(text(q('.pd')).includes('Rinkhals'), 'transport named');
+  assert(qa('[data-option] input').length === 4 && qa('[data-option] input').every(el => el.disabled && !el.checked), 'options off and locked');
+  assert(!byTest('remember') && !q('[data-option="auto_feed"]'), 'no unsupported choices');
+  assert(chip(0).disabled, 'cannot pick a slot the printer will ignore');
+`, { boot: { mode: 'print', data: {...PRINT_DATA, printer: {...PRINT_DATA.printer, rinkhals: true},
+  auto_feed: null, options: PRINT_DATA.options.map(o => ({...o, on: false, lock: 'unsupported'}))} } });
 test('print setup: task, plate, chips, printer slots and options; Start print sends exactly them', PD_HELP + `
   await until(() => sent().some(m => m.ready), 'ready posted');
   eq(byTest('name').value, 'Benchy dual colour', 'task name');

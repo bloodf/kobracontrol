@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, nextTick, ref, watch } from 'vue';
+import { computed, nextTick, onBeforeUnmount, ref, watch } from 'vue';
 import Button from 'primevue/button';
 import InputText from 'primevue/inputtext';
 import ToggleSwitch from 'primevue/toggleswitch';
@@ -31,14 +31,20 @@ const place = ref<Place>('local');
 // places (cloud.py CloudPrinter.list_files, orders 101-104): no time-lapses, no file details, no print options (the
 // cloud order takes none).
 const onCloud = computed(() => s.status?.transport === 'cloud');
+const onRinkhals = computed(() => s.status?.transport === 'rinkhals');
+const noOptions = computed(() => onCloud.value || onRinkhals.value);
 // Time-lapses are listed for a connected printer (idle or printing).
-const hasVideos = computed(() => s.phase === 'connected' && !onCloud.value);
+const hasVideos = computed(() => s.phase === 'connected' && !noOptions.value);
 const placeOk = (p: Place) => p === 'local' || (p === 'videos' ? hasVideos.value : onCloud.value);
 /** The place argument of the file commands: only the cloud's printer and USB lists name one. */
 const where = () => (onCloud.value && place.value !== 'local' && place.value !== 'videos' ? { place: place.value } : {});
 // What the printer last listed. The rows are drawn from these (below), so they follow the page's language and clock.
 const local = ref<FileEntry[]>([]);
 const videos = ref<VideoEntry[]>([]);
+const target = computed(() => JSON.stringify([s.epoch, s.info?.generation, s.info?.address, s.status?.transport, place.value]));
+const thumbs = ref<Record<string, string>>({});
+let listSeq = 0, detailSeq = 0, disposed = false;
+onBeforeUnmount(() => { disposed = true; listSeq++; detailSeq++; });
 
 /** The tracker has already told the user (no answer in time, or the same command still running): no second toast. */
 class Said extends Error {}
@@ -46,21 +52,35 @@ const failed = (r: { reason: string; error?: string }) => (r.reason === 'error' 
 let deleting: Place = 'local';
 const backend: OuiFileBackend = {
   async list() {
+    const mine = ++listSeq, source = target.value;
+    const current = () => mine === listSeq && source === target.value && !disposed;
     const generation = s.info?.generation;
-    if (generation == null) throw new Error(t('files.waiting'));
+    if (generation == null || disposed) throw new Error(t('files.waiting'));
     if (place.value === 'videos') {
-      videos.value = ((await bridge.command('videos', {}, generation)) as VideosResult).videos ?? [];
+      const result: VideosResult = await bridge.command('videos', {}, generation);
+      if (!current()) return [];
+      videos.value = result.videos ?? [];
       return videos.value.map(v => ({ id: v.filename, name: v.name || v.filename }));
     }
-    local.value = ((await bridge.command('files', where(), generation)) as FilesResult).files ?? [];
+    const result: FilesResult = await bridge.command('files', where(), generation);
+    if (!current()) return [];
+    // The plugin caches thumbnails against the listed size and timestamp. Never overlay a stale local copy.
+    thumbs.value = {};
+    local.value = result.files ?? [];
     return local.value.map(f => ({ id: f.name, name: f.name }));
   },
   // The browser has already asked. A delete that removed only some rejects with how many are left.
   async remove(ids) {
+    const source = target.value, generation = s.info?.generation;
+    if (generation == null || disposed) throw new Error(t('files.waiting'));
     deleting = place.value;
     if (deleting !== 'videos') {
-      const r = await run({ key: 'files-delete', label: t('act.delete'), cmd: 'file_delete', args: { names: ids, ...where() }, quiet: true });
+      const r = await run({ key: 'files-delete', label: t('act.delete'), cmd: 'file_delete', generation, args: { names: ids, ...where() }, quiet: true });
       if (!r.ok) throw failed(r);
+      if (r.result?.unverified || !Array.isArray(r.result?.files)) {
+        tracker.notify('unknown', t('files.deleteUnverified'));
+        throw new Said();
+      }
       // The plugin answers with the list as it is now: a name still in it was not deleted.
       const now: FileEntry[] = (r.result as Partial<FilesResult> | null)?.files ?? [];
       const left = ids.filter(id => now.some(f => f.name === id)).length;
@@ -69,8 +89,12 @@ const backend: OuiFileBackend = {
     }
     // The printer deletes one video per message: one after the other, behind the one question.
     let last: { reason: string; error?: string } | null = null, count = 0;
-    for (const name of ids) {
-      const r = await run({ key: `vdel:${name}`, label: t('act.videoDelete'), cmd: 'video_delete', args: { name }, quiet: true });
+    for (const [i, name] of ids.entries()) {
+      if (source !== target.value || disposed) {
+        tracker.notify('unknown', t('files.deleteInterrupted', { left: ids.length - i + count, n: ids.length }));
+        throw new Said();
+      }
+      const r = await run({ key: `vdel:${name}`, label: t('act.videoDelete'), cmd: 'video_delete', generation, args: { name }, quiet: true });
       if (!r.ok) { count++; last = r; }
     }
     if (last) throw ids.length === 1 ? failed(last) : new Error(t('files.deleteSome', { failed: count, n: ids.length, error: last.error || t('common.unknown') }));
@@ -80,10 +104,14 @@ const files = useFileBackend(backend, {
   onDone: (_action, ids) => tracker.notify('success', ids.length === 1 ? t(deleting === 'videos' ? 'ok.videoDelete' : 'ok.delete') : t('ok.deleteMany', { n: ids.length })),
   onError: (_action, e) => { if (!(e instanceof Said)) tracker.notify('error', t('msg.failed', { action: t(deleting === 'videos' ? 'act.videoDelete' : 'act.delete'), error: message(e) })); },
 });
-// Another printer, or the same one answering again: read its list.
-watch(() => [s.epoch, s.phase, onCloud.value], () => { if (!placeOk(place.value)) place.value = 'local'; void files.reload(); });
+// No selection, open menu or preview belongs to another printer or storage.
+watch([target, () => s.phase], () => {
+  files.selected = []; local.value = []; videos.value = []; thumbs.value = {};
+  if (!placeOk(place.value)) { place.value = 'local'; return; }
+  void files.reload();
+});
 /** The other list: nothing stays selected across the two. */
-function openList(to: Place) { if (to !== place.value) { files.selected = []; place.value = to; void files.reload(); } }
+function openList(to: Place) { if (to !== place.value) place.value = to; }
 
 // Storage comes with the status, in MB.
 const disk = computed(() => { const st = s.status?.storage; return st?.total ? t('files.used', { used: fmt.bytes((st.used ?? 0) * 1e6), total: fmt.bytes(st.total * 1e6) }) : ''; });
@@ -93,7 +121,12 @@ const seconds = (ts: number) => (ts > 1e12 ? ts / 1000 : ts);
 const one = computed(() => (place.value !== 'videos' && files.selected.length === 1 ? files.selected[0] : null));
 const details = ref<FileDetails | null>(null);
 const detailsError = ref('');
-const thumbs = ref<Record<string, string>>({});
+const detailRefresh = ref(0);
+const selectedFile = computed(() => local.value.find(f => f.name === one.value));
+const revision = computed(() => selectedFile.value && [selectedFile.value.size, selectedFile.value.timestamp]);
+const fileKey = computed(() => JSON.stringify([target.value, one.value, revision.value]));
+const slotKey = computed(() => JSON.stringify([s.status?.mode, s.status?.loaded_slot,
+  s.status?.slots.map(sl => [sl.tray, sl.type, sl.color, sl.status, sl.usable])]));
 const options = ref({ leveling: true, vibration: true, flow: false, timelapse: false });
 // Over Anycubic Cloud no option applies (reason.cloud; plugin.print_features says the same to the print window): the
 // switches show off and the print sends them off, never a default the user can't see or change.
@@ -101,24 +134,25 @@ const OFF = { leveling: false, vibration: false, flow: false, timelapse: false }
 // Flow calibration and time-lapse only where the printer says it has them (info/report features; unknown = offered).
 const canFlow = computed(() => s.status?.features?.flow_calibration_support !== false);
 const canTimelapse = computed(() => s.status?.features?.camera_timelapse_support !== false);
-let detailSeq = 0;
 // The print options start from the settings for each file chosen (not again when only the printer answers anew).
-watch(one, () => {
+watch(fileKey, () => {
   const st = config.value?.settings;
-  options.value = onCloud.value ? { ...OFF } : { leveling: st?.auto_leveling !== false, vibration: st?.vibration_compensation !== false, flow: st?.flow_calibration === true,
+  options.value = noOptions.value ? { ...OFF } : { leveling: st?.auto_leveling !== false, vibration: st?.vibration_compensation !== false, flow: st?.flow_calibration === true,
     timelapse: st?.timelapse === true };
 });
 // Another printer with the same file name selected has other slots: its details are read again once it answers
 // (a new generation), never from the printer being left.
-watch(() => [one.value, s.info?.generation] as const, async ([name, generation]) => {
-  details.value = null; detailsError.value = ''; trays.value = {}; picked.value = false;
+watch([fileKey, slotKey, detailRefresh], async ([key], [previous]) => {
+  const name = one.value, generation = s.info?.generation;
+  details.value = null; detailsError.value = '';
+  if (key !== previous) { trays.value = {}; picked.value = false; }
   const mine = ++detailSeq;
-  if (!name || generation == null) return;
+  if (!name || generation == null || !selectedFile.value) return;
   try {
-    const r: FileDetails = (await bridge.command('file_details', { name }, generation)) ?? {};
+    const r: FileDetails = (await bridge.command('file_details', { name, ...where() }, generation)) ?? {};
     if (mine !== detailSeq) return;
     details.value = r;
-    trays.value = { ...(r.pick?.trays ?? {}) };
+    if (!picked.value) trays.value = { ...(r.pick?.trays ?? {}) };
     const src = thumbSrc(r.thumbnail);
     if (src) thumbs.value = { ...thumbs.value, [name]: src };
   } catch (e) {
@@ -139,7 +173,6 @@ const pickBlocked = computed(() => picked.value && !!choice.value?.blocking.leng
 function choose(f: number, tray: number) { trays.value = { ...trays.value, [String(f)]: tray }; picked.value = true; }
 /** file_print's trays and filaments once a slot is picked; nothing before (the plugin maps the loaded slots). */
 const chosen = () => (pick.value && picked.value ? trayList(pick.value.filaments, trays.value) : {});
-const onRinkhals = computed(() => s.status?.transport === 'rinkhals');
 const materials = computed(() => details.value?.materials ?? []);
 function slotLabel(g: number | null): string {
   const sl = g == null ? null : s.status?.slots.find(x => x.global_index === g);
@@ -164,29 +197,44 @@ const facts = computed(() => {
     { label: t('files.info.nozzle'), value: i.nozzle != null ? `${n0(i.nozzle, 1)} mm` : '—' },
   ];
 });
-const printOff = computed(() => !!controlsOff.value || busy.value.print || tracker.isBusy('print') || pickBlocked.value);
+const pending = computed(() => !details.value && !detailsError.value);
+const printOff = computed(() => !selectedFile.value || pending.value || files.loading || !!controlsOff.value
+  || busy.value.print || tracker.isBusy('print') || pickBlocked.value || (picked.value && !pick.value));
+const printKey = computed(() => JSON.stringify([fileKey.value, slotKey.value, options.value, chosen(), issues.value,
+  mismatch.value, info.value?.model_ok, info.value?.printer_model, detailsError.value, canFlow.value, canTimelapse.value]));
 async function print() {
-  const name = one.value;
-  if (!name || printOff.value) return;
-  const o = onCloud.value ? OFF : options.value;
+  const name = one.value, key = printKey.value, generation = s.info?.generation;
+  const current = () => !disposed && !printOff.value && printKey.value === key;
+  if (!name || generation == null || !current()) return;
+  const o = noOptions.value ? OFF : options.value;
   const flow = canFlow.value && o.flow, timelapse = canTimelapse.value && o.timelapse;
   const slotWarn = pick.value ? [...choice.value!.blocking, ...choice.value!.warnings].map(issueLine).join('\n') : mismatch.value ? t('files.mat.warn', { list: mismatch.value }) : '';
-  const warn = [slotWarn,
+  const warn = [detailsError.value ? t('files.detailsError', { error: detailsError.value }) : '', slotWarn,
     info.value && !info.value.model_ok ? t('files.modelOther', { model: info.value.printer_model }) : ''].filter(Boolean).join('\n');
   // The options are the switches right above the button: the question does not read them back, only what is wrong.
   if (!await ask({ title: t('confirm.print.title'), text: t('confirm.print.text', { name, printer: printerName.value }) + (warn ? '\n' + warn : ''),
-    yes: t('confirm.print.yes'), no: t('common.cancel'), danger: !!warn })) return;
-  const r = await run({ key: 'print', label: t('act.print'), cmd: 'file_print', args: { name, auto_leveling: o.leveling, vibration_compensation: o.vibration,
+    yes: t('confirm.print.yes'), no: t('common.cancel'), danger: !!warn }, current) || !current()) return;
+  const r = await run({ key: 'print', label: t('act.print'), cmd: 'file_print', generation, args: { name, revision: revision.value, auto_leveling: o.leveling, vibration_compensation: o.vibration,
     flow_calibration: flow, timelapse, ...chosen(), ...where() },
     okText: t('ok.print'), timeoutMs: 60000 });
-  if (r.ok) files.selected = [];
+  if (r.ok && key === printKey.value) files.selected = [];
 }
 // Enter or a double click on a file: it becomes the one selected, with the keyboard on Start printing.
+let focusAfterCheck: { key: string; from: Element | null } | null = null;
+function focusStart() {
+  const intent = focusAfterCheck;
+  if (!intent || pending.value) return;
+  focusAfterCheck = null;
+  if (intent.key !== fileKey.value || intent.from !== document.activeElement) return;
+  document.querySelector<HTMLElement>('[data-focus-key="print-start"]')?.focus();
+}
+watch(pending, focusStart, { flush: 'post' });
 async function onOpen(id: string) {
   if (place.value === 'videos') return;
   files.selected = [id];
+  focusAfterCheck = { key: fileKey.value, from: document.activeElement };
   await nextTick();
-  document.querySelector<HTMLElement>('[data-focus-key="print-start"]')?.focus();
+  focusStart();
 }
 
 // ---------------------------------------------------------------- what the browser shows
@@ -247,7 +295,7 @@ const labels = computed<OuiFileBrowserLabels>(() => {
   </OuiPanel>
 
   <!-- The rows are this page's (search, language, the opened file's picture and facts); the rest is the storage's. -->
-  <OuiFileBrowser v-else fill v-bind="files.props" :files="rows" :ranked="!!needle" :labels="labels" :sort="NEWEST" :readonly="!!controlsOff" :describedby="whyId(false)" :data-place="place" view-key="kobracontrol"
+  <OuiFileBrowser v-else :key="target" fill v-bind="files.props" :files="rows" :ranked="!!needle" :labels="labels" :sort="NEWEST" :readonly="!!controlsOff" :describedby="whyId(false)" :data-place="place" view-key="kobracontrol"
                   v-on="files.on" @open="onOpen">
     <template #toolbar>
       <span v-if="hasVideos || onCloud" class="kc-seg" role="group" :aria-label="t('files.places')" data-test="files-lists">
@@ -260,7 +308,8 @@ const labels = computed<OuiFileBrowserLabels>(() => {
     <template v-if="place !== 'videos'" #actions="{ file }">
       <div class="fv-print" role="region" :aria-label="t('files.panel', { name: file.name })" data-test="print-panel">
         <p v-if="detailsError" class="kc-err" role="alert">{{ t('files.detailsError', { error: detailsError }) }}</p>
-        <OuiEmpty v-else-if="!details && !onCloud" compact state="loading" :title="t('files.detailsLoading')" role="status" />
+        <Button v-if="detailsError" :label="t('common.retry')" outlined data-test="retry-details" @click="detailRefresh++" />
+        <OuiEmpty v-else-if="pending" compact state="loading" :title="t('files.detailsLoading')" role="status" />
         <p v-if="info && !info.model_ok" class="fv-warn" role="alert" data-test="model-warn">{{ t('files.modelOther', { model: info.printer_model }) }}</p>
         <div v-if="pick && pick.filaments.length" class="fv-mats" data-test="slot-pick">
           <p class="oui-label">{{ t('files.mat.title') }}</p>
@@ -288,9 +337,9 @@ const labels = computed<OuiFileBrowserLabels>(() => {
           <p v-if="mismatch" class="fv-warn" role="alert" data-test="mat-warn">{{ t('files.mat.warn', { list: mismatch }) }}</p>
         </div>
         <!-- Over Anycubic Cloud the print order takes no options: the same switches, off, with the reason. -->
-        <fieldset class="fv-opts" :disabled="onCloud" :aria-describedby="onCloud ? 'opt-cloud' : undefined" data-test="print-options">
+        <fieldset class="fv-opts" :disabled="noOptions" :aria-describedby="noOptions ? 'opt-why' : undefined" data-test="print-options">
           <legend class="oui-label">{{ t('files.options') }}</legend>
-          <p v-if="onCloud" id="opt-cloud" class="oui-meta" data-test="options-cloud">{{ t('reason.cloud') }}</p>
+          <p v-if="noOptions" id="opt-why" class="oui-meta" :data-test="onCloud ? 'options-cloud' : 'options-rinkhals'">{{ t(onCloud ? 'reason.cloud' : 'files.optionsRinkhals') }}</p>
           <label class="fv-opt" for="opt-level"><span>{{ t('files.autoLeveling') }}</span><ToggleSwitch v-model="options.leveling" input-id="opt-level" data-opt="auto_leveling" /></label>
           <label class="fv-opt" for="opt-vib"><span>{{ t('files.vibration') }}</span><ToggleSwitch v-model="options.vibration" input-id="opt-vib" data-opt="vibration_compensation" /></label>
           <label v-if="canFlow" class="fv-opt" for="opt-flow"><span>{{ t('files.flow') }}</span><ToggleSwitch v-model="options.flow" input-id="opt-flow" data-opt="flow_calibration" /></label>

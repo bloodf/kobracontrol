@@ -91,7 +91,7 @@ export function note(text: string, kind: LogLine['kind'] = 'out'): void {
   activity.value = [...activity.value, { id: ++logId, text: `${at}  ${text}`, kind }].slice(-LOG_MAX);
 }
 export const tracker = new Tracker(
-  (cmd, args) => bridge.command(cmd, args, s.info?.generation, 0),   // the Tracker owns the wait (its unknown outcome, a late answer)
+  (cmd, args, generation) => bridge.command(cmd, args, generation ?? s.info?.generation, 0),   // the Tracker owns the wait
   (key, params) => t(key, params),
   toast,
 );
