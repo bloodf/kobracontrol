@@ -284,9 +284,9 @@ plain HTTP: use Tailscale or another VPN from outside and never forward the port
 
 | Problem | What to do |
 |---|---|
-| The browser shows `{"error": "refused"}` when you open the page by name | Add that name under **Settings > Web access > Host names** and save. Addresses (`http://100.x.y.z:8780`) work without it. |
+| The browser says the name is not allowed when you open the page by name | Add that name under **Settings > Web access > Host names** and save. Addresses (`http://100.x.y.z:8780`) work without it. |
 | The token is lost | It can't be shown again (only a digest is kept). Press **New token**, copy the new one and sign in again on each browser. |
-| You want `https://` through a reverse proxy | Not supported at the moment. Open the page with plain `http://<address>:8780` over Tailscale or another VPN. |
+| You want `https://` through a proxy (`tailscale serve`, Caddy, nginx) | Add the name the browser opens (for example `printer-pc.tail1234.ts.net`) under **Host names**; the sign-in is then accepted from `https://<that name>`. With **Listen on** left at **This computer only**, `tailscale serve http://127.0.0.1:8780` works. |
 | Nothing answers from another device | **Listen on** is still **This computer only**, a firewall blocks port 8780, or OrcaSlicer is closed. |
 
 ## Troubleshooting

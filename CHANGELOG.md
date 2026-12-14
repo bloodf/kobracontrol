@@ -15,6 +15,7 @@ All notable changes are listed here, in the [Keep a Changelog](https://keepachan
 
 ### Fixed
 
+- Web access works behind an HTTPS proxy such as `tailscale serve`, Caddy or nginx: the sign-in and the page are accepted from `https://<name>` when that name is listed under Settings > Web access > Host names. Before, the sign-in was refused.
 - Windows: Print and Send through the upload bridge no longer reports "upload failed" for a file that reached the printer. The object outlines for Skip objects are read before the bridge removes its temporary file, and a temporary file that can't be removed is only logged.
 - Settings > Upload bridge in the Kobra Control tab no longer shows an empty API key after the Device tab or a web access browser loads.
 - Web access: two browsers signed in at the same time no longer turn each other's camera off and on every few seconds. Each browser page keeps its own claim on the camera and on printer updates.

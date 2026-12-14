@@ -308,6 +308,12 @@ class WebAccess:
             return self.bind == ANY or str(ip) in (self.bind, LOOPBACK)
         return name == "localhost" or name in (self.hosts() or [])
 
+    def proxy_origin(self, origin):
+        """https://<a Settings host name>[:port]: the page through a TLS proxy (tailscale serve, Caddy, nginx), which
+        may send its own Host. Only names the user listed, never an address (KBR-004)."""
+        m = re.fullmatch(r"https://([^:/\[\]]+)(?::\d{1,5})?", (origin or "").strip().lower())
+        return bool(m) and _ip(m.group(1)) is None and m.group(1) in (self.hosts() or [])
+
     # lifecycle ----------------------------------------------------------------------------------------------------
 
     def start(self):
@@ -419,7 +425,8 @@ class _Handler(bridge._Handler):
             return False
         origin = self.headers.get("Origin")
         site = (self.headers.get("Sec-Fetch-Site") or "").strip().lower()
-        if origin is not None and origin.strip().lower() != "http://" + host.strip().lower():
+        if origin is not None and origin.strip().lower() != "http://" + host.strip().lower() \
+                and not self.web.proxy_origin(origin):
             self._refused(403, "origin")
             return False
         if post and origin is None and site != "same-origin":

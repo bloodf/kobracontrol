@@ -187,9 +187,12 @@ Anycubic's cloud. Turning it on changes what leaves your computer:
   several tabs is not cut off. Wrong tokens are counted per address, so one device can't lock others
   out. Behind a local proxy or tunnel (`tailscale serve`, `ssh -L`) every browser comes from 127.0.0.1
   and shares those limits; `X-Forwarded-For` and similar headers are never trusted.
-- **What it does not protect.** The traffic is plain HTTP. On a network you share, anyone who can read
+- **HTTPS proxy.** Through a TLS proxy (`tailscale serve`, Caddy, nginx) the browser sends
+  `Origin: https://<name>`. That is accepted only for a name listed under **Host names**, never for an
+  address, whatever `Host` the proxy forwards; everything else is still refused.
+- **What it does not protect.** The page itself is plain HTTP. On a network you share, anyone who can read
   it can read the token at sign-in and the session cookie afterwards. Reach the page through Tailscale,
-  WireGuard or another VPN (they encrypt), or an SSH tunnel to `127.0.0.1`, and never forward the port
+  WireGuard or another VPN (they encrypt), an HTTPS proxy such as `tailscale serve`, or an SSH tunnel to `127.0.0.1`, and never forward the port
   on your router. Browsers send a cookie to every port of a host, so another web service on this
   computer's address or name also receives the session cookie. A signed-in browser can stop a print or
   start one: treat the token like a password.
