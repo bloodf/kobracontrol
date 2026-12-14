@@ -138,7 +138,7 @@ class UploadOnlyHost(unittest.TestCase):
             def _data(self, conn):
                 return {"state": "printing", "filename": "other.gcode", "can": {"print": False}}
 
-            def _send(self, host, path, name, plate, keep=False):
+            def _send(self, host, path, name, plate, keep=False, **_):
                 self.sent.append(host)
                 return name, 10
         folder = tempfile.mkdtemp()

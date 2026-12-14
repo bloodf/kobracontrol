@@ -108,6 +108,7 @@ def actions(store, search=None, check=None, on_saved=None, account=None, current
     address or "cloud:<id>" in use; on_cloud(): the cloud was just turned on (plugin.sync_cloud)."""
     search = search or locate.search
     current = current or (lambda: store.effective().get("host") or "")
+    chosen = {}   # the connection step's "how": LAN skips the sign-in although the cloud is on from before (KBR-010)
 
     def saved():
         if on_saved:
@@ -122,7 +123,8 @@ def actions(store, search=None, check=None, on_saved=None, account=None, current
 
     def save_connection(args):
         """Anycubic Cloud turns the cloud on; LAN mode leaves it as it is (printers of both kinds can be saved)."""
-        if _values(args).get("how") == CLOUD:
+        chosen["how"] = _values(args).get("how")
+        if chosen["how"] == CLOUD:
             store.update({"cloud_enabled": True})
             if on_cloud:
                 on_cloud()
@@ -134,7 +136,7 @@ def actions(store, search=None, check=None, on_saved=None, account=None, current
     def sign_in(args):
         """The pasted address (or token) signs in. Left empty: Anycubic Slicer Next's sign-in when its folders are
         here, else (or when none is found there) the browser sign-in's page, to open and come back from."""
-        if not on_the_cloud():
+        if not on_the_cloud() or chosen.get("how") == LAN:
             return _ok()
         token = str(_values(args).get("token") or "").strip()
         try:

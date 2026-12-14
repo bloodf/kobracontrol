@@ -47,6 +47,22 @@ class Leases(unittest.TestCase):
         self.assertEqual((svc.lease_until > time.monotonic(), svc.camera_on), (True, False))   # the tab still leases
         wait(lambda: svc.stop_cameras.called)
 
+    def test_web_browsers_each_hold_their_own_lease(self):
+        """KBR-003: two web access browsers, one watching the camera and one not, never turn it off for each other;
+        a browser that went away is dropped once its lease ran out."""
+        svc = self.svc()
+        for _ in range(3):
+            svc.touch(camera=True, mse=True, page="web:a")
+            svc.touch(camera=False, mse=False, page="web:b")
+            self.assertEqual((svc.camera_on, svc.camera_mse), (True, True))
+        time.sleep(0.05)
+        svc.stop_cameras.assert_not_called()
+        svc.touch(hidden=True, page="web:b")
+        self.assertTrue(svc.lease_until > time.monotonic())   # a still leases
+        svc._leases["web:old"] = [time.monotonic() - 1, True, False]
+        svc.touch(page="web:a")
+        self.assertEqual(sorted(svc._leases), ["web:a"])   # expired web leases pruned; tab/device keys are kept
+
     def test_one_page_works_as_before(self):
         svc = self.svc()
         svc.touch(camera=True, mse=True)

@@ -346,11 +346,16 @@ def _host_language(ui=True):
     global _host_lang
     if not ui:
         return _host_lang
-    try:
-        attr = orca.host.app_language
-        lang = attr() if callable(attr) else attr
+    try:   # OrcaSlicer 2.5: app_info()["language"] (ORG-001); app_language only in pre-release builds
+        lang = (orca.host.app_info() or {}).get("language")
     except Exception:
-        return None
+        lang = None
+    if not (isinstance(lang, str) and lang):
+        try:
+            attr = orca.host.app_language
+            lang = attr() if callable(attr) else attr
+        except Exception:
+            return None
     _host_lang = lang if isinstance(lang, str) and lang else None
     return _host_lang
 
@@ -938,9 +943,12 @@ def device_page():
     return html
 
 
-def page_name(browser):
-    """The service lease of a page: the Kobra Control tab, the page in the Device tab, or web access pages."""
-    return "web" if browser == "web" else "device" if browser else "tab"
+def page_name(browser, data=None):
+    """The service lease of a page: the Kobra Control tab, the page in the Device tab, or web access pages; with the
+    message (data), each web access page its own (its page session, KBR-003)."""
+    if browser == "web":
+        return "web:" + str(data.get("page_session") or "") if isinstance(data, dict) else "web"
+    return "device" if browser else "tab"
 
 
 def device_message(data):
@@ -1955,15 +1963,19 @@ def guide_before():
     def ask(host):
         grant_on_ui_thread(service(), host, user=True)
 
+    chosen = {}   # the connection step's choice: LAN opens no sign-in page (KBR-010)
+
     def cloud_on(args):   # OrcaSlicer asks about Anycubic's hosts here, as when Settings turn the cloud on
         values = args.get("values") if isinstance(args.get("values"), dict) else {}
+        chosen["how"] = values.get("how")
         if values.get("how") == guide.CLOUD:
             get_store().update({"cloud_enabled": True})
             sync_cloud(service(), ask=True)
     def sign_in_page(args):   # review r5: the browser only starts from the UI thread; guide.sign_in then says it is open
         args.pop("sign_in_page", None)   # only ever this hook's answer, never the page's
         values = args.get("values") if isinstance(args.get("values"), dict) else {}
-        if str(values.get("token") or "").strip() or not get_store().effective()["cloud_enabled"]:
+        if str(values.get("token") or "").strip() or not get_store().effective()["cloud_enabled"] \
+                or chosen.get("how") == guide.LAN:
             return
         try:
             svc = service()
@@ -2107,7 +2119,7 @@ class KobraControlPage(orca.pages.PagesPluginCapabilityBase):
             if kind == "hello" and browser:
                 target = _target(on_main("page-hints", ui_preset_hints, _last_hints))
                 svc.set_target(target)
-                svc.touch(camera=False, page=page_name(browser))
+                svc.touch(camera=False, page=page_name(browser, data))
                 svc.submit(data.get("id"), "connect", {"retry": data.get("retry") is True})
                 self._requirements(svc, self._post_config(browser), browser=browser)
             elif kind == "hello":
@@ -2140,7 +2152,7 @@ class KobraControlPage(orca.pages.PagesPluginCapabilityBase):
                 self._requirements(svc, self._post_config(browser), force=True, browser=browser)
             elif kind == "lease":
                 svc.touch(camera=data.get("camera"), stock=data.get("stock") is True, mse=data.get("mse") is True,
-                          page=page_name(browser),
+                          page=page_name(browser, data),
                           hidden=data.get("hidden") is True)
             elif kind == "fleet":   # the Printers tab: every saved printer at once, asked while it shows
                 self._fleet(svc, data, browser)
@@ -2153,13 +2165,13 @@ class KobraControlPage(orca.pages.PagesPluginCapabilityBase):
             elif kind == "video_error":   # the page's player cannot play this stream: fall back to ffmpeg
                 svc.video_error()
             elif kind == "cmd" and data.get("cmd") in OPENERS:   # the browser or file manager: from the UI thread
-                svc.touch(page=page_name(browser))
+                svc.touch(page=page_name(browser, data))
                 try:
                     ui_call(browser, "open", lambda: svc.run_here(data.get("id"), data.get("cmd"), data.get("args") or {}))
                 except TabOnly:   # no way to the UI thread from the Device tab: OrcaSlicer may still allow it
                     svc.submit(data.get("id"), data.get("cmd"), data.get("args") or {})
             elif kind == "cmd":
-                svc.touch(page=page_name(browser))
+                svc.touch(page=page_name(browser, data))
                 gen = data.get("gen")
                 svc.submit(data.get("id"), data.get("cmd"), data.get("args") or {},
                            gen if isinstance(gen, int) and not isinstance(gen, bool) else None)
@@ -2325,7 +2337,10 @@ class KobraControlPage(orca.pages.PagesPluginCapabilityBase):
 
     def _post_config(self, browser=False):
         config = self._config_message(browser)
-        self._post(config)
+        if browser:   # the tab gets it too, with the key its Settings show (KBR-002); host values as last read
+            to_pages(config, lambda _: self.post_message({**config, "bridge": bridge_state()}))
+        else:
+            self._post(config)
         return config
 
     def _requirements(self, svc, config, force=False, browser=False):

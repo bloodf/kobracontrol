@@ -191,6 +191,8 @@ def install_orca(answer=None, preset=None, filament_names=(), filament_meta=None
             preset.update(self.values)
 
     store_dir = storage or tempfile.mkdtemp()
+    # OrcaSlicer 2.5's app_info() (PluginHostApp.cpp: UI thread only); there is no app_language in a released build
+    orca.app_facts = {"language": "en"}
     orca.host = types.SimpleNamespace(
         preset=types.SimpleNamespace(filament=types.SimpleNamespace(begin_update=begin_update),
                                      process=types.SimpleNamespace(begin_update=lambda name: ProcessTx(0, name)),
@@ -199,7 +201,8 @@ def install_orca(answer=None, preset=None, filament_names=(), filament_meta=None
         ui=types.SimpleNamespace(create_window=create_window, WINDOW_MODAL=1, message=lambda *a, **k: "yes",
                                  NotificationLevel=types.SimpleNamespace(RegularNotificationLevel=1),
                                  push_notification=lambda level, text, **k: orca.notifications.append(text)),
-        preset_bundle=lambda: bundle, plugin=types.SimpleNamespace(storage=lambda: store_dir))
+        preset_bundle=lambda: bundle, plugin=types.SimpleNamespace(storage=lambda: store_dir),
+        app_info=lambda: dict(orca.app_facts))
     sys.modules["orca"] = orca
     return orca
 

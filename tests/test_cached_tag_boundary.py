@@ -49,6 +49,22 @@ class CachedTagBoundary(unittest.TestCase):
         self.assertEqual(FakeSm.calls, [])
         self.assertEqual(FakeSm.spools_data[1]['location'], 'Anycubic Kobra X S1')
 
+    def test_untagged_swap_of_another_colour_drops_the_cached_spools_link(self):
+        """KBR-011: a red spool loaded without a tap after a linked green one still reports the green one's tag; the
+        colour rules see the slot no longer matches it and link the red spool instead."""
+        def slot(status=5, edit_status=1, color=(255, 0, 0)):
+            return ace._to_slot(dict(index=0, status=status, edit_status=edit_status, sku='old', type='PLA',
+                                     color=list(color)), 0, -1, 0)
+        green = dict(raw_spool(1, colour='00FF00', location='Anycubic Kobra X S1'), extra={'kobra_tag': '"old"'})
+        slots = [slot(color=(0, 255, 0))]
+        svc, conn, target = self.setup_service(slots, [green, raw_spool(2)])
+        svc._follow_one(svc.generation, conn, target, True)
+        slots[:] = [slot(status=4, edit_status=2, color=(0, 255, 0))]
+        svc._follow_one(svc.generation, conn, target, True)
+        slots[:] = [slot()]   # red, untagged: the hub's cached sku 'old'
+        svc._follow_one(svc.generation, conn, target, True)
+        self.assertEqual(svc.bindings, {0: 2})
+
     def test_two_loaded_cached_skus_do_not_bounce_one_spool_on_reload(self):
         spool = dict(raw_spool(1, colour='00FF00'), extra={'kobra_tag': '"old"'})
         slots = [hub(0, status=4), hub(1, status=4)]

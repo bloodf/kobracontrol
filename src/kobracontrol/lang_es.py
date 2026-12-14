@@ -428,6 +428,8 @@ TEXT = {
     "the G-code console works only with a printer reached through Rinkhals on your network: Anycubic's LAN mode and Anycubic Cloud take no G-code; nothing was sent": 'la consola de G-code solo funciona con una impresora a la que se llega por Rinkhals en su red: el modo LAN de Anycubic y Anycubic Cloud no aceptan G-code; no se envió nada',
     'the G-code console is off while the printer prints or is paused; nothing was sent': 'la consola de G-code está desactivada mientras la impresora imprime o está en pausa; no se envió nada',
     'the G-code console': 'la consola de G-code',
+    'changing the fan speed': 'cambiar el ventilador',
+    'switching the light': 'encender o apagar la luz',
     "the printer didn't answer in time; the command may still be running": 'la impresora no respondió a tiempo; puede que el comando aún se esté ejecutando',
     "that is not the address Anycubic's sign-in ended on: sign in at Anycubic, then copy the whole address of the page that can't open (it starts with https://login/?code=) and paste it here": 'esa no es la dirección en la que terminó el inicio de sesión de Anycubic: inicia sesión en Anycubic y luego copia la dirección completa de la página que no se puede abrir (empieza por https://login/?code=) y pégala aquí',
     'that address is from an earlier sign-in: sign in at Anycubic again and paste the new address': 'esa dirección es de un inicio de sesión anterior: vuelve a iniciar sesión en Anycubic y pega la nueva dirección',

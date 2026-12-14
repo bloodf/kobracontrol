@@ -168,6 +168,8 @@ class _Channel(pagehost.Channel):
 
     def incoming(self, sid, message):
         message = super().incoming(sid, message)
+        if isinstance(message, dict):   # the plugin leases per page session (plugin.page_name)
+            message = {**message, "page_session": sid}
         if isinstance(message, dict) and isinstance(message.get("id"), str) and message["id"].startswith(pagehost.REPLY_PREFIX):
             message = {**message, "id": REPLY_PREFIX + message["id"][len(pagehost.REPLY_PREFIX):]}
         return message

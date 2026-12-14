@@ -104,6 +104,16 @@ class DeviceTab(test_plugin.Base):
             status, data, _ = self.request("POST", "/orca/message", {"type": "boom", "id": 7})
         self.assertEqual((status, json.loads(data)), (500, {"error": "failed"}))
 
+    def test_a_device_tab_config_keeps_the_bridge_key_in_the_tab(self):
+        """KBR-002: a config the Device tab asked for reaches the tab too, with the key the tab shows in Settings."""
+        self.page.posted.clear()
+        self.send({"type": "config", "id": 5})
+        self.reply(5)
+        self.assertEqual([m for m in self.got if m.get("type") == "config"][-1]["bridge"]["key"], "")   # never the page's
+        configs = [m for m in self.page.posted if m.get("type") == "config"]
+        self.assertTrue(configs)
+        self.assertEqual(configs[-1]["bridge"]["key"], self.key)
+
     def test_hello_connects_and_the_reply_reaches_only_this_page(self):
         self.send({"type": "hello", "id": 1})
         reply = self.reply(1)
@@ -201,6 +211,7 @@ class DeviceTab(test_plugin.Base):
         with mock.patch.object(orca.host, "preset_bundle", refuse("preset_bundle")), \
                 mock.patch.object(orca.host, "selected_printer", refuse("selected_printer"), create=True), \
                 mock.patch.object(orca.host, "app_language", refuse("app_language"), create=True), \
+                mock.patch.object(orca.host, "app_info", refuse("app_info")), \
                 mock.patch.object(orca.host.preset, "bundles", mock.Mock(list_ids=refuse("bundles.list_ids")), create=True):
             for n, message in enumerate(kinds, start=40):
                 self.send({**message, "id": n})

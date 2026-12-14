@@ -15,6 +15,17 @@ All notable changes are listed here, in the [Keep a Changelog](https://keepachan
 
 ### Fixed
 
+- Windows: Print and Send through the upload bridge no longer reports "upload failed" for a file that reached the printer. The object outlines for Skip objects are read before the bridge removes its temporary file, and a temporary file that can't be removed is only logged.
+- Settings > Upload bridge in the Kobra Control tab no longer shows an empty API key after the Device tab or a web access browser loads.
+- Web access: two browsers signed in at the same time no longer turn each other's camera off and on every few seconds. Each browser page keeps its own claim on the camera and on printer updates.
+- A Kobra 3 or S1 that is slow to answer (still starting up, or a weak network) is no longer reported as "another app holds the printer". Only a refused login counts toward that message; other failures keep retrying on their own.
+- Setup guide: choosing Local network no longer gets stuck on the Anycubic account step when Anycubic Cloud was turned on before, and no longer opens Anycubic's sign-in page in your browser.
+- Kobra X head hub: a spool loaded without tapping its tag no longer stays linked to the previous spool in Spoolman. When the colour no longer matches, the slot is linked by colour as usual, so the next print is booked against the right spool.
+- A camera stream URL set in Settings that the built-in player can't read now stays with ffmpeg until you change the URL. Before, the built-in player tried it again after a minute, five minutes and so on, and the picture stopped each time.
+- A printer model Kobra Control does not know yet stays status-only for the fan and the camera light too. Before, a fan or light command was still sent to it.
+- A very long job name no longer leaves a space or a dot before ".gcode" in the printer's file name.
+- Skip objects: an object named "None" can be skipped, and objects already skipped are not sent to the printer again.
+- Kobra Control follows the language OrcaSlicer runs in again. Released OrcaSlicer versions report their language in a different place than Kobra Control read it from, so it showed English or the system language instead.
 - A page request whose answer never comes (a laptop that slept, a dropped connection over web access) now gives up after a minute and says so, instead of waiting for ever: Connecting shows its Retry again, and saving settings, a slot's preset change, the skip list, the Files list, the web access token and the cloud camera stop waiting. Commands keep their own timeouts.
 - Web access: the Stock tab's Link works when Spoolman is set (it was always off with "No Spoolman address"); the browser is told only that an address is set, never the address.
 - Web access: controls that stay in OrcaSlicer are left out or off with one reason ("Open Kobra Control in OrcaSlicer for this") instead of failing after the click: Rename, Print Assist, a slot's preset Change, the cloud camera, Edit layout, the first-run search, printer choice and certificate, and the links to Settings. The page reads which messages are allowed from the web access server itself, so the two can't disagree.

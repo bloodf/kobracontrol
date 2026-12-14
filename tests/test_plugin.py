@@ -1881,10 +1881,9 @@ class Requirements(Base):
 class Language(Base):
     """The plugin's own texts (Print dialog progress, errors, script results) follow Settings, then OrcaSlicer."""
 
-    def host_language(self, code):
-        if not hasattr(orca.host, "app_language"):
-            self.addCleanup(delattr, orca.host, "app_language")
-        orca.host.app_language = code
+    def host_language(self, code):   # ORG-001: OrcaSlicer 2.5 says its language in app_info()
+        self.addCleanup(orca.app_facts.update, dict(orca.app_facts))
+        orca.app_facts["language"] = code
 
     def test_follows_orcaslicer_then_the_settings_choice(self):
         self.host_language("de_DE")
