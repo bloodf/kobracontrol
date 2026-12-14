@@ -65,11 +65,13 @@ class Helpers(unittest.TestCase):
             service.Service.cmd_cloud_camera_sdk(None, part=len(parts))
 
     def test_device_tab_csp_lets_the_sdk_reach_agora(self):
-        csp = pagehost.page_with_nonce("<script></script>")[1]
+        host = pagehost.PageHost(lambda: "<script></script>", None, lambda: "", connect_src=bridge.CLOUD_CAMERA_CONNECT)
+        csp = pagehost.page_with_nonce("<script></script>", host.connect_src)[1]
         self.assertIn("connect-src 'self' https://*.agora.io:* wss://*.agora.io:*", csp)
         self.assertIn("wss://*.sd-rtn.com:*", csp)
-        self.assertIn(bridge.CLOUD_CAMERA_CONNECT, pagehost.CSP)
         self.assertIn("script-src 'nonce-", csp)   # still only the page's own scripts
+        self.assertNotIn("agora", pagehost.CSP)    # passed per host (ui-foundation 5.27.0), the shared CSP untouched
+        self.assertNotIn("agora", pagehost.page_with_nonce("<script></script>")[1])
 
 
 class Command(unittest.TestCase):

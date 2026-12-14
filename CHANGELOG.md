@@ -4,6 +4,19 @@ All notable changes are listed here, in the [Keep a Changelog](https://keepachan
 
 ## [Unreleased]
 
+## [0.32.0] - 2026-12-14
+
+### Please test
+
+- **Camera stream URL** (Settings > Camera): point it at a Rinkhals mjpg-streamer, go2rtc or HTTPS proxy stream; the picture should play, also for a cloud-only printer and while the printer is off.
+- **Skip objects** during a print sent from OrcaSlicer with Exclude objects on: the plate preview, numbering and Skip selected.
+- **Choosing slots when printing from Files**: pick a slot per filament and check the print uses it.
+- **Web access** (Settings > Web access): sign in from a browser on another device with the access token, also behind `tailscale serve` or another HTTPS proxy with the name under Host names.
+- **The cloud camera** (Anycubic Cloud printers): the picture should still start in the Kobra Control tab and the Device tab.
+- **Language**: Kobra Control should follow the language OrcaSlicer runs in.
+
+Heating, print settings during a print and ACE drying over Anycubic Cloud stay off in this release.
+
 ### Added
 
 - **Camera stream URL** (Settings > Camera). Optional, per printer, blank by default. Set it to a Rinkhals `mjpg-streamer` stream, a go2rtc stream or an HTTPS proxy when that program holds the camera and the printer's own `:18088/flv` stream has no pictures. The printer's stream is unchanged while the field is blank. Thanks @compact161.
@@ -41,6 +54,19 @@ All notable changes are listed here, in the [Keep a Changelog](https://keepachan
 - Settings: a value the plugin refuses is named by its label in your language ("check Camera stream URL"), not by its internal key, and its field is marked until a save goes through.
 - Accessibility: an object marked for skipping in the plate preview is hatched and outlined thick, not only red; the jog buttons are 44 px on a touch screen.
 - Settings > Web access: a new access token is taken off the screen once copied, or after a minute, with a note saying so.
+- A print ledger file that can't be read at the moment Kobra Control saves (cut short by a crash or a full disk, or held by another program) is set aside as `usage_ledger.json.bad-<time>` and the prints waiting to be booked are kept; before, they were saved over as if another window had removed them, without a message.
+- An unexpected error while booking a finished print no longer drops its filament use: what was not booked is listed under Filament use as not confirmed, to check in Spoolman.
+- A new storage folder (a second download of the wheel, or a new Orca Cloud listing) now also takes the earlier install's prints waiting to be booked and its Filament use list (added to, never replacing, what is there), the certificate found with Find certificate and the pinned printer certificates, the web access token and the spool holder materials. The Anycubic sign-in, the bridge key, the web access token and the certificate files are created readable by you only.
+- Resetting a slot card's preset to automatic forgets only this printer's choice. The choice made in Spooler or on another printer for the same filament stays, and no `spooler` folder is created on a computer without Spooler.
+- A preset picked for a tagged spool is found again when the printer reports the tag with other upper/lower case or spacing.
+- A sliced file with a filament weight that is not a number, infinite or negative no longer sends that weight to Spoolman (a negative one added filament back to the spool).
+- Malformed data no longer breaks a whole read: a Spooler stock row whose colours are not a list, a deeply nested answer from Anycubic Cloud, and an ACE box report whose id is a list or an object.
+- Find certificate skips named pipes and device files in the chosen folder instead of waiting on them forever.
+- Docs: the README, the setup guide and SECURITY.md list every network permission (upload bridge, camera stream URL host, Rinkhals ports, Anycubic's picture host) and every file written outside the storage folder; the setup guide has a Web access section with troubleshooting; the "not supported" lines no longer contradict web access and the Rinkhals G-code console.
+
+### Changed
+
+- Built on ui-foundation 5.27.0. The cloud camera's Agora addresses are passed to the page host instead of patching its shared CSP, and the vendored filament matcher is the slim copy without the Open Filament Database part, which Kobra Control no longer uses. No change you can see.
 
 ### Security
 
@@ -52,18 +78,6 @@ All notable changes are listed here, in the [Keep a Changelog](https://keepachan
 - The camera's name lookup never holds up OrcaSlicer's window: it uses the last answer while the name is looked up again, and only one lookup runs per name at a time. A name not answered yet is no longer logged as a stream "not on the printer".
 - The Device tab's page is shown camera stream URLs without their user name and password.
 - Web access listens on 127.0.0.1 unless you choose another address, needs the access token (kept only as a digest), uses an HttpOnly, SameSite=Strict session cookie, refuses other web sites (Host and Origin checks), and gives a signed-in browser no settings, keys, certificates, cloud sign-in or diagnostics. It is plain HTTP: use Tailscale or another VPN from outside, and never forward its port.
-
-### Fixed
-
-- A print ledger file that can't be read at the moment Kobra Control saves (cut short by a crash or a full disk, or held by another program) is set aside as `usage_ledger.json.bad-<time>` and the prints waiting to be booked are kept; before, they were saved over as if another window had removed them, without a message.
-- An unexpected error while booking a finished print no longer drops its filament use: what was not booked is listed under Filament use as not confirmed, to check in Spoolman.
-- A new storage folder (a second download of the wheel, or a new Orca Cloud listing) now also takes the earlier install's prints waiting to be booked and its Filament use list (added to, never replacing, what is there), the certificate found with Find certificate and the pinned printer certificates, the web access token and the spool holder materials. The Anycubic sign-in, the bridge key, the web access token and the certificate files are created readable by you only.
-- Resetting a slot card's preset to automatic forgets only this printer's choice. The choice made in Spooler or on another printer for the same filament stays, and no `spooler` folder is created on a computer without Spooler.
-- A preset picked for a tagged spool is found again when the printer reports the tag with other upper/lower case or spacing.
-- A sliced file with a filament weight that is not a number, infinite or negative no longer sends that weight to Spoolman (a negative one added filament back to the spool).
-- Malformed data no longer breaks a whole read: a Spooler stock row whose colours are not a list, a deeply nested answer from Anycubic Cloud, and an ACE box report whose id is a list or an object.
-- Find certificate skips named pipes and device files in the chosen folder instead of waiting on them forever.
-- Docs: the README, the setup guide and SECURITY.md list every network permission (upload bridge, camera stream URL host, Rinkhals ports, Anycubic's picture host) and every file written outside the storage folder; the setup guide has a Web access section with troubleshooting; the "not supported" lines no longer contradict web access and the Rinkhals G-code console.
 
 ## [0.31.2] - 2026-12-11
 

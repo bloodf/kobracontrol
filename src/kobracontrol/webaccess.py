@@ -453,7 +453,7 @@ class _Handler(bridge._Handler):
         if not self.web.valid(self._session()):
             return self._login_page()
         self._admit()
-        html, csp = pagehost.page_with_nonce(self.web.page())
+        html, csp = pagehost.page_with_nonce(self.web.page(), bridge.CLOUD_CAMERA_CONNECT)
         self._send(200, html.encode("utf-8"), "text/html; charset=utf-8", csp)
 
     def do_POST(self):

@@ -310,8 +310,12 @@ def slot_match(ctx, slot, spool):
         mine = preset_for_spool(ctx["presets"], spool, ctx["profiles"], ctx["label"])
         if mine and known.get(mine):
             name, source = mine, "spooler"
-    # "Generic PETG" for a PET-CF spool is another material, and PA6-CF has no Generic at all: its own preset first
-    if not name and ranked and generic not in fits:
+    # "Generic PETG" for a PET-CF spool is another material, and PA6-CF's Generic is the coarser PA-CF (ui-foundation
+    # 5.27.0 reads a nylon grade as its nylon): a preset of the slot's own material first
+    # ponytail: nylon grades only (the ones 5.27.0 newly folded); widen if other graded materials should prefer their own
+    graded = generic in ("Generic PA", "Generic PA-CF", "Generic PPA-CF") and generic != "Generic " + head["type"].strip().upper()
+    own = graded and bool(ranked) and any(r[0] == "material" for r in ranked[0].get("reasons", ()))
+    if not name and ranked and (generic not in fits or own):
         name, source = ranked[0]["name"], "generic"
     if not name and generic:
         name, source = generic, "generic"

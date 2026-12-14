@@ -3,9 +3,7 @@ wizard.py): a test each that fails on the 5.22.3 copies. projectsync's colour fa
 test_edges_plugin.Apply and pagehost's failure status in test_device_tab.DeviceTab."""
 
 import os
-import shutil
 import sys
-import tempfile
 import threading
 import unittest
 from unittest import mock
@@ -24,20 +22,6 @@ class VendoredVersion(unittest.TestCase):
     def test_kobra_reports_the_foundation_it_vendors(self):
         with open(os.path.join(ROOT, "ui", "package.json"), encoding="utf-8") as f:
             self.assertIn("orca-ui-foundation#v%s\"" % plugin.FOUNDATION, f.read())
-
-
-class InstallBundleNames(unittest.TestCase):
-    """filmatch.install_bundle (Spooler bundles Kobra installs into): a preset name is a bare file name."""
-
-    def test_a_preset_name_never_leaves_the_bundle(self):
-        root = tempfile.mkdtemp()
-        self.addCleanup(shutil.rmtree, root, True)
-        os.makedirs(os.path.join(root, "user", "1"))
-        outside = os.path.join(root, "user", "victim.json")
-        for name in ("../../../victim.json", outside, "sub/a.json", "..", ""):
-            with self.subTest(name=name), self.assertRaises(ValueError):
-                filmatch.install_bundle(root, ["1"], "b", "B", "1", {name: {"name": "x"}}, lambda b: None)
-        self.assertFalse(os.path.exists(outside))
 
 
 class MeshUpdates(unittest.TestCase):

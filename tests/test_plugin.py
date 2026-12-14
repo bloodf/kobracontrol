@@ -344,14 +344,13 @@ class Registration(unittest.TestCase):
         page = plugin.KobraControlPage()
         page.posted = []
         page.post_message = page.posted.append
-        fetch = mock.Mock(side_effect=AssertionError("the Open Filament Database was asked"))
-        fm = plugin.spooler_bridge.filmatch
-        with mock.patch.object(fm, "_ofd_get", fetch), mock.patch.object(fm, "ofd_index", fetch), mock.patch.object(fm, "ofd_preset", fetch), \
-                mock.patch.object(fm, "install_bundle", fetch), mock.patch.object(plugin, "status_data", return_value=({"slots": [slot]}, None)):
+        fm = plugin.spooler_bridge.filmatch   # the slim filmatch (ui-foundation 5.27.0) has no OFD part at all
+        for gone in ("_ofd_get", "ofd_index", "ofd_preset", "install_bundle", "OFD_ORIGIN"):
+            self.assertFalse(hasattr(fm, gone), gone)
+        with mock.patch.object(plugin, "status_data", return_value=({"slots": [slot]}, None)):
             page._slot_matches(svc, "preset_matches", {"id": 1}, [], "Anycubic Kobra X", [])
             page._slot_matches(svc, "preset_pick", {"id": 2, "slot": 0, "name": "Generic PLA", "ofd": "f667", "inherits": "Generic PLA @System"},
                                [], "Anycubic Kobra X", [])
-        fetch.assert_not_called()
         replies = [m for m in page.posted if m.get("type") == "reply"]
         self.assertEqual([r.get("error") for r in replies], [None, None])
         first, picked = (r["result"]["matches"][0] for r in replies)
