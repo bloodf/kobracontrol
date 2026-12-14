@@ -1250,7 +1250,7 @@ def printer_conn(connected=True, url="http://10.0.0.5:18910/upload", host="10.0.
     conn = mock.Mock(connected=connected, no_certificate=False, error="", host=host)
     conn.view.return_value = {"upload_url": url, "features": {}}
     conn.start_lock = threading.Lock()
-    conn.printer.uploaded.return_value = False   # a LAN printer: no cloud upload of this session to start
+    del conn.printer.uploaded   # LAN printers have no temporary cloud upload API
     return conn
 
 

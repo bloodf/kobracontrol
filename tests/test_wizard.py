@@ -270,11 +270,15 @@ class Guide(Base):
                          {"values": {"token": "eyJ.x.y"}, "sign_in_page": {"opened": True, "url": "https://evil"}}):
                 before["sign_in"](skip)
                 self.assertNotIn("sign_in_page", skip)
-            svc.cmd_cloud_state.return_value = {"signed_in": False, "slicer_log": True}   # Slicer Next's first
+            svc.cmd_cloud_state.return_value = {"signed_in": False, "slicer_log": True}   # no implicit vendor log import
             later = {"values": {"token": ""}}
             before["sign_in"](later)
-            self.assertNotIn("sign_in_page", later)
-        svc.cmd_cloud_open_sign_in.assert_called_once_with()
+            self.assertEqual(later["sign_in_page"], args["sign_in_page"])
+            svc.cmd_cloud_state.return_value = {"signed_in": True}
+            signed = {"values": {"token": ""}}
+            before["sign_in"](signed)
+            self.assertNotIn("sign_in_page", signed)
+        self.assertEqual(svc.cmd_cloud_open_sign_in.call_count, 2)
 
     def test_lan_chosen_opens_no_sign_in_page(self):
         """KBR-010: with LAN chosen in the connection step, the account step's hook opens no browser although the

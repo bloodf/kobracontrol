@@ -27,9 +27,29 @@ In OrcaSlicer, use **File > Plugins > Install local plugin**, pick `dist/kobraco
 tick **Activate** and allow what OrcaSlicer asks for. The **Kobra Control** tab appears next to
 Prepare, Preview and Device.
 
-## 2. Turn on LAN mode on the printer
+## 2. Choose Anycubic Cloud or LAN
 
-The plugin talks to the printer on the local network and needs LAN mode enabled on the printer (Kobra X, Kobra 3 or Kobra S1 family; see [models.md](models.md)).
+### Anycubic Cloud
+
+Leave LAN mode off on a printer registered to your Anycubic account. You only need OrcaSlicer and a browser.
+Anycubic Slicer Next can stay uninstalled. Cloud access is optional and off by default.
+
+1. Open **Kobra Control > Settings > Anycubic Cloud** and turn on **Use Anycubic Cloud**.
+2. Choose **Sign in at Anycubic**. If OrcaSlicer cannot open the browser, copy the sign-in link shown in the tab.
+3. Sign in on Anycubic’s page. The browser may report that the final page cannot open. Copy the complete
+   address starting with `https://login/?code=` into Kobra Control and choose **Sign in**. Keep that address private.
+4. Choose your printer by name and check its status before sending a file. **Upload and Print** waits for
+   confirmation. If the temporary upload expires, send it again. A stored file of the same name stays separate.
+
+After restarting OrcaSlicer, Kobra Control reads its own saved session. A network outage leaves it available to
+retry. If the account sign-in expires or a renewed session is refused, sign in again in your browser.
+**Sign out** removes the saved session shared by OrcaSlicer windows. Only an explicit import in Settings reads
+Anycubic Slicer Next’s sign-in logs. The optional cloud camera uses Agora on supported platforms.
+See [cloud capabilities and limits](../README.md#anycubic-cloud-opt-in-experimental) before printing.
+
+### LAN
+
+For a local connection, turn on LAN mode on the printer (Kobra X, Kobra 3 or Kobra S1 family, see [models.md](models.md)).
 Put the computer and the printer on the same network.
 
 The tab finds the printer by itself, in this order:

@@ -1610,7 +1610,7 @@ class Service(LocatingMixin, FilesMixin, JobsMixin, StockMixin, UsageMixin, Clou
         account = self.cloud
         expired = bool(account and getattr(account, "expired", False))   # signed in, but the cloud ended the session for good
         return {"enabled": account is not None, "signed_in": bool(account and account.signed_in) and not expired, "expired": expired,
-                "email": account.email if account else "", "slicer_log": any(os.path.isdir(d) for d in cloud.slicer_dirs()),
+                "email": account.email if account else "", "can_import": account is not None,
                 "login_url": account.login_url() if account else "", "expires": account.expires if account else 0}
 
     def cmd_cloud_find(self):

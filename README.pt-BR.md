@@ -72,7 +72,9 @@ As famílias Kobra 3 e Kobra S1 aceitam só um app por vez pela rede local. Se o
 
 ### Anycubic Cloud (opcional, experimental)
 
-Para impressoras sem modo LAN (Kobra 2, Kobra 2 Pro, Plus e Max) ou uma impressora que você mantém na nuvem da Anycubic em vez do modo LAN. Vem **desligada**: ligue em **Ajustes > Anycubic Cloud**, aperte **Entrar na Anycubic** (o Kobra Control abre a página da Anycubic no navegador; o OrcaSlicer pode perguntar antes, e se o navegador não abrir você pode copiar o endereço), faça login lá, copie o endereço em que o navegador parou (uma página que não abre, começando com `https://login/?code=`) de volta no Kobra Control (o endereço inteiro ou só o código) e escolha a impressora. Não precisa do Anycubic Slicer Next. O Kobra Control nunca vê sua senha. O login vale até a data que os Ajustes mostram (a Anycubic define); o Kobra Control pede um novo login nas últimas duas semanas. Com o Anycubic Slicer Next instalado, **Outras formas de entrar > Usar meu login do Anycubic Slicer Next** continua funcionando.
+**Você pode usar a Anycubic Cloud diretamente pelo OrcaSlicer sem instalar nem abrir o Anycubic Slicer Next.** Para a Kobra 2, Kobra 2 Pro, Plus ou Max, ou uma impressora em modo nuvem, ative **Ajustes > Anycubic Cloud**. Escolha **Entrar na Anycubic** e faça login no navegador. Copie para o Kobra Control o endereço final que começa com `https://login/?code=`, mesmo que a página não abra. Escolha a impressora pelo nome. O [guia de configuração](docs/setup.md#anycubic-cloud) explica as etapas e a confirmação antes de imprimir.
+
+O Kobra Control nunca vê sua senha. Ele salva a sessão para a próxima vez que você abrir o OrcaSlicer e tenta se reconectar após falhas temporárias de rede. Os Ajustes mostram a validade do login e avisam nas últimas duas semanas. Se a Anycubic recusar uma sessão renovada, entre novamente. Se você já tem o Anycubic Slicer Next, escolha **Importação opcional do Anycubic Slicer Next** para usar o login salvo.
 
 | Pela nuvem | |
 |---|---|

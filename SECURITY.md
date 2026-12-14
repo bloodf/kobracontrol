@@ -144,7 +144,11 @@ Anycubic's cloud. Turning it on changes what leaves your computer:
   a token. The token is exchanged once for a session token. Both are kept in
   `cloud.json` in the plugin's storage folder, readable only by you on macOS and Linux (mode 0600; on Windows
   protected by your user profile's permissions), and are never sent to the page or written to logs.
-  **Sign out** deletes the file.
+  **Sign out** deletes the file. Windows sharing this storage check for a changed session before signed requests
+  and when waiting for a new sign-in. A late renewal cannot write back an account that another window removed.
+  An upload, order or retry stays tied to the original sign-in. An interrupted cloud upload can leave a temporary
+  object on the old account if authentication ends before cleanup. Kobra Control never sends its cleanup request
+  under another account.
 - **TLS:** HTTPS is verified the normal way. The MQTT broker's certificate is verified against Anycubic's
   root CA ("AC Root CA", bundled) and the broker's name; the plugin lowers OpenSSL's security level only so the
   broker's SHA-1-signed certificate is accepted.

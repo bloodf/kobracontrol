@@ -199,6 +199,151 @@ class AccountTests(unittest.TestCase):
         self.assertEqual(self.api.paths().count("/v3/public/loginWithAccessToken"), logins + 1)
         self.assertFalse(self.account.expired)
 
+    def test_rest_renewal_reports_network_failure_and_recovers_without_another_sign_in(self):
+        def refused(_):
+            return {"code": cloud.INVALID_TOKEN, "msg": "rotated"}
+        route = "/work/printer/getPrinters"
+        for code in ("unreachable", "denied"):
+            with self.subTest(code=code):
+                self.api.answers[route] = refused
+                def down(_):
+                    raise cloud.CloudError("temporarily unavailable", code=code)
+                self.api.answers["/v3/public/loginWithAccessToken"] = down
+                with self.assertRaises(cloud.CloudError) as err:
+                    self.account.printers()
+                self.assertEqual(err.exception.code, code)
+                self.assertNotIn("ended", str(err.exception))
+                self.assertFalse(self.account.expired)
+                self.assertEqual(self.account._renewals, ())
+                self.assertEqual(self.account.store.load()["token"], WORKBENCH)
+
+        def back(_):
+            self.api.answers[route] = {"code": 1, "data": self.api.printers}
+            return {"code": 1, "data": {"token": "restored"}}
+        self.api.answers["/v3/public/loginWithAccessToken"] = back
+        self.assertEqual(self.account.printers(), self.api.printers)
+        self.assertEqual(self.api.calls[-1]["headers"]["XX-Token"], "restored")
+        self.assertFalse(self.account.expired)
+
+    def test_renewal_gateway_errors_and_rate_limits_are_not_rejected_credentials(self):
+        self.api.answers["/work/printer/getPrinters"] = {"code": cloud.INVALID_TOKEN}
+        for status, raw in ((502, b"bad gateway"), (429, b'{"code":0}'), (503, b'{"code":10001}')):
+            with self.subTest(status=status):
+                def fail(method, host, path, *args):
+                    if path.endswith("/loginWithAccessToken"):
+                        return status, raw
+                    return self.api(method, host, path, *args)
+                self.account.http = fail
+                with self.assertRaises(cloud.CloudError) as err:
+                    self.account.printers()
+                self.assertIn(str(status), str(err.exception))
+                self.assertFalse(self.account.expired)
+                self.assertEqual(self.account._renewals, ())
+
+    def test_the_refused_retry_ends_the_session_without_a_third_attempt(self):
+        route = "/work/printer/getPrinters"
+        self.api.answers[route] = {"code": cloud.INVALID_TOKEN, "msg": WORKBENCH}
+        with self.assertRaises(cloud.CloudError) as err:
+            self.account.printers()
+        self.assertTrue(self.account.expired)
+        self.assertEqual(err.exception.code, cloud.INVALID_TOKEN)
+        self.assertIn("ended this session", str(err.exception))
+        self.assertNotIn(WORKBENCH, str(err.exception))
+        self.assertEqual(self.api.paths().count(route), 2)
+        self.assertEqual(self.api.paths().count("/v3/public/loginWithAccessToken"), 2)
+
+    def test_another_window_signs_out_before_the_next_request_or_mqtt_login(self):
+        other = cloud.Account(self.account.store.path, http=self.api)
+        self.assertTrue(other.signed_in)
+        self.account.sign_out()
+        before = self.api.paths()
+        for op in (other.printers, other.mqtt_login):
+            with self.assertRaises(cloud.CloudError) as err:
+                op()
+            self.assertEqual(err.exception.code, "signed_out")
+        self.assertFalse(other.signed_in)
+        self.assertEqual(other.email, "")
+        self.assertEqual(self.api.paths(), before)
+
+    def test_a_second_window_never_restores_a_sign_out_during_renewal(self):
+        other = cloud.Account(self.account.store.path, http=self.api)
+        def renewed(_):
+            other.sign_out()
+            return {"code": 1, "data": {"token": "late"}}
+        self.api.answers["/work/printer/getPrinters"] = {"code": cloud.INVALID_TOKEN}
+        self.api.answers["/v3/public/loginWithAccessToken"] = renewed
+        with self.assertRaises(cloud.CloudError) as err:
+            self.account.printers()
+        self.assertEqual(err.exception.code, "signed_out")
+        self.assertFalse(self.account.signed_in)
+        self.assertFalse(self.account.expired)
+        self.assertFalse(os.path.exists(self.account.store.path))
+
+    def test_a_rotation_in_a_second_window_does_not_rotate_its_token_again(self):
+        other = cloud.Account(self.account.store.path, http=self.api)
+        def rotated(_):
+            self.api.answers["/work/printer/getPrinters"] = {"code": 1, "data": self.api.printers}
+            other.renew()
+            return {"code": cloud.INVALID_TOKEN}
+        self.api.answers["/work/printer/getPrinters"] = rotated
+        self.api.answers["/v3/public/loginWithAccessToken"] = {"code": 1, "data": {"token": "rotated"}}
+        self.assertEqual(self.account.printers(), self.api.printers)
+        self.assertEqual(self.api.paths().count("/v3/public/loginWithAccessToken"), 2)
+        self.assertEqual(self.api.calls[-1]["headers"]["XX-Token"], "rotated")
+
+    def test_no_order_replay_under_a_different_account(self):
+        other = cloud.Account(self.account.store.path, http=self.api)
+        def switched(_):
+            other.sign_in(jwt({"email": "new@example.com", "exp": 4102444800}))
+            return {"code": cloud.INVALID_TOKEN}
+        self.api.answers["/v3/public/loginWithAccessToken"] = {"code": 1, "data": {"token": "other"}}
+        self.api.send_order = switched
+        with self.assertRaises(cloud.CloudError):
+            self.account.start_print(PRINTER["id"], 124)
+        self.assertEqual(self.api.paths().count("/work/operation/sendOrder"), 1)
+        self.assertEqual(self.account.email, "new@example.com")
+        self.assertFalse(self.account.expired)
+
+    def test_a_stale_sign_out_cannot_clear_another_windows_new_account(self):
+        peer = cloud.Account(self.account.store.path, http=self.api)
+        self.api.answers["/v3/public/loginWithAccessToken"] = {"code": 1, "data": {"token": "other"}}
+        peer.sign_in(jwt({"email": "new@example.com", "exp": 4102444800}))
+        with self.assertRaises(cloud.CloudError):
+            self.account.sign_out()
+        self.assertTrue(peer.signed_in)
+        self.assertEqual(self.account.email, "new@example.com")
+
+    def test_an_upload_cannot_be_claimed_on_another_account(self):
+        peer = cloud.Account(self.account.store.path, http=self.api)
+        def switch_during_put(method, *args):
+            if method == "PUT":
+                peer.sign_in(jwt({"email": "other@example.com", "exp": 4102444800}))
+            return self.api(method, *args)
+        self.account.http = switch_during_put
+        with self.assertRaises(cloud.CloudError) as err:
+            self.account.upload("a.gcode", io.BytesIO(b"G28\n"), 4)
+        self.assertEqual(err.exception.code, "signed_out")
+        self.assertNotIn("/v2/profile/newUploadFile", self.api.paths())
+        self.assertNotIn("/v2/cloud_storage/unlockStorageSpace", self.api.paths())
+
+    def test_a_print_retry_checks_for_a_new_job_before_sending_again(self):
+        def refused(body):
+            self.api.printers[0]["is_printing"] = cloud.BUSY
+            return {"code": 0, "msg": "No file found"}
+        self.api.send_order = refused
+        with self.assertRaises(cloud.CloudError):
+            self.account.start_print(52074, 5)
+        self.assertEqual(self.api.paths().count("/work/operation/sendOrder"), 1)
+
+    def test_a_storage_failure_does_not_claim_a_sign_in_or_sign_out(self):
+        fresh = cloud.Account(os.path.join(self.dir, "new.json"), http=self.api)
+        with mock.patch.object(fresh.store, "save", side_effect=PermissionError("read only")), self.assertRaises(OSError):
+            fresh.sign_in(ACCESS)
+        self.assertFalse(fresh.signed_in)
+        with mock.patch.object(self.account.store, "clear", side_effect=PermissionError("read only")), self.assertRaises(OSError):
+            self.account.sign_out()
+        self.assertTrue(self.account.signed_in)
+
     def test_a_session_that_cannot_be_renewed_says_so(self):
         self.api.answers["/work/printer/getPrinters"] = {"code": 10001, "msg": "Login information has expired."}
         self.api.answers["/v3/public/loginWithAccessToken"] = {"code": 0, "msg": "token invalid"}
@@ -929,6 +1074,17 @@ class CloudConnectionTests(unittest.TestCase):
         self.assertFalse(self.conn.printer.uploaded("plate.gcode"))   # printed: the listing's file from now on
         self.run_cmd("file_print", name="plate.gcode")
         self.assertEqual(self.orders[-1]["data"]["file_id"], 11)
+
+    def test_a_missing_temporary_upload_never_prints_a_same_size_cloud_namesake(self):
+        self.upload_plate()
+        self.conn.cloud_uploads.clear()   # the original session or upload expired
+        self.api.answers["/work/index/files"] = {"code": 1, "data": [{"id": 11, "old_filename": "plate.gcode",
+                                                                     "size": 4, "time": 5}]}
+        self.svc.bridge_pending = {"cloud:52074": {"id": "p1", "name": "plate.gcode", "size": 4, "host": "cloud:52074",
+                                                   "task": {}, "at": time.time()}}
+        self.assertIn("error", self.run_cmd("bridge_start", id="p1"))
+        self.assertEqual(self.orders, [])
+        self.assertIsNone(self.svc.bridge_pending_for("cloud:52074"))
 
     def test_the_bridge_starts_a_temporary_upload_the_list_does_not_show(self):
         """Review r1 (Gemini): Upload and Print over the cloud checked the pending file against the storage list, which

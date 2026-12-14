@@ -285,8 +285,8 @@ class FilesMixin:
                 raise ValueError(tr("The file changed. Select it again and check the details."))
         payload = print_payload(listed, name, mapping, auto_leveling, vibration_compensation,
                                 flow_calibration=flow_calibration, timelapse=timelapse, check=checker(printer))
-        if cloud and not pending:   # CloudPrinter only (never sent to a printer): the listed file, not an upload
-            payload = {**payload, kobra.LISTED: True}
+        if cloud:   # CloudPrinter only. A pending upload and a same-named listed file cannot substitute for each other.
+            payload = {**payload, kobra.LISTED: not pending}
         printer.start_print(payload, **where)
         return {"started": name}
 

@@ -72,7 +72,9 @@ The Kobra 3 and Kobra S1 families let only one app at a time connect over the LA
 
 ### Anycubic Cloud (opt-in, experimental)
 
-For printers without a LAN mode (Kobra 2, Kobra 2 Pro, Plus and Max) or a printer you keep on Anycubic's cloud instead of LAN mode. It is **off by default**: turn on **Settings > Anycubic Cloud**, press **Sign in at Anycubic** (Kobra Control opens Anycubic's page in your browser; OrcaSlicer may ask first, and if the browser doesn't open you can copy the address), sign in there, then copy the address the browser ends on (a page that can't open, starting with `https://login/?code=`) back into Kobra Control (the whole address or just the code), and choose the printer. Anycubic Slicer Next isn't needed. Kobra Control never sees your password. The sign-in lasts until the date Settings shows (Anycubic sets it); Kobra Control asks you to sign in again in its last two weeks. With Anycubic Slicer Next installed, **Other ways to sign in > Use my Anycubic Slicer Next sign-in** still works.
+**You can use Anycubic Cloud directly from OrcaSlicer without installing or opening Anycubic Slicer Next.** For a Kobra 2, Kobra 2 Pro, Plus or Max, or a printer you keep in cloud mode, turn on **Settings > Anycubic Cloud**. Choose **Sign in at Anycubic** to open the sign-in page in your browser. Copy the final address starting with `https://login/?code=` back into Kobra Control, even if the browser cannot open that page. Select your printer by name. The [setup guide](docs/setup.md#anycubic-cloud) covers the steps and confirmation before printing.
+
+Kobra Control never sees your password. It saves the account session for the next OrcaSlicer launch and retries temporary network failures. Settings shows the sign-in expiry date and prompts you in the last two weeks. If Anycubic refuses a renewed session, sign in again. If you already have Anycubic Slicer Next, choose **Optional import from Anycubic Slicer Next** to use its saved sign-in instead.
 
 | Over the cloud | |
 |---|---|

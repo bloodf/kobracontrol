@@ -93,18 +93,19 @@ def use_saved(store, host="", cloud_id="", name=""):
     same = next((p for p in printers if (cloud_id and p["cloud"] == cloud_id)
                  or (host and not cloud_id and settings.host_key(p["host"]) == settings.host_key(host))), None)
     if same is not None:
-        store.update({"active_printer": same["id"]})
+        store.update({"active_printer": same["id"]}, select=True)
     elif printers or cloud_id:
         entry = {"id": settings.new_id(printers), "name": settings.printer_label(name), "host": host, "cloud": cloud_id}
-        store.update({"printers": printers + [entry], "active_printer": entry["id"]})
+        store.update({"printers": printers + [entry], "active_printer": entry["id"]},
+                     guard=settings.printer_guard(cfg, full=True))
     else:
-        store.update({"host": host})
+        store.update({"host": host}, guard=settings.printer_guard(cfg))
 
 
 def actions(store, search=None, check=None, on_saved=None, account=None, current=None, on_cloud=None):
     """{name: function(args) -> {"ok", "text", "data"}} for spec(). store: settings.Store; search() -> [(ip, headers)]
     (locate.search); check(host) -> [(label, ok, detail)]; on_saved(): the printer in use changed. account: the
-    service's cloud commands (cmd_cloud_state, cmd_cloud_find, cmd_cloud_sign_in, cmd_cloud_printers); current() -> the
+    service's cloud commands (cmd_cloud_state, cmd_cloud_sign_in, cmd_cloud_printers); current() -> the
     address or "cloud:<id>" in use; on_cloud(): the cloud was just turned on (plugin.sync_cloud)."""
     search = search or locate.search
     current = current or (lambda: store.effective().get("host") or "")
@@ -134,8 +135,7 @@ def actions(store, search=None, check=None, on_saved=None, account=None, current
         return _ok(values={"token": ""})
 
     def sign_in(args):
-        """The pasted address (or token) signs in. Left empty: Anycubic Slicer Next's sign-in when its folders are
-        here, else (or when none is found there) the browser sign-in's page, to open and come back from."""
+        """Use the browser when the field is empty. Only the explicit Settings import may read Slicer Next."""
         if not on_the_cloud() or chosen.get("how") == LAN:
             return _ok()
         token = str(_values(args).get("token") or "").strip()
@@ -146,12 +146,6 @@ def actions(store, search=None, check=None, on_saved=None, account=None, current
             state = account.cmd_cloud_state()
             if state["signed_in"]:
                 return _ok()
-            if state.get("slicer_log"):
-                try:
-                    account.cmd_cloud_find()
-                    return _ok()
-                except Exception:   # nothing usable there: the browser sign-in below
-                    pass
         except Exception as e:   # the service's own words: what to do next
             return _fail(str(e))
         url = state.get("login_url", "")

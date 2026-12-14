@@ -329,7 +329,12 @@ class JobsMixin:
             raise kobra.KobraError(tr(GONE))
         printer = self._printer()
         # Anycubic Cloud: a temporary upload, not in the storage list; the print starts by the upload's own id
-        if not getattr(printer, "uploaded", lambda name: False)(pending["name"]):
+        uploaded = getattr(printer, "uploaded", None)
+        if uploaded is not None and not uploaded(pending["name"]):
+            # A stored cloud file with the same name and size is never the temporary upload the user approved.
+            self._forget_pending(conn.host, pending["name"])
+            raise kobra.KobraError(tr(GONE))
+        if uploaded is None:
             listed = next((f for f in printer.list_files() if f.get("filename") == pending["name"]), None)
             # listLocal "size" is the file's bytes (tests/kobra_captures.py FILE_LISTLOCAL); 0 means not reported
             reported = int(round(listed.get("size") or 0)) if listed else -1

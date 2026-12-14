@@ -1972,7 +1972,7 @@ def guide_before():
         try:
             svc = service()
             state = svc.cmd_cloud_state()
-            if not state["signed_in"] and not state.get("slicer_log"):   # else signed in, or Slicer Next's sign-in first
+            if not state["signed_in"]:
                 args["sign_in_page"] = svc.cmd_cloud_open_sign_in()
         except Exception as e:   # the action still offers the address to open by hand
             log("guide: Anycubic's sign-in page not opened (%s)" % e)
