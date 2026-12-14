@@ -56,8 +56,8 @@ def _release(f):
 
 
 def hold(path):
-    """Take "<path>" for as long as this process lives (an open file with its lock, never released here): alive(path)
-    then says True in every other process. None when it can't be taken."""
+    """Keep "<path>" locked until the caller closes the returned file or the process exits.
+    alive(path) sees the lock in every other process. None when it can't be taken."""
     try:
         os.makedirs(os.path.dirname(path) or ".", exist_ok=True)
         f = open(path, "a+b")

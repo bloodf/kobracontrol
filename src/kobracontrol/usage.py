@@ -22,6 +22,7 @@ import os
 import threading
 import time
 import uuid
+import weakref
 
 import ace
 import filelock
@@ -267,12 +268,16 @@ class Ledger:
         # read or write (job id -> claim; entry ids), `_held` every id this Ledger ever had, so an entry it dropped
         # stays dropped and one only another window knows is kept.
         self.owner = uuid.uuid4().hex
+        self._close_owner = None
         self._base = {"jobs": {}, "unconfirmed": set(), "acknowledged": set()}
         self._held = {"jobs": set(), "unconfirmed": set(), "acknowledged": set()}
         if store is not None:
             # Held while this window lives: another window sees its claims as live, never as left by a crash.
             store.prune_owners()
             self._owner_lock = filelock.hold(store.owner_path(self.owner))
+            if self._owner_lock is not None:
+                # Also release a standalone ledger or a partially constructed service that had no tracker.
+                self._close_owner = weakref.finalize(self, self._owner_lock.close)
             jobs, self.unconfirmed, self.restore_notice, self.acknowledged = store.load()
             self._base = self._ids(jobs, map(_with_id, self.unconfirmed), self.acknowledged)
             self._held = {k: set(v) for k, v in self._base.items()}
@@ -290,6 +295,11 @@ class Ledger:
                     self.jobs[key] = job
             self.unconfirmed = [_with_id(u) for u in self.unconfirmed[-MAX_UNCONFIRMED:]]
             self._save()
+
+    def close(self):
+        """Release this window's claim lock once its last booking has settled. Safe to repeat."""
+        if self._close_owner is not None:
+            self._close_owner()
 
     def _save(self, landed=None):   # caller holds self.lock (or is __init__)
         """Write the ledger, merged with what other windows saved meanwhile; False when it couldn't be (the change

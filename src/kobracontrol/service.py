@@ -927,6 +927,11 @@ class Service(LocatingMixin, FilesMixin, JobsMixin, StockMixin, UsageMixin, Clou
         self.publish({"type": "camera_error", "reason": reason, "error": connection.public_url(text)})   # ffmpeg names the URL
 
     def _track_loop(self):
+        # close() joins for a bounded time. Only this worker knows when an in-flight booking is settled.
+        with contextlib.closing(self.ledger):
+            self._track_until_closed()
+
+    def _track_until_closed(self):
         retry_at = time.monotonic() + 60
         while not self.closed:
             self._changed.wait(1.0)

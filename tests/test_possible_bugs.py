@@ -96,16 +96,19 @@ class LabelPrefix(unittest.TestCase):
 class NeverWriteUnlocked(unittest.TestCase):
     """5: another window holding the lock past the wait fails the save (logged, said); it is never written unlocked."""
 
+    def setUp(self):
+        self.folder = self.enterContext(tempfile.TemporaryDirectory())
+
     def hold(self, path):
         code = ("import sys, time; sys.path.insert(0, %r); import filelock\n"
                 "with filelock.locked(%r, wait=5):\n"
                 "    print('held', flush=True); time.sleep(4)") % (SRC, path)
-        proc = subprocess.Popen([sys.executable, "-c", code], stdout=subprocess.PIPE, text=True)
-        self.addCleanup(proc.kill)
+        proc = self.enterContext(subprocess.Popen([sys.executable, "-c", code], stdout=subprocess.PIPE, text=True))
+        self.addCleanup(proc.kill)   # before Popen.__exit__ closes stdout and waits for the child
         self.assertEqual(proc.stdout.readline().strip(), "held")
 
     def test_the_lock_raises_busy_after_the_wait(self):
-        path = os.path.join(tempfile.mkdtemp(), "shared.json")
+        path = os.path.join(self.folder, "shared.json")
         self.hold(path)
         ran = []
         with self.assertRaises(filelock.Busy):
@@ -115,7 +118,7 @@ class NeverWriteUnlocked(unittest.TestCase):
         self.assertIsInstance(filelock.Busy("x"), OSError)   # the callers' OSError handling covers it
 
     def test_settings_are_not_saved_and_say_why(self):
-        path = os.path.join(tempfile.mkdtemp(), "settings.json")
+        path = os.path.join(self.folder, "settings.json")
         store = settings.Store(path)
         store.update({"bridge_port": 9001})
         self.hold(path)
@@ -126,7 +129,7 @@ class NeverWriteUnlocked(unittest.TestCase):
             self.assertEqual(json.load(f)["bridge_port"], 9001)
 
     def test_a_lock_file_that_cannot_be_made_is_busy_too(self):
-        blocker = os.path.join(tempfile.mkdtemp(), "a-file")
+        blocker = os.path.join(self.folder, "a-file")
         with open(blocker, "w"):
             pass
         with self.assertRaises(filelock.Busy):
@@ -134,7 +137,7 @@ class NeverWriteUnlocked(unittest.TestCase):
                 pass
 
     def test_spoolers_print_history_skips_the_print_quietly(self):
-        root = tempfile.mkdtemp()
+        root = self.folder
         logs = []
         link = peers.SpoolerLink(root, log=logs.append)
         path = peers.peer_file(root, peers.SELF, peers.PRINTS_FILE)

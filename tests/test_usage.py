@@ -403,7 +403,7 @@ class RestartTests(LedgerCase):
                 for job, _ in host.ledger.observe(PRINTER, "finished", ""):
                     host._book(job)
         self.assertEqual(self.saved()["jobs"][0]["sending"], {"0": 2.0})
-        host.ledger._owner_lock.close()   # the crashed window's process is gone: its claim is no longer live
+        host.ledger.close()   # the crashed window's process is gone: its claim is no longer live
         host = self.start()
         self.assertEqual([(u["spool"], u["grams"], u["error"]) for u in host.ledger.unconfirmed],
                          [(7, 2.0, "OrcaSlicer closed while this was being recorded")])

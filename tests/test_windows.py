@@ -179,7 +179,8 @@ class LockAcrossProcesses(unittest.TestCase):
                 "    print(held, round(time.monotonic() - t, 2))") % (SRC, path)
         with filelock.locked(path) as held:
             self.assertTrue(held)
-            proc = subprocess.Popen([sys.executable, "-c", code], stdout=subprocess.PIPE, text=True)
+            proc = self.enterContext(subprocess.Popen([sys.executable, "-c", code], stdout=subprocess.PIPE, text=True))
+            self.addCleanup(proc.kill)   # a timeout must not leave the child behind
             time.sleep(0.5)
         out, _ = proc.communicate(timeout=10)
         got, waited = out.split()
@@ -201,7 +202,8 @@ class LockAcrossProcesses(unittest.TestCase):
 
             def other():
                 try:
-                    box.append(filelock.locked(path, wait=0.1).__enter__())
+                    with filelock.locked(path, wait=0.1) as held:
+                        box.append(held)
                 except filelock.Busy:
                     box.append("busy")
             t = threading.Thread(target=other)

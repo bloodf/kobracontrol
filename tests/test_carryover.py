@@ -6,6 +6,7 @@ folder now takes the settings of the newest earlier Kobra Control folder under t
 
 import json
 import os
+from pathlib import Path
 import sys
 import tempfile
 import time
@@ -131,7 +132,10 @@ class CarryOver(unittest.TestCase):
                            extra={"cloud.json": {"token": "cloud"}, "bridge_key.txt": "cloud-key"})
         new = self.folder("kobracontrol_any (1)")
         self.assertEqual(carryover.recover(new), cloud)
-        read = lambda name: open(os.path.join(new, name), encoding="utf-8").read()  # noqa: E731
+
+        def read(name):
+            return Path(new, name).read_text(encoding="utf-8")
+
         self.assertEqual(json.loads(read("settings.json"))["printer_name"], "cloud")
         self.assertEqual((json.loads(read("cloud.json")), read("bridge_key.txt")), ({"token": "wheel"}, "wheel-key"))
 

@@ -28,6 +28,7 @@ import certs  # noqa: E402
 import checkup  # noqa: E402
 import cloud  # noqa: E402
 import connection  # noqa: E402
+import filelock  # noqa: E402
 import files  # noqa: E402
 import kobra  # noqa: E402
 import locate  # noqa: E402
@@ -678,6 +679,52 @@ class Locating(unittest.TestCase):
 # ---------------------------------------------------------------------------------------------- service.py
 
 class ServiceLifecycle(unittest.TestCase):
+    def test_close_releases_the_usage_owner_while_the_service_is_still_referenced(self):
+        path = os.path.join(_tmpdir(self), "ledger.json")
+        svc, _, _ = bare_service(self, ledger_path=path)
+        owner = svc.ledger.store.owner_path(svc.ledger.owner)
+        self.assertTrue(filelock.alive(owner))
+        svc.close()
+        svc.close()
+        self.assertFalse(svc.tracker.is_alive())
+        self.assertFalse(filelock.alive(owner))
+
+    def test_slow_booking_keeps_its_owner_until_the_tracker_exits(self):
+        entered, release = threading.Event(), threading.Event()
+        calls = []
+
+        class SlowSpoolman(FakeSm):
+            def use_weight(self, sid, grams):
+                calls.append((sid, grams))
+                entered.set()
+                if not release.wait(10):
+                    raise AssertionError("booking was not released")
+
+        path = os.path.join(_tmpdir(self), "ledger.json")
+        svc, _, _ = bare_service(self, ledger_path=path, spoolman_factory=SlowSpoolman)
+        owner = svc.ledger.store.owner_path(svc.ledger.owner)
+        self.addCleanup(release.set)
+        job = usage.Job(HOST, "part.gcode", {0: 2.0}, {0: 7}, spoolman_url="http://example.invalid")
+        svc.ledger.add(job)
+        svc.ledger.observe(HOST, "printing", job.path)
+        attach(svc, FakeConn(view=base_view(state="finished", filename=job.path)))
+        svc._changed.set()
+        self.assertTrue(entered.wait(3))
+        try:
+            svc.close()   # its bounded join returns before the in-flight use finishes
+            self.assertTrue(svc.tracker.is_alive())
+            self.assertTrue(filelock.alive(owner))
+            peer, _, _ = bare_service(self, ledger_path=path)
+            self.assertEqual(peer.ledger.unconfirmed, [])
+            self.assertEqual(peer.ledger.pending(), [])
+        finally:
+            release.set()
+            svc.tracker.join(3)
+        self.assertFalse(svc.tracker.is_alive())
+        self.assertEqual(calls, [(7, 2.0)])
+        self.assertEqual(svc.ledger.unconfirmed, [])
+        self.assertFalse(filelock.alive(owner))
+
     def test_unreadable_ledger_is_set_aside_and_logged_at_start(self):
         d = _tmpdir(self)
         path = os.path.join(d, "ledger.json")
