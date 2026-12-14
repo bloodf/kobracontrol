@@ -167,7 +167,7 @@ Page to plugin:
 | `video_ack` | | the page took one fragment of the built-in player's stream (Relay drops to the next keyframe while 30 are unacknowledged) |
 | `video_reset` | | the page's player (re)attached or got a fragment without an init segment: Relay sends the current init again |
 | `video_error` | | the page's player can't play this stream: the plugin uses `ffmpeg` for it for 60 s, or until the camera is turned off |
-| `save_settings` | `id`, `settings` | validate and store settings; `printers` (`[{id, name, host, cloud, camera_url?}]`, names made unique, a repeated address or cloud id dropped, a blank `camera_url` omitted) and `active_printer` are Settings > Printers: the printer in use stands for `host`, `printer_name`, `cloud_printer` and `camera_url` (`settings.Store.effective`, and an edit of those goes to it), the tab switches to it (`set_target`: new generation, old connection released once no print sent there is still tracked, camera stopped) and the printer agents re-attach (`plugin.follow_selection`); Print and Send go to it (`plugin.selected_host`). An empty list is one printer, as before. `camera_url` (`""` or an http, https or rtsp URL) replaces the stream the printer announces; a new host is asked for on the UI thread |
+| `save_settings` | `id`, `settings`, `printer_guard` for printer edits | validate and store settings; `printers` (`[{id, name, host, cloud, camera_url?}]`, names made unique, a repeated address or cloud id dropped, a blank `camera_url` omitted) and `active_printer` are Settings > Printers: the printer in use stands for `host`, `printer_name`, `cloud_printer` and `camera_url` (`settings.Store.effective`, and an edit of those goes to it), the tab switches to it (`set_target`: new generation, old connection released once no print sent there is still tracked, camera stopped) and the printer agents re-attach (`plugin.follow_selection`); Print and Send go to it (`plugin.selected_host`). An empty list is one printer, as before. `camera_url` (`""` or an http, https or rtsp URL) replaces the stream the printer announces; a new host is asked for on the UI thread |
 | `ui_language` | `value` | store the page's language choice |
 | `bridge_new_key` | `id` | replace the upload bridge's API key; answers `{renewed}` and a new `config` |
 | `check_requirements` | | look for ffmpeg and Anycubic Slicer Next again (Settings > Requirements > Check again); answered with `requirements` |
@@ -181,7 +181,7 @@ Plugin to page:
 | `status` | `data` (below), `gen` |
 | `video` | `codec` and `init` (base64 init segment: a new stream, the player starts over), else `data` (base64 fragment, one frame) and `key` (it starts with a keyframe) |
 | `frame` | `image` (JPEG data URL, the `ffmpeg` fallback) |
-| `camera_error` | `error`, `reason` (`no_ffmpeg`, `no_stream`, `failed`) |
+| `camera_error` | `error`, `reason` (`no_ffmpeg`, `no_stream`, `no_flv`, `bad_input`, `failed`) |
 | `config` | `settings`, `certificate` (`{found, source}`), `spooler`, `version`, `limits` (`{nozzle_max, bed_max}`), `bridge` (`{enabled, running, port, host, key, error}`). The Device tab's copy has an empty `key` and camera URLs without a user name or password (`[hidden]@`); a save from it keeps the stored camera URLs |
 | `requirements` | `checking`, `items` (`[{id, state, details}]`: `id` `ffmpeg`, `anycubic_slicer`, `printer_agents`, `spoolman`, `certificate`, `spooler` (the last two as the config just read them); `state` `ok`, `missing`, `unknown` = not checked yet; for `printer_agents` `missing` means not detected), `copies` (`[{path, version}]`: other installed Kobra Control copies, copies.py, looked for with the file checks). Sent after `hello`, `save_settings` and `check_requirements` (each also sends `config` first), and when a check finishes. The file checks run once on their own thread (requirements.py) and are cached until Check again or a Settings save; without ffmpeg the monitor never starts the camera |
 | `notice` | `text` |
@@ -208,11 +208,22 @@ user-set Camera stream URL when one is set, otherwise the printer's own URL. Plu
 
 ### Commands
 
+A simple printer switch sends `fleet` with `use` and the saved printer ID. An edit sends the
+`printer_guard` returned in `config` for the active record or `printers_guard` for a list edit.
+The store compares the ID and revision inside the write lock. Each printer keeps a separate draft.
+The revision hides the original values, including camera credentials.
+
+The page sends the original generation with each file and spool write. Run-specific controls also carry
+`job_id`, which changes even if firmware reuses the filename and task ID after a stop. Fleet controls include
+the displayed host. A change of run expires pending object lists and confirmations. The Files tab tracks
+`job_place` if the printer reports its file type. Without that signal it protects a matching active filename.
+Cloud printer and USB deletion orders additionally require an idle printer.
+
 | `cmd` | `args` | Asks first in the UI |
 |---|---|---|
 | `connect` | | |
-| `pause`, `resume` | | |
-| `stop` | | yes |
+| `pause`, `resume` | `job_id` | cloud |
+| `stop` | `job_id` | yes |
 | `set_temp` | `nozzle`, `bed` (either may be absent; 0 turns off) | yes when heating |
 | `set_fan` | `pct` 0-100 (`fan/setSpeed`; while printing also `print/update`) | |
 | `set_light` | `on` | |
@@ -221,8 +232,8 @@ user-set Camera stream URL when one is set, otherwise the printer's own URL. Plu
 | `home` | `axes` (`xy`, `z` or `xyz`) | yes |
 | `motors_off` | | yes |
 | `console` | `script`: G-code lines (`gconsole.check`: only while Settings `console_enabled` is on, through Rinkhals, idle; moves, the fan, motors off and status commands only, never heating or a macro). Answers `{lines, error}`: Klipper's response lines after the send and Moonraker's error | |
-| `objects` | | |
-| `skip_objects` | `names` (each must be an object of the running file) | yes |
+| `objects` | `job_id` | |
+| `skip_objects` | `job_id`, `names` (each must be an object of the running file) | yes |
 | `slot_set` | `slot` (global index), `type`, `colour` (`#RRGGBB`) | |
 | `slot_feed`, `slot_retract` | `slot` | yes |
 | `auto_feed` | `ace` (unit id), `on` | |
@@ -233,8 +244,8 @@ user-set Camera stream URL when one is set, otherwise the printer's own URL. Plu
 | `rename` | `name` (1-32 UTF-8 bytes, no quotes, backslashes or angle brackets); idle printer only | yes |
 | `files` | | |
 | `file_details` | `name` | |
-| `file_print` | `name`, `auto_leveling`, `vibration_compensation`, `flow_calibration`, `timelapse`; `trays` and `filaments` (indexed by project filament, `-1` unused, `{colour, type}`) once a slot is picked in the Files tab, checked like the print setup (`printsetup.chosen_mapping`: another material family is refused) | yes |
-| `file_delete` | `names` | yes |
+| `file_print` | `name`, `revision` (listed size and timestamp), `auto_leveling`, `vibration_compensation`, `flow_calibration`, `timelapse`; `trays` and `filaments` (indexed by project filament, `-1` unused, `{colour, type}`) once a slot is picked in the Files tab, checked like the print setup (`printsetup.chosen_mapping`: another material family is refused) | yes |
+| `file_delete` | `names`, optional `place`. The whole batch is refused if it includes the active or paused file. | yes |
 | `bridge_start`, `bridge_cancel` | `id` (of `status.data.bridge_pending`); Start runs `file_print` with the Print defaults, idle printer only | the banner's Start is the confirmation |
 | `videos` | (the time-lapse videos; also while printing) | |
 | `video_delete` | `name` (one video's file name: a plain name ending `.mp4`, at most 255 characters); also while printing | yes |
@@ -242,7 +253,8 @@ user-set Camera stream URL when one is set, otherwise the printer's own URL. Plu
 | `printers_found` | Settings > Printers' quick adds, read-only: `[{host, name, cloud}]` from the address in use, the address book, an SSDP search and (signed in) the cloud's printer list; nothing is probed | |
 | `checkup` | Settings > Requirements > Check again, read-only (checkup.py): one login attempt and the read-only status queries, Spoolman's `/health`, Anycubic Cloud's printer list | |
 | `spools` | | |
-| `bind`, `unbind` | `slot`, `spool_id` | |
+| `bind`, `unbind` | `slot`, `spool_id` for bind, `link_token` for Undo | |
+| `remember_tag` | `slot`, `spool_id`, `tag`, `link_token` | yes |
 | `stock` | `refresh` (optional) | |
 | `stock_assign` | `slot`, `spool_id`, `key` (the row's key from the `stock` reply) | yes |
 | `usage`, `usage_ack`, `usage_retry` | the ledger of filament use still to be booked in Spoolman (`usage`), marking an unconfirmed use as checked by hand (`usage_ack`, `id`), and Try again on a failed booking (`usage_retry`, `id`: reads the spool's used weight first and sends nothing when the earlier call landed) | |
@@ -253,13 +265,15 @@ Replies:
 |---|---|
 | `files` | `{files: [{name, size, timestamp, thumbnail}]}`; storage is in `status.data.storage` |
 | `file_details` | `{name, thumbnail, info, materials}`: thumbnail is a PNG data URL or `null`; `info` is `{estimated_s, layers, filament_g, layer_height, nozzle_temp, bed_temp, nozzle, printer_model, model_ok}` (numbers `null` when the file does not say); `materials` is one `{paint_index, material, colour, grams, slot, slot_type, slot_colour, check}` per filament, where `slot` is the `global_index` a print from the Files page would use (the same auto mapping as `file_print`, `null` when none) and `check` is `ok`, `differs` or `missing` (`files.plan`); `pick` is the slot picker's rows (`files.slot_choice`): `{filaments, slots, trays, colour_far}` in the print setup's shapes, `trays` starting on the slots the automatic mapping uses, one filament per loaded tool over Anycubic Cloud (no file details there), and `null` through Rinkhals (its print start takes only the file) |
+| `file_delete` | A fresh `files` list, or `{unverified: true, acknowledged: names}` after a successful delete whose verification failed. Only the list can be retried automatically. |
 | `file_print` | `{started: name}`; uses the slots picked (`trays`), else the automatic slot mapping from the loaded slots |
 | `videos` | `{videos: [{filename, name, created, duration, size, empty}]}`, newest first: `name` is the print, `created` unix seconds, `duration` seconds, `size` bytes, `empty` true when nothing was recorded (duration 0). No cover picture and no download: the printer has no known LAN route for either |
 | `video_delete` | `{deleted: name}`; the page then asks for `videos` again |
-| `objects` | `{filename, objects: [name], skipped: [name], shapes: {name: {center: [x, y] or null, polygon: [[x, y], ...]}}, bed: [[x, y], ...]}` for the running print; an error when none runs. `shapes` and `bed` (mm, printer coordinates) come from the G-code this plugin sent in this session (`gcode_check.objects`, kept in memory per printer and file name, the last 50); `{}` and `[]` otherwise. `status.data.can.skip` is false over Anycubic Cloud and through Rinkhals |
+| `objects` | `{filename, objects: [name], skipped: [name], shapes: {name: {center: [x, y] or null, polygon: [[x, y], ...]}}, bed: [[x, y], ...]}` for the running print; an error when none runs. `shapes` and `bed` (mm, printer coordinates) come from the G-code this plugin sent in this session (`gcode_check.objects`, kept in memory per printer and file name, the last 50); `{}` and `[]` otherwise. `status.data.can.skip` is false for unsupported models, over Anycubic Cloud and through Rinkhals |
 | `find_certificate` | `{found, source}` |
 | `checkup` | `[{id, state, reason, detail, action}]`: `id` `printer`, `login`, `certificate`, `printer_agents`, `spoolman`, `cloud`; `state` `pass`, `fail`, `off` (not configured); `reason` picks the page's fix text; `action` `allow_printer` / `allow_spoolman` when OrcaSlicer's permission is missing |
 | `spools` | `{spools, bindings}` |
+| `bind`, `unbind`, `stock_assign` | `bindings` and an opaque `link_token` when the user can undo the change. The service checks the original printer, server, slot and current Spoolman locations before Undo or Remember. |
 | `stock` | the stock list plus `available` and `reason` (`null`, `absent`, `stale`, `waiting`, `unsupported`); rows carry `bound_slot` |
 
 A command ends in one of three ways, from the printer's reply (`Service._answer`): confirmed

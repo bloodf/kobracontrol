@@ -41,6 +41,7 @@ State.view() returns one JSON-serialisable dict with exactly these keys (VIEW_KE
   layer, total_layers, elapsed_s, remaining_s         numbers (printer reports minutes; converted to s)
   task_id          str ("" unknown; pass it to pause/resume/stop and print/update helpers)
   job_id           local identity of the current run, even if a printer reuses task_id and filename
+  job_place        storage when reported ("cloud", "printer", "usb"), else ""
   nozzle_temp, nozzle_target, bed_temp, bed_target    numbers, deg C
   chamber_temp, chamber_target  numbers, deg C; None unless the model has a chamber heater (profiles "chamber_max")
                    and the printer has reported curr_chamber_temp (set: set_idle/printing_temperature chamber=)
@@ -826,7 +827,7 @@ def print_file_payload(filename, size, mapping, task=None):
 # state reducer -------------------------------------------------------------------------------------
 EMPTY_BOX_REPORTS = 3   # empty multiColorBox answers in a row that mean "no box at all"
 VIEW_KEYS = ("connected", "state", "preparing", "box_set_failed", "camera_url_rev", "kobra_state", "printer_name", "model", "firmware", "filename", "progress",
-             "layer", "total_layers", "elapsed_s", "remaining_s", "task_id", "job_id", "nozzle_temp", "nozzle_target",
+             "layer", "total_layers", "elapsed_s", "remaining_s", "task_id", "job_id", "job_place", "nozzle_temp", "nozzle_target",
              "bed_temp", "bed_target", "chamber_temp", "chamber_target", "fan_pct", "light_on", "light_brightness", "speed_mode", "multi_color_box", "boxes_reported",
              "head_tools_model", "files", "file_details", "upload_url", "camera_url", "camera_urls",
              "camera_active", "storage", "skipped_objects", "pause_reason", "last_error", "updated_at", "last_job", "aux_fan_pct",
@@ -1020,7 +1021,7 @@ class State:
             "light_brightness": 80, "speed_mode": 0, "multi_color_box": [], "boxes_reported": False, "head_tools_model": None, "files": [],
             "file_details": {}, "upload_url": "", "camera_url": "", "camera_urls": {}, "camera_active": False,
             "storage": {}, "skipped_objects": [], "pause_reason": None, "last_error": None, "updated_at": 0.0,
-            "box_set_failed": False, "camera_url_rev": 0, "last_job": None, "job_id": "",
+            "box_set_failed": False, "camera_url_rev": 0, "last_job": None, "job_id": "", "job_place": "",
             "aux_fan_pct": 0, "features": {}, "last_project": None, "phase_unit": None, "phase_channel": None,
             "mac": "", "stats": {}, "assist": None, "mode_id": ""}
 
@@ -1034,6 +1035,7 @@ class State:
             if self._connected and not on and self._v["job_id"]:
                 # A full run can finish and another start while the transport is down.
                 self._v["job_id"] = secrets.token_hex(12)
+                self._v["job_place"] = ""
             self._connected = bool(on)
 
     def set_model(self, mode_id, model):
@@ -1080,10 +1082,19 @@ class State:
             if payload.get("state") == "failed":
                 self._v["last_error"] = {"report": suffix, "action": _str(payload.get("action")),
                                          "code": payload.get("code"), "msg": _str(payload.get("msg"))}
-            before = self._job_key()
+            before, run = self._job_key(), self._v["job_id"]
+            data = _dict(payload.get("data"))
             if handler:
-                handler(self, payload, _dict(payload.get("data")))
+                handler(self, payload, data)
             self._update_job(before)
+            if self._v["job_id"] != run:
+                self._v["job_place"] = ""
+            if self._v["job_id"] and payload.get("state") != "failed":
+                project = _dict(data.get("project")) if suffix == "info/report" else {}
+                if suffix == "print/report" and payload.get("action") in PRINT_JOB_ACTIONS:
+                    project = data
+                if "filetype" in project:
+                    self._v["job_place"] = {0: "cloud", 1: "printer", 2: "usb"}.get(_int(project["filetype"]), "")
             self._v["updated_at"] = time.time()
 
     def _job_key(self):

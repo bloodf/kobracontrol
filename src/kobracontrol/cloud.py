@@ -963,6 +963,9 @@ def info_report(entry, project):
                            "taskid": str(project.get("id") or ""), "progress": _int(project.get("progress")) or 0,
                            "remain_time": _int(project.get("remain_time")) or 0,
                            "filename": str(project.get("gcode_name") or project.get("name") or "")}
+        filetype = project.get("filetype")
+        if type(filetype) in (int, str):
+            data["project"]["filetype"] = filetype
     return {"type": "info", "action": "report", "state": "done", "code": 200, "data": data}
 
 

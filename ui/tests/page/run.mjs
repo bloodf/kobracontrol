@@ -2028,6 +2028,39 @@ test('files: an acknowledged but unverified delete is never retried', `
   assert(toasts().includes('could not verify') && !toasts().includes('Delete failed'), 'reports uncertainty: ' + toasts());
   eq(cmds('file_delete').length, 1, 'no repeat');
 `);
+test('files: active and paused print files stop deletion of the batch, not unrelated files', `
+  await ready(PRINTING());
+  await tab('files');
+  const rows = ['benchy', 'other'].map(name => ({name: name + '.gcode', size: 7, timestamp: 17}));
+  await reply(last('cmd', 'files'), {files: rows});
+  await check('benchy.gcode'); await check('other.gcode');
+  assert(btn('Delete', filesBar()).disabled && text(byTest('delete-why')).includes('benchy.gcode'), 'active job explains disabled Delete');
+  await post({type: 'status', data: PRINTING({state: 'paused'})});
+  assert(btn('Delete', filesBar()).disabled, 'pause still protects the file');
+  await check('benchy.gcode');
+  assert(!btn('Delete', filesBar()).disabled, 'other file can be removed');
+  await click(btn('Delete', filesBar()));
+  assert(dialogOpen(), 'asks to delete the unrelated file');
+  await post({type: 'status', data: PRINTING({filename: 'other.gcode', job_id: 'replacement'})});
+  await until(() => !dialogOpen(), 'print began before confirmation');
+  eq(cmds('file_delete'), [], 'nothing sent');
+  await post({type: 'status', data: VIEW()});
+  await click(btn('Delete', filesBar())); await answer('confirm');
+  eq(last('cmd', 'file_delete').args.names, ['other.gcode'], 'deletable after printing');
+`);
+test('files: the active storage matters for equal names in cloud files', `
+  await ready(PRINTING({transport: 'cloud', job_place: 'usb'})); await tab('files');
+  const rows = [{name: 'benchy.gcode', size: 7, timestamp: 17}];
+  await reply(last('cmd', 'files'), {files: rows});
+  await check('benchy.gcode');
+  assert(!btn('Delete', filesBar()).disabled, 'different cloud copy is unaffected');
+  await post({type: 'status', data: PRINTING({transport: 'cloud', job_place: 'cloud'})});
+  assert(btn('Delete', filesBar()).disabled, 'active cloud copy protected');
+  await click(q('[data-list="usb"]'));
+  await reply(last('cmd', 'files'), {files: rows});
+  await check('benchy.gcode');
+  assert(btn('Delete', filesBar()).disabled, 'cloud USB deletes require idle, as on the server');
+`);
 test('files: a partial delete reports the remaining name count and never repeats', `
   await ready(VIEW());
   await tab('files');

@@ -937,6 +937,8 @@ export const ru: Record<RussianKey, string> = {
   'files.optionsRinkhals': "Rinkhals запускает файл по имени. Эти параметры печати не применяются.",
   'files.deleteUnverified': "Принтер подтвердил запрос на удаление. Kobra Control не удалось проверить список. Обновите его перед повторной попыткой.",
   'files.deleteInterrupted': "Удаление остановлено. Нет подтверждения для {left} из {n} видео. Проверьте исходный принтер.",
+  'files.deleteActive': "Текущая печать использует файл {name}. Снимите с него выделение перед удалением.",
+  'files.deleteCloudBusy': "Для удаления файлов с принтера или USB-накопителя через Anycubic Cloud дождитесь завершения печати.",
   'files.deleteSome': 'Не удалось удалить {failed} из {n}: {error}',
   'model.experimental.title': '{name}: экспериментально',
   'model.experimental.body': 'Kobra Control проверен только на Kobra X. Если на {name} что-то выглядит неправильно, сообщите об этом через «Настройки > Общие > Сохранить диагностику»: тестировщикам рады.',

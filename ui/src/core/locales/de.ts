@@ -888,6 +888,8 @@ export const de: Record<MessageKey, string> = {
   'files.optionsRinkhals': "Rinkhals startet die Datei über ihren Namen. Diese Druckoptionen gelten hier nicht.",
   'files.deleteUnverified': "Der Drucker hat die Löschanfrage bestätigt. Kobra Control konnte die Liste nicht prüfen. Aktualisiere sie vor einem erneuten Versuch.",
   'files.deleteInterrupted': "Löschvorgang angehalten. Für {left} von {n} Videos fehlt die Bestätigung. Prüfe den ursprünglichen Drucker.",
+  'files.deleteActive': "Der laufende Druck verwendet {name}. Entferne die Datei vor dem Löschen aus der Auswahl.",
+  'files.deleteCloudBusy': "Warte vor dem Löschen von Drucker- oder USB-Dateien über die Anycubic Cloud, bis der Druck abgeschlossen ist.",
   'files.deleteSome': "{failed} von {n} konnten nicht gelöscht werden: {error}",
   'model.experimental.title': "{name}: experimentell",
   'model.experimental.body': "Kobra Control wurde nur an einem Kobra X ausprobiert. Wenn am {name} etwas nicht stimmt, melden Sie es bitte mit Einstellungen > Allgemein > Diagnose speichern: Tester sind willkommen.",

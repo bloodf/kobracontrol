@@ -937,6 +937,16 @@ def start_mapping(test):
 
 
 class Files(Base):
+    def test_active_print_protects_the_whole_batch_before_the_lan_request(self):
+        self.fake.reply("file", "listLocal", {"records": []}, code=200)
+        self.fake.reply("file", "deleteBatch", {}, code=200)
+        for state in ("printing", "paused"):
+            self.set_state(state)
+            self.assertIn("a.gcode", self.run_cmd("file_delete", names=["b.gcode", "a.gcode"])["error"])
+            self.assertFalse(self.sent("file", "deleteBatch"))
+        self.assertIn("files", self.run_cmd("file_delete", names=["b.gcode"])["result"])
+        self.assertEqual(len(self.sent("file", "deleteBatch")), 1)
+
     def test_list_details_delete_print(self):
         records = [{"filename": "a.gcode", "size": 10, "timestamp": 2}, {"filename": "b.gcode", "size": 5, "timestamp": 1}]
         self.fake.reply("file", "listLocal", {"records": records}, code=200)

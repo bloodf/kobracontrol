@@ -888,6 +888,8 @@ export const zhCN: Record<MessageKey, string> = {
   'files.optionsRinkhals': "Rinkhals 按文件名开始打印。这些打印选项不适用。",
   'files.deleteUnverified': "打印机已确认删除请求。Kobra Control 无法核实文件列表。请先刷新再重试。",
   'files.deleteInterrupted': "删除已停止。{n} 个视频中有 {left} 个尚未确认删除。请检查原打印机。",
+  'files.deleteActive': "当前打印任务正在使用 {name}。删除前请取消选择该文件。",
+  'files.deleteCloudBusy': "如需通过 Anycubic Cloud 删除打印机或 U 盘中的文件，请等待打印完成。",
   'files.deleteSome': "{n} 项中有 {failed} 项无法删除：{error}",
   'model.experimental.title': "{name}：实验性",
   'model.experimental.body': "Kobra Control 仅在 Kobra X 上试用过。如果 {name} 有异常，请通过“设置 > 常规 > 保存诊断信息”报告：欢迎参与测试。",

@@ -937,6 +937,8 @@ export const pl: Record<PolishKey, string> = {
   'files.optionsRinkhals': "Rinkhals uruchamia plik według nazwy. Te opcje drukowania nie mają zastosowania.",
   'files.deleteUnverified': "Drukarka potwierdziła żądanie usunięcia. Kobra Control nie mógł sprawdzić listy. Odśwież ją przed kolejną próbą.",
   'files.deleteInterrupted': "Usuwanie przerwane. Brak potwierdzenia dla {left} z {n} nagrań. Sprawdź pierwotnie wybraną drukarkę.",
+  'files.deleteActive': "Bieżący wydruk używa pliku {name}. Usuń ten plik z zaznaczenia przed usunięciem pozostałych.",
+  'files.deleteCloudBusy': "Aby usunąć pliki z drukarki lub pamięci USB przez Anycubic Cloud, poczekaj na zakończenie drukowania.",
   'files.deleteSome': 'Nie udało się usunąć {failed} z {n}: {error}',
   'model.experimental.title': '{name}: eksperymentalna',
   'model.experimental.body': "Kobra Control był testowany tylko na Kobra X. Jeśli coś na {name} wygląda źle, zgłoś to z Ustawienia > Ogólne > Zapisz diagnostykę: testerzy mile widziani.",

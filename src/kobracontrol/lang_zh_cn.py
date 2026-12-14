@@ -1,6 +1,7 @@
 """The plugin's own texts in Simplified Chinese, keyed by the English text (i18n.tr). Placeholders keep their order."""
 
 TEXT = {
+    'The current print uses %s. Remove it from the selection before deleting.': '当前打印任务正在使用 %s。删除前请取消选择该文件。',
     'This ffmpeg build cannot read FLV input.': '此 ffmpeg 版本无法读取 FLV 输入。',
     'ffmpeg could not read the camera stream.': 'ffmpeg 无法读取摄像头视频流。',
     'The saved printer changed. Review the latest settings. Discard restores the saved values.': '已保存的打印机已更改。请查看最新设置。选择“放弃”可恢复已保存的值。',

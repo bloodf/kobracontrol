@@ -50,6 +50,15 @@ onBeforeUnmount(() => { disposed = true; listSeq++; detailSeq++; });
 class Said extends Error {}
 const failed = (r: { reason: string; error?: string }) => (r.reason === 'error' ? new Error(r.error || t('common.unknown')) : new Said());
 let deleting: Place = 'local';
+function deletionReason(ids: string[]): string {
+  const st = s.status;
+  if (!st || !['printing', 'paused'].includes(st.state) || place.value === 'videos') return '';
+  // Cloud printer/USB delete orders require an idle printer, even for an unrelated file.
+  if (onCloud.value && place.value !== 'local') return t('files.deleteCloudBusy');
+  const source = onCloud.value ? 'cloud' : 'printer';
+  const active = st.filename?.replace(/^\/+/, '');
+  return active && ids.includes(active) && (!st.job_place || st.job_place === source) ? t('files.deleteActive', { name: active }) : '';
+}
 const backend: OuiFileBackend = {
   async list() {
     const mine = ++listSeq, source = target.value;
@@ -73,6 +82,8 @@ const backend: OuiFileBackend = {
   async remove(ids) {
     const source = target.value, generation = s.info?.generation;
     if (generation == null || disposed) throw new Error(t('files.waiting'));
+    const why = deletionReason(ids);
+    if (why) throw new Error(why);
     deleting = place.value;
     if (deleting !== 'videos') {
       const r = await run({ key: 'files-delete', label: t('act.delete'), cmd: 'file_delete', generation, args: { names: ids, ...where() }, quiet: true });
@@ -104,6 +115,7 @@ const files = useFileBackend(backend, {
   onDone: (_action, ids) => tracker.notify('success', ids.length === 1 ? t(deleting === 'videos' ? 'ok.videoDelete' : 'ok.delete') : t('ok.deleteMany', { n: ids.length })),
   onError: (_action, e) => { if (!(e instanceof Said)) tracker.notify('error', t('msg.failed', { action: t(deleting === 'videos' ? 'act.videoDelete' : 'act.delete'), error: message(e) })); },
 });
+const cannotDelete = computed(() => deletionReason(files.selected));
 // No selection, open menu or preview belongs to another printer or storage.
 watch([target, () => s.phase], () => {
   files.selected = []; local.value = []; videos.value = []; thumbs.value = {};
@@ -289,13 +301,15 @@ const labels = computed<OuiFileBrowserLabels>(() => {
   </OuiPageHeader>
 
   <div class="kc-msgs" data-msgs="files" />
+  <p v-if="cannotDelete" id="fv-delete-why" class="fv-warn" data-test="delete-why" role="status">{{ cannotDelete }}</p>
 
   <OuiPanel v-if="!targetKnown" flush>
     <OuiEmpty state="offline" :title="t(s.phase === 'noCertificate' ? 'files.noCertificate' : s.phase === 'noTarget' ? 'files.noTarget' : 'files.waiting')" data-test="files-why" />
   </OuiPanel>
 
   <!-- The rows are this page's (search, language, the opened file's picture and facts); the rest is the storage's. -->
-  <OuiFileBrowser v-else :key="target" fill v-bind="files.props" :files="rows" :ranked="!!needle" :labels="labels" :sort="NEWEST" :readonly="!!controlsOff" :describedby="whyId(false)" :data-place="place" view-key="kobracontrol"
+  <OuiFileBrowser v-else :key="target" fill v-bind="files.props" :files="rows" :ranked="!!needle" :labels="labels" :sort="NEWEST"
+                  :readonly="!!controlsOff || !!cannotDelete" :describedby="cannotDelete ? 'fv-delete-why' : whyId(false)" :data-place="place" view-key="kobracontrol"
                   v-on="files.on" @open="onOpen">
     <template #toolbar>
       <span v-if="hasVideos || onCloud" class="kc-seg" role="group" :aria-label="t('files.places')" data-test="files-lists">

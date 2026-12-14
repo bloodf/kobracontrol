@@ -293,7 +293,15 @@ class FilesMixin:
     def cmd_file_delete(self, names, place=""):
         printer = self._printer()
         names = valid_names(names, checker(printer))
-        printer.delete_files(names, **self._where(printer, place))
+        where = self._where(printer, place)
+        view = self._view()
+        source = place or ("cloud" if view.get("transport") == "cloud" else "printer")
+        active = (view.get("filename") or "").lstrip("/")
+        # Check the entire batch before the transport can delete even one item. Moonraker paths include folders.
+        if (view.get("state") in ("printing", "paused") and active in names
+                and (not view.get("job_place") or view["job_place"] == source)):
+            raise ValueError(tr("The current print uses %s. Remove it from the selection before deleting.") % active)
+        printer.delete_files(names, **where)
         cache = self._dcache(printer, place)
         with self._details_lock:   # cmd_files iterates the same dict on another command thread
             for n in names:

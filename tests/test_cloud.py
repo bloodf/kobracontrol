@@ -460,6 +460,18 @@ class AccountTests(unittest.TestCase):
             {"order_id": 1233, "printer_id": 52074, "project_id": 8, "data": {"type": 3}, "ams_info": None, "settings": None},
             {"order_id": 1233, "printer_id": 52074, "project_id": 0, "data": {"type": 3}, "ams_info": None, "settings": None}])
 
+    def test_file_origin_is_kept_only_for_the_job_that_reported_it(self):
+        state = kobra.State()
+        state.connected = True
+        job = {"id": 8, "print_status": 1, "gcode_name": "a.gcode"}
+        for filetype, expected in ((2, "usb"), (1, "printer"), (0, "cloud")):
+            state.apply("info/report", cloud.info_report(PRINTER, {**job, "filetype": filetype}))
+            self.assertEqual(state.view()["job_place"], expected)
+            state.apply("info/report", cloud.info_report(PRINTER, {**job, "pause": 1}))
+            self.assertEqual(state.view()["job_place"], expected)
+        state.apply("info/report", cloud.info_report(PRINTER, {**job, "id": 9}))
+        self.assertEqual(state.view()["job_place"], "")
+
     def test_info_report(self):
         report = cloud.info_report(PRINTER, {"id": 8, "progress": 40, "remain_time": 30, "pause": 1, "gcode_name": "a.gcode"})
         s = kobra.State()

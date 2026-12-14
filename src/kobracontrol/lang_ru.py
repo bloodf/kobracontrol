@@ -1,6 +1,7 @@
 """The plugin's own texts in Russian, keyed by the English text (i18n.tr). Placeholders keep their order."""
 
 TEXT = {
+    'The current print uses %s. Remove it from the selection before deleting.': 'Текущая печать использует файл %s. Снимите с него выделение перед удалением.',
     'This ffmpeg build cannot read FLV input.': 'Эта сборка ffmpeg не читает потоки FLV.',
     'ffmpeg could not read the camera stream.': 'ffmpeg не удалось прочитать поток с камеры.',
     'The saved printer changed. Review the latest settings. Discard restores the saved values.': 'Сохранённый принтер изменился. Проверьте текущие настройки. Кнопка «Отменить» вернёт сохранённые значения.',

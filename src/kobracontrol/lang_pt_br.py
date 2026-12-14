@@ -1,6 +1,7 @@
 """The plugin's own texts in Brazilian Portuguese, keyed by the English text (i18n.tr). Placeholders keep their order."""
 
 TEXT = {
+    'The current print uses %s. Remove it from the selection before deleting.': 'A impressão atual usa %s. Remova esse arquivo da seleção antes de excluir.',
     'This ffmpeg build cannot read FLV input.': 'Esta versão do ffmpeg não consegue ler FLV.',
     'ffmpeg could not read the camera stream.': 'O ffmpeg não conseguiu ler a transmissão da câmera.',
     'The saved printer changed. Review the latest settings. Discard restores the saved values.': 'A impressora salva mudou. Confira as configurações atuais. Descartar restaura os valores salvos.',

@@ -220,6 +220,32 @@ class Host(files.FilesMixin):
 
 
 class MixinTests(unittest.TestCase):
+    def test_no_deletion_of_the_printing_or_paused_file_even_in_a_batch(self):
+        for state in ("printing", "paused"):
+            h = Host()
+            h._view = lambda: {"state": state, "filename": "/a.gcode"}
+            for names in (["a.gcode"], ["b.gcode", "a.gcode"]):
+                with self.assertRaises(ValueError):
+                    h.cmd_file_delete(names)
+            self.assertEqual(h.printer.deleted, [])
+            h.cmd_file_delete(["b.gcode"])
+            h.cmd_video_delete("a.mp4")
+            self.assertEqual(h.printer.deleted, ["b.gcode", "a.mp4"])
+
+    def test_same_name_in_another_folder_or_store_is_a_different_file(self):
+        h = Host()
+        h._view = lambda: {"state": "paused", "filename": "parts/a.gcode", "transport": "rinkhals"}
+        h.cmd_file_delete(["a.gcode"])
+        self.assertEqual(h.printer.deleted, ["a.gcode"])
+        h = Host()
+        h._view = lambda: {"state": "printing", "filename": "a.gcode", "transport": "cloud", "job_place": "usb"}
+        h.cmd_file_delete(["a.gcode"])   # default cloud account, not the USB drive
+        self.assertEqual(h.printer.deleted, ["a.gcode"])
+        h._view = lambda: {"state": "printing", "filename": "b.gcode", "transport": "cloud", "job_place": "cloud"}
+        with self.assertRaises(ValueError):
+            h.cmd_file_delete(["b.gcode"])
+        self.assertEqual(h.printer.deleted, ["a.gcode"])
+
     def test_list_details_print_delete(self):
         h = Host()
         self.assertIsNone(h.cmd_files()["files"][1]["thumbnail"])
