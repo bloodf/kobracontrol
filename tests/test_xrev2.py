@@ -154,14 +154,14 @@ class UploadOnlyHost(unittest.TestCase):
                 pass
 
             def ready(self, host):
-                return host
+                return SimpleNamespace(host=host, start_lock=threading.Lock())
 
             def _data(self, conn):
                 return {"state": "printing", "filename": "other.gcode", "can": {"print": False}}
 
-            def _send(self, host, path, name, plate, keep=False, **_):
-                self.sent.append(host)
-                return name, 10
+            def _send(self, conn, path, name, plate, keep=False, **_):
+                self.sent.append((conn.host, keep, conn.start_lock.locked()))
+                return name, 10, None
         folder = tempfile.mkdtemp()
         svc = Svc()
         with mock.patch.object(plugin, "_storage", return_value=folder), mock.patch.object(plugin, "service", return_value=svc), \
@@ -172,7 +172,7 @@ class UploadOnlyHost(unittest.TestCase):
             with open(code, "w") as f:
                 f.write("G90\n" + printsetup.setup_line({"id": key}))
             plugin._bridge_upload(code, "part.gcode", 1, True)
-        self.assertEqual(svc.sent, ["192.0.2.10"])
+        self.assertEqual(svc.sent, [("192.0.2.10", True, True)])
 
 
 class SettingsBeforePermissions(unittest.TestCase):
