@@ -323,9 +323,11 @@ class Server(unittest.TestCase):
 
     def test_responses_carry_no_cors_and_strict_headers(self):
         self.c.login(self.token)
+        poll = self.web.channel.poll
         for method, path, body in (("GET", "/", None), ("POST", "/orca/poll", {})):
-            with mock.patch.object(pagehost, "POLL_WAIT", 0.1):
-                _, _, resp = self.c.request(method, path, body)
+            with mock.patch.object(self.web.channel, "poll", lambda sid: poll(sid, wait=0.1)):
+                status, _, resp = self.c.request(method, path, body)
+            self.assertEqual(status, 200)
             headers = {k.lower(): v for k, v in resp.getheaders()}
             self.assertNotIn("access-control-allow-origin", headers)
             self.assertEqual(headers["x-frame-options"], "DENY")
