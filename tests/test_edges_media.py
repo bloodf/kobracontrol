@@ -1022,9 +1022,9 @@ class CloudPrinterEdges(unittest.TestCase):
         self.conn.account.start_print.assert_not_called()
 
     def test_resume_and_stop_are_orders_followed_by_a_poll(self):
-        self.assertEqual(self.printer.resume_print(), {"state": "done", "code": 200})
+        self.assertEqual(self.printer.resume_print("9"), {"state": "done", "code": 200})
         self.printer.stop_print("9")
-        self.assertEqual(self.conn.account.control.call_args_list, [mock.call("52074", "resume"), mock.call("52074", "stop")])
+        self.assertEqual(self.conn.account.control.call_args_list, [mock.call("52074", "resume", "9"), mock.call("52074", "stop", "9")])
         self.assertEqual(self.conn.poll_now.call_count, 2)
 
     def test_dunder_lookups_are_not_turned_into_refusals(self):
