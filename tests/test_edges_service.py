@@ -925,7 +925,7 @@ class ServiceCommands(unittest.TestCase):
     def test_an_object_named_none_can_be_skipped_and_skipped_ones_are_not_sent_again(self):
         """KBR-044: None (no name) is dropped before str(); an object really named "None" stays; names already
         skipped are left out of the request."""
-        self.conn._view = {**ace_view(), "state": "printing", "filename": "a.gcode", "skipped_objects": ["A"]}
+        self.conn._view = ace_view(state="printing", filename="a.gcode", job_id="run-1", skipped_objects=["A"])
         self.printer.file_details.return_value = {"objects_skip_parts": ["None", None, "", "A", {"name": None}]}
         self.assertEqual(self.call("objects")["objects"], ["None", "A"])
         self.printer.skip_objects.return_value = {"state": "done", "code": 200}
