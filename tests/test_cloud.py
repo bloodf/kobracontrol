@@ -771,6 +771,17 @@ class CloudConnectionTests(unittest.TestCase):
         self.assertTrue(start["ams_info"]["use_ams"] and start["ams_info"]["ams_box_mapping"])
         self.assertIn("not on the printer", self.run_cmd("file_print", name="gone.gcode", place="usb")["error"])
 
+    def test_cloud_file_print_never_carries_leveling_or_vibration(self):
+        """KBR-008 (owner, 2026-12-13): auto_leveling and vibration_compensation are unverified over Anycubic Cloud, so a
+        cloud order never carries them, whatever a page asked for."""
+        self.with_ace()
+        self.printer_files([{"filename": "a.gcode", "size": 10, "timestamp": 1764600000, "is_dir": False}])
+        self.run_cmd("file_print", name="a.gcode", place="printer", auto_leveling=True, vibration_compensation=True, timelapse=True)
+        task = self.orders[-1]["data"]["task_settings"]
+        self.assertNotIn("auto_leveling", task)
+        self.assertNotIn("vibration_compensation", task)
+        self.assertEqual(task["camera_timelapse"], 1)
+
     def test_no_printer_file_delete_during_a_paused_job(self):
         self.printer_files([{"filename": "a.gcode", "size": 10, "timestamp": 1764600000, "is_dir": False}])
         self.api.projects = [{"id": 8, "printer_id": 52074, "print_status": 1, "pause": 1}]

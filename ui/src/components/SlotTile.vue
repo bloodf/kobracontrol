@@ -4,6 +4,7 @@ import Button from 'primevue/button';
 import Select from 'primevue/select';
 import { OuiIcon, OuiLevel, OuiPresetMatch, OuiSlot, OuiSpoolPick, OuiStatus, type OuiSpoolPickLabels, type OuiState } from '@orca-plugins/ui-foundation/src/components';
 import { chevronDown, edit as editIcon } from '@orca-plugins/ui-foundation/src/icons';
+import { allowed } from '../core/host';
 import { s, run, tracker, busy, controlsOff, printerName, linkSpool, stale, whyId as pageWhy, whyText, pickPreset } from '../app/store';
 import { presetLabels } from '../core/match';
 import { ask } from '../core/dialog';
@@ -52,7 +53,9 @@ const state = computed<{ state: OuiState; text: string; title?: string } | null>
 const match = computed(() => (ready.value ? s.matches[String(key.value)] ?? null : null));
 const labels = computed(() => presetLabels([...(match.value?.name ? [match.value.name] : []), ...(match.value?.candidates ?? []).map(c => c.name)]));
 const shown = (name: string | null | undefined) => (name ? labels.value.get(name) ?? name : name);
-const candidates = computed(() => (!match.value || match.value.source === 'linked' ? []
+// Over web access Change is OrcaSlicer's (preset_pick is not in the remote role): the preset shows, nothing to pick.
+const canPick = allowed('preset_pick');
+const candidates = computed(() => (!canPick || !match.value || match.value.source === 'linked' ? []
   : match.value.candidates.map(c => ({ name: shown(c.name)! }))));
 const pickShown = (label: string | null) => {
   const full = label === null ? null : [...labels.value].find(([, v]) => v === label)?.[0] ?? label;
@@ -236,7 +239,7 @@ function fitList() {
     <!-- The OrcaSlicer preset on one line: its label, then the name, which is Change's trigger (OuiPresetMatch inline). -->
     <div v-if="match && !editing" class="sl-match" :data-match="key" @click="placeList">
       <span class="oui-label sl-match-title" :title="shown(match.name) || undefined">{{ t('match.title') }}</span>
-      <OuiPresetMatch inline :name="shown(match.name)" :confident="match.confident" :remembered="match.source === 'remembered' && !!match.remembered_key"
+      <OuiPresetMatch inline :name="shown(match.name)" :confident="match.confident" :remembered="canPick && match.source === 'remembered' && !!match.remembered_key"
                       :candidates="candidates" :labels="matchLabels" :busy="s.matchBusy" @pick="pickShown" />
     </div>
 

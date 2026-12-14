@@ -14,7 +14,7 @@ import Diagnostics from './Diagnostics.vue';
 import PrintersSettings from './PrintersSettings.vue';
 import Requirements from './Requirements.vue';
 import { s, controlsOff, link, tracker, loadSpools, searchAgain, otherAgent, stockVisible, noFfmpeg, requirement } from '../app/store';
-import { config, form, changed, dirty, saving, save, discard, spoolmanSet } from '../app/settings';
+import { config, form, changed, dirty, saving, save, discard, spoolmanSet, fieldName, bad } from '../app/settings';
 import type { RequirementId } from '../app/types';
 import { t, fmt, langPref, setLangPref, autoLocale } from '../core/i18n';
 import { LOCALES } from '../core/i18n-core';
@@ -86,9 +86,7 @@ watch(() => [s.settingsPage, s.tab, !!config.value], () => {
 // A missing certificate is the one thing to do on this page: its part starts open.
 watch(() => cert.value?.found === false, missing => { if (missing) certOpen.value = true; }, { immediate: true });
 // The save bar names what is not saved yet.
-const FIELD: Record<string, string> = { host: 'conn.host', printer_name: 'conn.name', ffmpeg_path: 'camset.ffmpeg', camera_url: 'camset.url', spoolman_url: 'conn.sm',
-  spoolman_tag_field: 'sm.tagField', bridge_port: 'bridge.port', web_bind: 'web.bind', web_port: 'web.port', web_hosts: 'web.hosts' };
-const changedText = computed(() => fmt.list(changed.value.map(k => t(FIELD[k] as 'conn.host'))));
+const changedText = computed(() => fmt.list(changed.value.map(fieldName)));
 // Enter in a text field saves, as the form's own button did.
 function onEnter(e: KeyboardEvent) { if (e.target instanceof HTMLInputElement && e.target.type !== 'checkbox') { e.preventDefault(); void save(); } }
 </script>
@@ -101,9 +99,9 @@ function onEnter(e: KeyboardEvent) { if (e.target instanceof HTMLInputElement &&
           <template v-if="link === 'connected'" #status><OuiStatus state="ok">{{ t('conn.answering') }}</OuiStatus></template>
           <OuiEmpty v-if="!config" compact state="loading" :title="t('settings.notLoaded')" />
           <form class="oui-formsection-rows" @submit.prevent="save" @keydown.enter="onEnter">
-            <OuiFormRow :label="t('conn.name')" for="c-name" :hint="t('conn.nameHelp')"><InputText id="c-name" v-model="form.name" /></OuiFormRow>
+            <OuiFormRow :label="t('conn.name')" for="c-name" :hint="t('conn.nameHelp')"><InputText id="c-name" v-model="form.name" :invalid="bad('printer_name')" /></OuiFormRow>
             <OuiFormRow :label="t('conn.host')" for="c-host" :hint="t('conn.hostHelp')">
-              <InputText id="c-host" v-model="form.host" class="oui-mono" autocomplete="off" autocorrect="off" autocapitalize="off" :spellcheck="false" :placeholder="t('conn.hostPh')" />
+              <InputText id="c-host" v-model="form.host" :invalid="bad('host')" class="oui-mono" autocomplete="off" autocorrect="off" autocapitalize="off" :spellcheck="false" :placeholder="t('conn.hostPh')" />
             </OuiFormRow>
             <OuiFormRow :label="t('conn.inUseLabel')">
               <span v-if="inUse" class="oui-meta sv-inuse" data-test="in-use" role="status">{{ inUse }}</span><span v-else class="oui-muted">—</span>
@@ -146,23 +144,23 @@ function onEnter(e: KeyboardEvent) { if (e.target instanceof HTMLInputElement &&
           <template v-if="s.camReason === 'no_ffmpeg' || noFfmpeg" #status><OuiStatus state="warn">{{ t('camset.noFfmpeg') }}</OuiStatus></template>
           <OuiFormRow :label="t('camset.default')" for="c-cam"><ToggleSwitch v-model="form.camera" input-id="c-cam" data-test="cam-default" /></OuiFormRow>
           <OuiFormRow :label="t('camset.url')" for="c-cam-url" :hint="t('camset.urlHelp')">
-            <InputText id="c-cam-url" v-model="form.cameraUrl" :disabled="deviceTab" :title="deviceTab ? t('devicetab.tabOnly') : undefined" class="oui-mono" autocomplete="off" autocorrect="off" autocapitalize="off" :spellcheck="false" :placeholder="t('camset.urlPh')" data-test="cam-url" @keydown.enter="onEnter" />
+            <InputText id="c-cam-url" v-model="form.cameraUrl" :invalid="bad('camera_url')" :disabled="deviceTab" :title="deviceTab ? t('devicetab.tabOnly') : undefined" class="oui-mono" autocomplete="off" autocorrect="off" autocapitalize="off" :spellcheck="false" :placeholder="t('camset.urlPh')" data-test="cam-url" @keydown.enter="onEnter" />
           </OuiFormRow>
           <OuiFormRow :label="t('camset.ffmpeg')" for="c-ffmpeg" :hint="t('camset.ffmpegHelp')">
-            <InputText id="c-ffmpeg" v-model="form.ffmpeg" :disabled="deviceTab" :title="deviceTab ? t('devicetab.tabOnly') : undefined" class="oui-mono" autocomplete="off" autocorrect="off" autocapitalize="off" :spellcheck="false" :placeholder="t('camset.ffmpegPh')" @keydown.enter="onEnter" />
+            <InputText id="c-ffmpeg" v-model="form.ffmpeg" :invalid="bad('ffmpeg_path')" :disabled="deviceTab" :title="deviceTab ? t('devicetab.tabOnly') : undefined" class="oui-mono" autocomplete="off" autocorrect="off" autocapitalize="off" :spellcheck="false" :placeholder="t('camset.ffmpegPh')" @keydown.enter="onEnter" />
           </OuiFormRow>
         </OuiFormSection>
       </div>
 
       <OuiFormSection id="sm-s-h" :icon="spoolman" tone="magenta" :title="t('sm.title')" :description="t('sm.sectionHelp')">
         <OuiFormRow :label="t('conn.sm')" for="c-sm">
-          <InputText id="c-sm" v-model="form.spoolman" class="oui-mono" autocomplete="off" autocorrect="off" autocapitalize="off" :spellcheck="false" :placeholder="t('conn.smPh')" aria-describedby="c-sm-help" @keydown.enter="onEnter" />
+          <InputText id="c-sm" v-model="form.spoolman" :invalid="bad('spoolman_url')" class="oui-mono" autocomplete="off" autocorrect="off" autocapitalize="off" :spellcheck="false" :placeholder="t('conn.smPh')" aria-describedby="c-sm-help" @keydown.enter="onEnter" />
           <p id="c-sm-help" class="oui-meta sv-hint" data-test="sm-from">{{ smFrom || t('conn.smHelp') }}</p>
         </OuiFormRow>
         <OuiFormRow :label="t('sm.auto')" for="c-sm-auto"><ToggleSwitch v-model="form.spoolmanAuto" input-id="c-sm-auto" /></OuiFormRow>
         <OuiFormRow :label="t('sm.usage')" for="c-sm-usage"><ToggleSwitch v-model="form.usage" input-id="c-sm-usage" /></OuiFormRow>
         <OuiFormRow :label="t('sm.tagField')" for="c-sm-tag">
-          <InputText id="c-sm-tag" v-model="form.tagField" class="oui-mono" autocomplete="off" autocorrect="off" autocapitalize="off" :spellcheck="false" placeholder="kobra_tag" aria-describedby="c-sm-tag-help" data-test="sm-tag" @keydown.enter="onEnter" />
+          <InputText id="c-sm-tag" v-model="form.tagField" :invalid="bad('spoolman_tag_field')" class="oui-mono" autocomplete="off" autocorrect="off" autocapitalize="off" :spellcheck="false" placeholder="kobra_tag" aria-describedby="c-sm-tag-help" data-test="sm-tag" @keydown.enter="onEnter" />
           <p id="c-sm-tag-help" class="oui-meta sv-hint">{{ t('sm.tagFieldHelp') }}</p>
         </OuiFormRow>
         <OuiFormRow :label="t('sm.every')" :hint="t('sm.everyHelp')">

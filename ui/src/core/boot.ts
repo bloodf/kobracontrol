@@ -11,6 +11,8 @@ export interface Boot {
   pref?: LangPref;
   /** Served by web access (src/kobracontrol/webaccess.py) to a signed-in browser: no Settings, no printer switch. */
   remote?: boolean;
+  /** With remote: the messages the server lets through (webaccess.role(): KINDS, COMMANDS). */
+  role?: { kinds: string[]; commands: string[] };
 }
 
 function readJson<T>(id: string, fallback: T): T {

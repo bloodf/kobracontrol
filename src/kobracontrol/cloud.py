@@ -910,16 +910,16 @@ VERIFIED_TASK = {"ai_detect", "camera_timelapse"}   # order 1 task_settings seen
 def task_settings(lan=None):
     """Order 1's task_settings from the LAN print/start's (kobra.print_file_payload), so a cloud print carries the
     print window's options. ai_detect and camera_timelapse are the cloud's own names (Bob-41's live order,
-    hass-anycubic_cloud AnycubicBaseStartPrintRequest); timelapse maps onto camera_timelapse. auto_leveling,
-    vibration_compensation and flow_calibration: UNVERIFIED over the cloud, no reference sends them; they go under
-    the LAN's names (the printer's PrintStart reads those) and only when on, so a print without them is the verified
-    order byte for byte. Drying (dry_mode, drying_settings) is never forwarded: it stays behind DRYING_ENABLED."""
+    hass-anycubic_cloud AnycubicBaseStartPrintRequest); timelapse maps onto camera_timelapse. flow_calibration:
+    UNVERIFIED over the cloud, no reference sends it; it goes under the LAN's name (the printer's PrintStart reads it)
+    and only when on, so a print without it is the verified order byte for byte. auto_leveling and
+    vibration_compensation are never sent (owner, 2026-12-13: unverified keys stay out of cloud orders), nor drying
+    (dry_mode, drying_settings): it stays behind DRYING_ENABLED."""
     lan = lan if isinstance(lan, dict) else {}
     timelapse = lan.get("timelapse")
     out = {"ai_detect": 0, "camera_timelapse": 1 if isinstance(timelapse, dict) and timelapse.get("status") else 0}
-    for key in ("auto_leveling", "vibration_compensation", "flow_calibration"):
-        if lan.get(key):
-            out[key] = 1
+    if lan.get("flow_calibration"):
+        out["flow_calibration"] = 1
     return out
 
 

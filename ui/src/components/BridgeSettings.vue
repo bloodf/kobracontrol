@@ -10,7 +10,7 @@ import { copy, refresh, upload } from '@orca-plugins/ui-foundation/src/icons';
 import * as bridge from '../core/bridge';
 import { message } from '../core/tracker';
 import { tracker } from '../app/store';
-import { config, form } from '../app/settings';
+import { bad, config, form } from '../app/settings';
 import { t } from '../core/i18n';
 
 // The upload bridge (src/kobracontrol/bridge.py): off by default; its key lives in the plugin, never in the form. Its
@@ -59,7 +59,7 @@ async function newKey(): Promise<void> {
       <ToggleSwitch v-model="form.bridge" input-id="c-bridge" :disabled="deviceTab" data-test="bridge-enable" />
     </OuiFormRow>
     <OuiFormRow :label="t('bridge.port')" for="c-bridge-port" :hint="t('bridge.portHint')">
-      <InputNumber v-model="form.bridgePort" input-id="c-bridge-port" :min="1024" :max="65535" :use-grouping="false" :allow-empty="false" size="small" :disabled="deviceTab" data-test="bridge-port" />
+      <InputNumber v-model="form.bridgePort" :invalid="bad('bridge_port')" input-id="c-bridge-port" :min="1024" :max="65535" :use-grouping="false" :allow-empty="false" size="small" :disabled="deviceTab" data-test="bridge-port" />
     </OuiFormRow>
     <p v-if="deviceTab" class="oui-meta kc-pad" data-test="bridge-tab-only">{{ t('devicetab.tabOnly') }}</p>
     <OuiFormRow :label="t('bridge.state')">

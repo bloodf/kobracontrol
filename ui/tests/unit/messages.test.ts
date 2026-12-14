@@ -48,7 +48,9 @@ test('every language has exactly the English keys, the same placeholders, and no
 test('the new languages are translated, not English copies', () => {
   for (const [lang, dict] of Object.entries({ es, de, 'zh-CN': zhCN, pl })) {
     // language names ("lang.de": "Deutsch") are the same in every language by design
-    const same = Object.keys(en).filter(k => !/^lang\.[a-z]{2}(-[A-Z]{2})?$/.test(k) && dict[k as keyof typeof en] === en[k as keyof typeof en]);
+    // and a value of placeholders and punctuation only ("{name}: {text}") has no words to translate
+    const words = (v: string) => /\p{L}/u.test(v.replace(/\{\w+\}/g, ''));
+    const same = Object.keys(en).filter(k => !/^lang\.[a-z]{2}(-[A-Z]{2})?$/.test(k) && words(en[k as keyof typeof en]) && dict[k as keyof typeof en] === en[k as keyof typeof en]);
     assert.ok(same.length < 50, `${lang}: ${same.length} values equal to English`);
     for (const k of ['nav.files', 'nav.settings', 'act.pause', 'confirm.stop.yes', 'files.empty'] as const) {
       if (k in en) assert.notEqual(dict[k], en[k], `${lang} ${k}`);

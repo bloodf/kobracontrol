@@ -64,6 +64,7 @@ function usePage(p: Data) {
   autoFeed.value = p.auto_feed;
   printerId.value = p.printer.id ?? printerId.value;
   switching.value = false;
+  refreshing.value = false;   // a Refresh asked of the printer before: its slots are this page's now
 }
 
 const OPTION_LABEL: Record<string, MessageKey> = { auto_leveling: 'files.autoLeveling', vibration_compensation: 'files.vibration',
@@ -191,7 +192,7 @@ onBeforeUnmount(() => document.removeEventListener('keydown', onKey, true));
           <span v-if="choices.length > 1" class="oui-meta oui-truncate">{{ D.printer.host }}</span>
           <span v-else class="oui-strong oui-truncate">{{ D.printer.name }} · {{ D.printer.host }}</span>
           <OuiStatus :state="busy ? 'busy' : 'ok'" variant="plain" data-test="state">{{ stateText }}</OuiStatus></span>
-        <span class="pd-ace" role="img" :aria-label="t('pd.slots') + ': ' + slots.map(s => slotName(s) + ' ' + (s.usable ? s.type : t('slot.empty'))).join(', ')">
+        <span class="pd-ace" role="img" :aria-label="t('pd.slotsAria', { list: fmt.list(slots.map(s => t('pd.slotItem', { slot: slotName(s), what: s.usable ? s.type : t('slot.empty') }))) })">
           <OuiIcon :icon="aceIcon" :size="18" />
           <span v-for="s in slots" :key="s.tray" class="pd-sq" :data-empty="!s.usable || undefined" :style="s.usable ? { background: s.colour } : {}" :title="slotName(s) + (s.spool ? ' · ' + s.spool : '')" />
         </span>

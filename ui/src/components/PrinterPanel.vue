@@ -8,6 +8,7 @@ import { s, run, tracker, busy, controlsOff, link, loadDevice, whyId as pageWhy,
 import { prompt } from '../core/dialog';
 import { t, fmt } from '../core/i18n';
 import type { MessageKey } from '../core/messages';
+import { allowed, remoteOff } from '../core/host';
 
 // The printer itself: firmware, MAC address and lifetime counters, Rename, then the Print Assist switches. Every value is
 // the printer's own report; a counter or switch the firmware does not report is left out, never shown as 0 or off.
@@ -82,6 +83,10 @@ async function rename() {
     sentText: t('sent.rename'), timeoutMs: 20000 });
 }
 const help = (key: string) => t(TEXT[key][1]);
+// Over web access renaming the printer and its Print Assist switches stay in OrcaSlicer: no Rename, the switches show
+// the printer's values, off, with the one reason.
+const canRename = allowed('cmd', 'rename');
+const assistOff = remoteOff('cmd', 'assist');
 
 async function toggle(sw: Switch, on: boolean) {
   const what = name(sw.key);
@@ -94,7 +99,7 @@ async function toggle(sw: Switch, on: boolean) {
 
 <template>
   <OuiPanel :title="t('device.panel')" :icon="printer" :flush="!st" data-test="device">
-    <template v-if="st && lanOrCloud" #actions>
+    <template v-if="st && lanOrCloud && canRename" #actions>
       <Button severity="secondary" text size="small" :label="t('device.rename')" :disabled="renameOff" :aria-describedby="whyId" :title="onCloud ? t('reason.cloud') : whyText('print')"
               :loading="tracker.isBusy('rename')" data-focus-key="rename" data-test="rename" @click="rename">
         <template #icon><OuiIcon :icon="edit" :size="14" /></template></Button>
@@ -109,7 +114,7 @@ async function toggle(sw: Switch, on: boolean) {
         <OuiStatus v-if="assistNote" :state="s.device === 'asking' ? 'connecting' : 'idle'" variant="plain" class="kc-assist-note" data-test="assist-none" role="status">{{ assistNote }}</OuiStatus>
         <div v-for="sw in switches" :key="sw.key" class="kc-assist-row">
           <label :for="`assist-${sw.key}`"><span class="oui-strong">{{ name(sw.key) }}</span><span :id="`assist-${sw.key}-help`" class="oui-meta">{{ help(sw.key) }}</span></label>
-          <ToggleSwitch :input-id="`assist-${sw.key}`" :model-value="sw.on" :disabled="changeOff || tracker.isBusy(`assist:${sw.key}`)" :title="whyText('print')"
+          <ToggleSwitch :input-id="`assist-${sw.key}`" :model-value="sw.on" :disabled="!!assistOff || changeOff || tracker.isBusy(`assist:${sw.key}`)" :title="assistOff || whyText('print')"
                         :pt="{ input: { 'aria-describedby': [`assist-${sw.key}-help`, whyId].filter(Boolean).join(' ') } }"
                         :data-assist="sw.key" :data-focus-key="`assist-${sw.key}`" @update:model-value="v => toggle(sw, v)" />
         </div>

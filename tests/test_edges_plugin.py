@@ -1761,7 +1761,9 @@ class PageTab(PageCase):
 
     def test_invalid_settings_save_nothing(self):
         self.page.handle({"type": "save_settings", "id": 6, "settings": {"bridge_port": 80, "host": "10.0.0.2"}})
-        self.assertEqual(self.replies(6), [{"type": "reply", "id": 6, "error": "not a valid setting: bridge_port; nothing was saved"}])
+        # KBR-028: the keys as data, so the page names the fields in its language and marks them
+        self.assertEqual(self.replies(6), [{"type": "reply", "id": 6, "error": "not a valid setting: bridge_port; nothing was saved",
+                                            "invalid": ["bridge_port"]}])
         self.assertEqual(plugin.get_store().effective()["host"], "")
         self.page.handle({"type": "save_settings", "id": 7, "settings": None})   # nothing to save is no error
         self.assertEqual(self.replies(7)[0].get("result"), {"saved": True})
