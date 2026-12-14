@@ -36,13 +36,13 @@ If the built-in player cannot show video, check FFmpeg support for your stream. 
 
 ![Choose files before you print](https://raw.githubusercontent.com/bloodf/kobracontrol/main/assets/orca-cloud/kobracontrol-feature-04-files-en.png)
 
-**Files.** Review the file and material warnings before starting. Rinkhals chooses its own slots. Cloud mode lists account files.
+**Files.** Review the file and material warnings before starting. Rinkhals chooses its own slots. On cloud connections, check which storage location you selected.
 
 ## Connections and privacy
 
-Use a trusted network. LAN mode needs no Anycubic account. Spoolman and external camera connections are optional. **Web access** is off by default and uses a token. It listens only on this computer unless you select another address.
+Use a trusted network. LAN mode needs no Anycubic account. Spoolman and external camera connections are optional. **Web access** is off by default and uses a token. It uses plain HTTP and listens only on this computer unless you select another address. For remote access use a trusted VPN.
 
-**Anycubic Cloud** is off by default and uses an unofficial interface. Signing in stores tokens locally until sign-out. Cloud printing uploads the sliced file to Anycubic storage. Read the risks in the README before enabling it.
+**Anycubic Cloud** is off by default and uses an unofficial interface. Signing in stores tokens locally until sign-out. Cloud printing uploads the sliced file to Anycubic storage. The experimental cloud camera connects to Agora while in use. Linux and cameras that use Amazon Kinesis Video Streams are unsupported. Read the risks in the README before enabling cloud access.
 
 No telemetry. Independent project, not made or supported by Anycubic. English, Português, Español, Deutsch, 简体中文, Polski, Русский.
 
