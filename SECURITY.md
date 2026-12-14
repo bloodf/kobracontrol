@@ -30,7 +30,8 @@ and kobracontrol cannot add any:
 - **Printer:** HTTP on port 18910 and MQTT over mutual TLS on port 9883, at the address you set or, when
   you set none, at the one the plugin found. Addresses the printer reports about itself are ignored
   (also `ctrlInfoUrl` in `/info`: `/ctrl` is always asked of the same address), redirects are refused,
-  and the camera is streamed only from the printer's own address.
+  and a camera address supplied by the printer must point back to that printer. The optional stream you
+  explicitly configure and the opt-in cloud camera are described below.
 - **Finding the printer:** with no address set, the plugin tries the address it found before and the
   printer preset's address, then sends SSDP searches to the local multicast group 239.255.255.250 (port
   1900). Replies are untrusted: only the address a reply came from is used, never an address or URL
@@ -74,11 +75,11 @@ and kobracontrol cannot add any:
 - **Spoolman:** the `http://` or `https://` address you enter, wherever it points. Binding a spool
   writes that spool's location in Spoolman; finished prints book filament use there when the option
   is on.
-- **Camera:** the tab's camera reads the printer's own HTTP stream (only on the printer's address) and
-  hands it to the page's player. Only when that player can't play it does it start `ffmpeg` as a
-  subprocess to turn the stream into
-  frames. It stops when the page is idle. OrcaSlicer asks for permission to run that exact command
-  when it starts, and again whenever the printer's stream address changes.
+- **Local camera.** The built-in player can display a supported HTTP-FLV stream with H.264 video. A custom
+  stream in Settings can use a different address. If the player cannot handle the stream, the plugin asks
+  OrcaSlicer to run `ffmpeg` for that address. It stops when the page is idle. The permission prompt can
+  include the stream URL. Requirements checks for the executable without starting a decoder. The camera
+  diagnoses missing FLV input support from a requested playback session and stays inside the sandbox.
 - **Files:** the plugin keeps its settings and its print ledger in its own storage folder. It
   uploads the G-code you print to the printer. It downloads nothing. A camera stream URL you set may carry a user
   name and password (`rtsp://user:password@host/...`); it is stored as typed in `settings.json` and its backup
@@ -109,15 +110,22 @@ the printer's `/info` identity is still refused if it cannot present the printer
 Off by default. It exists for printers without a LAN mode (the Kobra 2 series) and for printers kept on
 Anycubic's cloud. Turning it on changes what leaves your computer:
 
-- **Where:** `cloud-universe.anycubic.com` (HTTPS: sign-in, printer list, jobs, print orders),
-  `mqtt-universe.anycubic.com:8883` (MQTT over TLS: the printer's status reports) and Anycubic's file storage
-  on Amazon S3 (the G-code you print, through a one-time upload address Anycubic hands out). OrcaSlicer asks
-  you to allow these hosts when you turn the cloud on. Nothing else is contacted.
-- **What:** your Anycubic sign-in token, the account's printer list, the print files you send (as sliced,
-  never changed; uploaded as temporary files), the print, pause, resume and stop orders you give, and the ACE
-  orders (load, unload, slot material and colour, auto-feed, drying). Over the cloud nothing heats the printer or
-  moves it, and the light stays off: those commands are refused in the plugin before anything is sent. The
-  Files tab lists, prints and deletes files in the account's cloud storage.
+- **Cloud service.** The plugin uses `cloud-universe.anycubic.com` over HTTPS for your sign-in token,
+  printer list, jobs and orders. It receives status reports via MQTT over TLS at
+  `mqtt-universe.anycubic.com:8883`. Anycubic supplies a one-time Amazon S3 address for G-code uploads.
+  Upload and Print uses a temporary file. Upload only can store a file for later use.
+- **Orders.** The plugin sends print, pause, resume, stop, ACE loading, unloading, slot material and colour,
+  and auto-feed requests. The experimental light controls send on and off orders. The cloud does not
+  report the light's current state. Files can list, print and delete files in the account, on the printer
+  and on its USB drive. Deleting from the printer or USB drive requires an idle printer.
+  Cloud movement and homing are unavailable. A separately configured local Rinkhals connection can handle
+  movement. Cloud nozzle and bed temperature changes, fan and speed changes and starting ACE drying
+  remain disabled pending hardware validation.
+- **Optional cloud camera.** For supported cameras, Anycubic issues a viewing ticket and the page uses the
+  bundled Agora SDK to join the printer's channel over WebRTC. The page can contact Agora gateways under
+  `*.agora.io`, `*.sd-rtn.com`, `*.rtesvc.com` and `*.rtnsvc.com` over HTTPS and secure WebSockets. It subscribes
+  to the camera without publishing local audio or video. This experimental viewer does not support Linux or
+  Amazon Kinesis Video Streams. A configured local stream or Rinkhals camera uses the local path instead.
 - **Save diagnostics** (Settings > General) writes a text file into the plugin's own storage folder and sends it
   nowhere. Tokens, keys, passwords (also quoted ones with spaces), e-mail and MAC addresses, serial numbers and other
   long ids, UUIDs, cloud printer ids, IPv4 and IPv6 addresses, host names in links and in `host=`/`Host:` values,

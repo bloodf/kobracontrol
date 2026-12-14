@@ -145,9 +145,15 @@ A printer you reach by name still accepts the stream it announces on its IP. MJP
 ffmpeg; the printer's HTTP-FLV stream still plays in the page. The field is edited in the Kobra Control tab
 (the Device tab's page cannot ask OrcaSlicer about the stream's host). When you save a new stream on another host,
 OrcaSlicer asks whether Kobra Control may reach that host; the next start asks again with the other addresses.
-A user name and password in the URL (`rtsp://user:password@host/...`) are used for the stream only and are shown
-as `[hidden]` everywhere else. A stream set here is treated as a camera of its own: it plays for a printer reached
-through Anycubic Cloud too (instead of Anycubic's cloud camera), and while the printer is off or out of reach.
+The permission prompt can include the full stream address. Kobra Control hides credentials in displayed errors
+and diagnostics. A stream set here also works for a printer reached through Anycubic Cloud and while the
+printer is off or out of reach.
+
+**If playback fails in Flatpak**, check which FFmpeg build is available inside the sandbox. Requirements
+only checks whether the executable exists. On supported systems the built-in player can show HTTP-FLV with
+H.264 without FFmpeg. For the fallback, choose an executable that supports FLV input in **Settings > Camera**.
+Turn the camera off and on again after changing the build. A damaged or inaccessible stream can also fail
+to open. Check its address if the camera reports a read error without identifying a missing demuxer.
 
 ## 7. G-code checks before sending
 

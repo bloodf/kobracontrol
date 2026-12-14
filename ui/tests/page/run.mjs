@@ -1404,6 +1404,11 @@ test('camera errors: a plain explanation per reason', `
   await click(byTest('cam-settings'));
   assert(visible(q('#c-ffmpeg')) && visible(q('#cam-s-h')), 'the button leads to the ffmpeg path field (Settings > Printing > Camera)');
   await tab('dash');
+  await post({type: 'camera_error', error: 'ffmpeg lacks an FLV demuxer', reason: 'no_flv'});
+  assert(text(q('.cam-empty')).includes('FLV') && text(q('.cam-empty')).includes('Flatpak'), 'actionable FLV guidance');
+  assert(byTest('cam-settings'), 'can change the decoder');
+  await post({type: 'camera_error', error: 'synthetic private error', reason: 'bad_input'});
+  assert(text(q('.cam-empty')).includes('stream') && !text(q('.cam-empty')).includes('synthetic'), 'does not display raw stderr');
   await post({type: 'camera_error', error: 'no rtsp', reason: 'no_stream'});
   assert(text(q('.cam-empty')).includes('isn’t sending a camera stream'), 'no_stream: ' + text(q('.cam-empty')));
   assert(!byTest('cam-settings'), 'no ffmpeg button for another reason');
@@ -1497,6 +1502,17 @@ test('requirements: no ffmpeg keeps the built-in player; a page without it turns
   await until(() => q('.cam-view'), 'found again: the camera is back on');
 `);
 
+test('requirements: an executable can still lack FLV support', `
+  await ready(VIEW());
+  await post(REQS({ffmpeg: {state: 'ok', details: '/usr/bin/ffmpeg'}}));
+  await click(byTest('camera'));
+  await post({type: 'camera_error', error: 'flv', reason: 'no_flv'});
+  await tab('settings');
+  await click(q('.oui-settings-link[data-section="needs-h"]'));
+  const row = q('[data-need="ffmpeg"]');
+  assert(text(row).includes('Format support is checked during playback'), 'scope of executable check');
+  assert(text(row).includes('Flatpak') && text(q('.oui-status', row)) !== 'OK', 'actual session error overrides a green file check');
+`);
 test('requirements: before the first check the camera can be turned on and says it is starting', `
   await ready(VIEW());
   await post({type: 'requirements', checking: true, items: [{id: 'ffmpeg', state: 'unknown', details: ''}]});

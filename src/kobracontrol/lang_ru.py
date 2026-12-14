@@ -1,6 +1,8 @@
 """The plugin's own texts in Russian, keyed by the English text (i18n.tr). Placeholders keep their order."""
 
 TEXT = {
+    'This ffmpeg build cannot read FLV input.': 'Эта сборка ffmpeg не читает потоки FLV.',
+    'ffmpeg could not read the camera stream.': 'ffmpeg не удалось прочитать поток с камеры.',
     'The saved printer changed. Review the latest settings. Discard restores the saved values.': 'Сохранённый принтер изменился. Проверьте текущие настройки. Кнопка «Отменить» вернёт сохранённые значения.',
     'The spool link changed. Check the printer, slot and Spoolman server and try again.': 'Привязка катушки изменилась. Проверьте принтер, слот и сервер Spoolman, затем повторите попытку.',
     'The file changed. Select it again and check the details.': 'Файл изменился. Выберите его снова и проверьте сведения.',

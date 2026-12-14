@@ -1,6 +1,8 @@
 """The plugin's own texts in Spanish, keyed by the English text (i18n.tr). Placeholders keep their order."""
 
 TEXT = {
+    'This ffmpeg build cannot read FLV input.': 'Esta versión de ffmpeg no puede leer FLV.',
+    'ffmpeg could not read the camera stream.': 'ffmpeg no pudo leer el flujo de la cámara.',
     'The saved printer changed. Review the latest settings. Discard restores the saved values.': 'La impresora guardada ha cambiado. Revisa los ajustes actuales. Descartar restaura los valores guardados.',
     'The spool link changed. Check the printer, slot and Spoolman server and try again.': 'El vínculo de la bobina ha cambiado. Comprueba la impresora, la ranura y el servidor de Spoolman e inténtalo de nuevo.',
     'The file changed. Select it again and check the details.': 'El archivo ha cambiado. Selecciónalo de nuevo y comprueba los detalles.',

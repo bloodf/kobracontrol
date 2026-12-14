@@ -1,6 +1,8 @@
 """The plugin's own texts in Simplified Chinese, keyed by the English text (i18n.tr). Placeholders keep their order."""
 
 TEXT = {
+    'This ffmpeg build cannot read FLV input.': '此 ffmpeg 版本无法读取 FLV 输入。',
+    'ffmpeg could not read the camera stream.': 'ffmpeg 无法读取摄像头视频流。',
     'The saved printer changed. Review the latest settings. Discard restores the saved values.': '已保存的打印机已更改。请查看最新设置。选择“放弃”可恢复已保存的值。',
     'The spool link changed. Check the printer, slot and Spoolman server and try again.': '线轴关联已更改。请检查打印机、料槽和 Spoolman 服务器，然后重试。',
     'The file changed. Select it again and check the details.': '文件已更改。请重新选择并检查详细信息。',

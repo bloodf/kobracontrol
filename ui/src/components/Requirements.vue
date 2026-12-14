@@ -82,15 +82,18 @@ const rows = computed<Row[]>(() => [...copyRows.value, ...ORDER.flatMap((id): Ro
   if (!check && !req) return [];
   // "unknown" is what the plugin could not look at (not yet, or OrcaSlicer refused the read): no warning, no spinner.
   const state: State = (checking.value && !need?.fileCheck) || (s.checking && !!need?.fileCheck) ? 'checking'
-    : check ? (check.state === 'pass' ? 'ok' : check.state === 'off' ? 'optional' : 'attention')
+    : id === 'ffmpeg' && s.camReason === 'no_flv' ? 'attention'
+      : check ? (check.state === 'pass' ? 'ok' : check.state === 'off' ? 'optional' : 'attention')
     : req!.state === 'ok' ? 'ok' : req!.state === 'unknown' ? 'unknown' : optional(req!.id) ? 'optional' : 'attention';
   const found = !req || req.state !== 'ok' ? '' : req.id === 'certificate' ? '' : req.id === 'spooler' ? [t('spooler.installed'), s.stock?.spooler?.version].filter(Boolean).join(' · ')
     : req.id === 'spoolman' ? smDetail.value : req.details;
   const detail = state !== 'ok' ? '' : id === 'certificate' ? '' : check?.id === 'cloud' ? t('check.cloudPrinters', { n: check.detail }) : found || check?.detail || '';
-  const fix = state === 'ok' || state === 'checking' || state === 'unknown' ? '' : check && check.state !== 'pass' ? t(key(`check.fix.${check.id}.${check.reason || 'error'}`))
+  const fix = state === 'ok' || state === 'checking' || state === 'unknown' ? '' : id === 'ffmpeg' && s.camReason === 'no_flv' ? t('cam.reason.no_flv')
+    : check && check.state !== 'pass' ? t(key(`check.fix.${check.id}.${check.reason || 'error'}`))
     : need ? need.how.map(k => t(k)).join(' · ') : '';
   const url = state === 'ok' || state === 'checking' || state === 'unknown' || !need ? undefined : req!.id === 'spooler' ? config.value?.spooler?.url : need.url;
-  return [{ id, name: text(need?.name ?? CHECK_NAME[id] ?? id), why: need ? t(need.why) : '', state, detail, fix, url, urlLabel: need?.label, check }];
+  const why = need ? t(need.why) + (id === 'ffmpeg' ? ' ' + t('req.ffmpeg.scope') : '') : '';
+  return [{ id, name: text(need?.name ?? CHECK_NAME[id] ?? id), why, state, detail, fix, url, urlLabel: need?.label, check }];
 })]);
 const attention = computed(() => rows.value.filter(r => r.state === 'attention').length);
 </script>
