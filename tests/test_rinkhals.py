@@ -462,5 +462,22 @@ class Commands(unittest.TestCase):
         self.assertNotIn("start", self.svc.relay.calls)
 
 
+    def test_a_cloud_printer_plays_a_camera_url_set_in_settings(self):
+        """KBR-014: a Settings stream is a camera the printer does not serve (go2rtc, a webcam): it plays over the cloud
+        too, and while the printer is offline; the page is told so it shows that camera, not Anycubic's."""
+        self.svc.requirements.ffmpeg = lambda: "/usr/bin/ffmpeg"
+        self.svc.target.camera_url = "http://10.42.20.240:8080/?action=stream"
+        real = self.conn.view
+        self.conn.view = lambda: {**real(), "transport": "cloud", "rinkhals_host": ""}
+        self.svc._camera_tick(self.svc.target)
+        self.assertIn("start", self.svc.camera.calls)
+        self.assertEqual(self.svc._camera_url(), "http://10.42.20.240:8080/?action=stream")
+        self.svc.camera.calls.clear()
+        self.conn.view = lambda: {**real(), "transport": "cloud", "rinkhals_host": "", "connected": False}
+        with mock.patch.object(type(self.conn), "connected", property(lambda _: False)):
+            self.svc._camera_tick(self.svc.target)
+        self.assertIn("start", self.svc.camera.calls)
+        self.assertEqual(self.svc._camera_url(), "http://10.42.20.240:8080/?action=stream")
+
 if __name__ == "__main__":
     unittest.main()

@@ -793,6 +793,7 @@ class Service(LocatingMixin, FilesMixin, JobsMixin, StockMixin, UsageMixin, Clou
         opened = self._camera_url()   # the page decides ffmpeg from the stream that will actually open
         if opened:
             data["camera_url"] = connection.public_url(opened)   # without a user name or password
+        data["camera_custom"] = bool(connection.clean_camera_url(getattr(target, "camera_url", "") or ""))
         if self._current(gen):
             self.publish({"type": "status", "data": data, "gen": gen})
             if not data["connected"]:
@@ -802,28 +803,33 @@ class Service(LocatingMixin, FilesMixin, JobsMixin, StockMixin, UsageMixin, Clou
         with self.lock:
             target = self.target
         conn = self.connections.get(target.host) if target else None
-        if conn is None:
-            return ""
-        view = conn.view()   # a cloud printer's camera is Rinkhals' at its LAN address (cloud.CloudConnection.view)
         override = getattr(target, "camera_url", "") if target else ""
+        if conn is None:
+            return camera_url_for(None, "", override=override)   # a Settings stream plays without the printer (KBR-014)
+        view = conn.view()   # a cloud printer's camera is Rinkhals' at its LAN address (cloud.CloudConnection.view)
         return camera_url_for(view, view.get("rinkhals_host") or conn.host, self.log, self._camera_refused, override)
 
     def _camera_tick(self, target):
         """Ask the printer to start its stream (once per stream URL), then keep the reader running."""
         conn = self.connections.get(target.host)
         printer = conn.printer if conn else None   # read once: the loop may replace the session meanwhile
-        if printer is None or not conn.connected:
+        # a Settings stream is a camera the printer does not serve: it plays over the cloud and offline too (KBR-014)
+        custom = bool(connection.clean_camera_url(getattr(target, "camera_url", "") or ""))
+        online = printer is not None and conn.connected
+        if not online and not custom:
             return
-        view = conn.view()
+        view = conn.view() if conn else {}
         if view.get("transport") == "cloud" and not view.get("rinkhals_host"):   # its camera is the page's (Agora)
-            self._capture = None
-            self.camera.stop()
-            self.relay.stop()
-            return
-        key = (target.host, view["camera_url_rev"], id(printer))
-        if key != self._capture:
-            self._capture = key
-            threading.Thread(target=printer.start_camera, name="kobracontrol-capture", daemon=True).start()
+            if not custom:
+                self._capture = None
+                self.camera.stop()
+                self.relay.stop()
+                return
+        elif online:
+            key = (target.host, view["camera_url_rev"], id(printer))
+            if key != self._capture:
+                self._capture = key
+                threading.Thread(target=printer.start_camera, name="kobracontrol-capture", daemon=True).start()
         url = self._camera_url()
         # Relay reads HTTP FLV, and "" (it then says no_stream). RTSP, HTTPS and MJPEG (mjpg-streamer, go2rtc)
         # go to ffmpeg.

@@ -59,6 +59,10 @@ a later "Shop" is stored as "Shop 2") and an address or cloud printer id is save
 Control's presence also carries `"locations": [{"host", "name"}]`: every saved LAN printer's address, as typed,
 with the name its links use; with no saved printers, the one printer in use when it has an address. Spooler links a
 slot of the printer at that address with that name and treats the other listed names as other printers'.
+Address matching (Spooler contract, spooler #215): peers compare a printer address by host and port when both
+sides give a port, otherwise by host only; a plugin that lists several printers on one host must publish each
+`locations`/`printers` host with its port. Kobra Control publishes bare hosts (one Kobra per address), which keeps
+matching.
 Linking clears the slot's location from every other spool, in either form. Spooler sends nothing to
 the printer.
 
@@ -299,7 +303,7 @@ session cookie instead of an API key.
   a reply to the page that asked; other plugin messages reach it through `webaccess.outbound()` (status-like types,
   and `remote_config()`: the settings the page shows, saved printers by name, no addresses, URLs, ports, paths or
   keys).
-- Not yet: a standalone runner while OrcaSlicer is closed. The page handler, target resolution and preset hints live
+- Not yet (roadmap, GitHub #206): a standalone runner while OrcaSlicer is closed. The page handler, target resolution and preset hints live
   in `plugin.py` (which imports `orca`), and a second process would hold a second MQTT session next to OrcaSlicer's.
 
 ## OrcaSlicer permissions

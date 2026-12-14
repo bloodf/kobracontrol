@@ -269,6 +269,23 @@ class Server(unittest.TestCase):
         c = Client(self.web.port, "printer-pc.tail1234.ts.net")
         self.assertEqual(c.request("GET", "/", headers={"Origin": None, "Sec-Fetch-Site": "none"})[0], 200)
 
+    def test_an_https_proxy_for_a_settings_host_name_can_sign_in(self):
+        """KBR-004: behind tailscale serve, Caddy or nginx the browser sends Origin https://<name>. Allowed only for a
+        name listed under Host names, whether the proxy keeps that Host or sends its own (127.0.0.1:<port>)."""
+        name = "printer-pc.tail1234.ts.net"
+        self.hosts.append(name)
+        for host in (name, "127.0.0.1:%d" % self.web.port):
+            c = Client(self.web.port, host)
+            status, *_ = c.request("POST", "/login", {"token": self.token}, ctype="application/x-www-form-urlencoded",
+                                   headers={"Origin": "https://" + name})
+            self.assertEqual(status, 303, host)
+        for origin in ("https://evil.example", "https://" + name + ".evil.example", "https://127.0.0.1:%d" % self.web.port,
+                       "ftp://" + name):
+            status, *_ = Client(self.web.port, name).request("POST", "/login", {"token": self.token},
+                                                            ctype="application/x-www-form-urlencoded",
+                                                            headers={"Origin": origin})
+            self.assertEqual(status, 403, origin)
+
     def test_host_check_follows_the_bound_address(self):
         loop = webaccess.WebAccess("127.0.0.1", 1, self.folder, None, None, None)
         self.assertTrue(loop.host_ok("127.0.0.1:1"))

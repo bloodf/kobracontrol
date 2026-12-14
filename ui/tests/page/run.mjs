@@ -3040,6 +3040,10 @@ test('anycubic cloud: Anycubic Slicer Next sign-in shows the email; a pasted tok
   assert(!document.body.innerText.includes('eyJsecret') && !qa('input').some(i => i.value.includes('eyJsecret')), 'the token is not on the page');
   await until(() => last('cmd', 'cloud_printers'), 'printers asked');
   await click(byTest('cloud-sign-out'));
+  assert(dialogOpen() && dialogText().includes('Sign out of Anycubic Cloud?'), 'sign-out asks first (KBR-029): ' + dialogText());
+  await no();
+  eq(cmds('cloud_sign_out'), [], 'cancel keeps the sign-in');
+  await click(byTest('cloud-sign-out')); await yes();
   await reply(last('cmd', 'cloud_sign_out'), {});
   await until(() => byTest('cloud-sign-in'), 'signed out');
   await tab('dash');
@@ -3370,6 +3374,19 @@ const FAKE_AGORA = `window.AgoraRTC = (() => {
     } };
 })();`;
 const TICKET = {kind: 'agora', appid: 'app1', channel: 'ch1', token: 'tok', uid: 4242, printer_uid: 9, encryption: {mode: 'aes-256-gcm2', key: 'k3y', salt: 'c2FsdA=='}};
+test('camera: a Settings stream URL plays from the plugin over the cloud and while the printer is offline (KBR-014)', `
+  await ready(VIEW({transport: 'cloud', camera_custom: true}));
+  await click(byTest('camera'));
+  assert(last('lease').camera === true, 'the plugin camera, leased as on the LAN');
+  eq(cmds('cloud_camera_sdk'), [], 'not the Anycubic camera');
+  await post({type: 'frame', image: PNG});
+  await until(() => q('.cam-view img'), 'frame shown');
+  await post({type: 'status', data: VIEW({connected: false, state: 'offline', camera_custom: true})});
+  await post({type: 'frame', image: PNG});
+  await until(() => q('.cam-view img'), 'still playing while the printer is offline');
+  await click(byTest('camera'));
+  assert(q('.cam-card .oui-camera[data-state="off"]') && byTest('camera'), 'offline, it can be turned on again: ' + text(q('.cam-card')));
+`);
 test('anycubic cloud camera: Turn on loads the SDK in parts, joins with the ticket, plays the printer; Turn off only leaves', `
   await ready(VIEW({transport: 'cloud'}));
   Object.defineProperty(navigator, 'userAgent', {get: () => 'Mozilla/5.0 (Macintosh)'});   // the Linux CI runner: as on macOS

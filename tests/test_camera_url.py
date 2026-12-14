@@ -72,9 +72,11 @@ class Override(unittest.TestCase):
         self.assertEqual(connection.camera_url_for(view("http://203.0.113.9/x"), "printer.local",
                                                    override="javascript:alert(1)", resolve=lambda host: None), "")   # no real DNS
 
-    def test_an_override_is_not_opened_while_the_printer_is_offline(self):
-        self.assertEqual(connection.camera_url_for(view(FLV, connected=False), PRINTER, override=MJPEG), "")
-        self.assertEqual(connection.camera_url_for(None, PRINTER, override=HTTPS), "")
+    def test_an_override_is_opened_while_the_printer_is_offline(self):
+        """KBR-014 (owner decision): a Settings stream is its own camera; the printer's own stream still waits."""
+        self.assertEqual(connection.camera_url_for(view(FLV, connected=False), PRINTER, override=MJPEG), MJPEG)
+        self.assertEqual(connection.camera_url_for(None, PRINTER, override=HTTPS), HTTPS)
+        self.assertEqual(connection.camera_url_for(view(FLV, connected=False), PRINTER, override=""), "")
 
     def test_an_override_does_not_resolve_anything(self):
         def boom(host):

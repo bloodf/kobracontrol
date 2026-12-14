@@ -11,6 +11,7 @@ import { activeId, current, printers as saved, reloadPrinters, savePrinters, use
 import { MAX_PRINTERS, addPrinter } from '../core/printers';
 import { fmt, t } from '../core/i18n';
 import { deviceTab } from '../core/host';
+import { ask } from '../core/dialog';
 
 // Anycubic Cloud (src/kobracontrol/cloud.py): off by default. The switch is saved like every other setting; the
 // account (sign-in, printers) is only asked for once the plugin has it on. Sign-in needs no other slicer: the plugin
@@ -90,6 +91,8 @@ async function signIn(): Promise<void> {
   if (r.ok) signedIn(r.result?.email ?? '');
 }
 async function signOut(): Promise<void> {
+  // KBR-029: every cloud printer drops and signing in again needs the browser
+  if (!await ask({ title: t('confirm.cloudSignOut.title'), text: t('confirm.cloudSignOut.text'), yes: t('cloud.signOut'), no: t('common.cancel'), danger: true })) return;
   const r = await run({ key: 'cloud-sign-out', label: t('cloud.act.signOut'), cmd: 'cloud_sign_out', okText: t('cloud.signedOutOk') });
   if (!r.ok) return;
   state.value = { ...(state.value as CloudState), signed_in: false, email: '' };
