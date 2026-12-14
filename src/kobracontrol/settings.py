@@ -373,7 +373,7 @@ class Store:
     def _stat(self):
         try:
             st = os.stat(self.path)
-            return st.st_mtime_ns, st.st_size
+            return st.st_dev, st.st_ino, st.st_mtime_ns, st.st_size
         except OSError:
             return None
 
@@ -422,9 +422,10 @@ class Store:
             "the last good copy (settings.json.bak) is used" if data else "the defaults are used"))
         return data
 
-    def _refresh(self):
-        """Read the file again when another window changed it since this one last read or wrote it."""
-        if self.path and self._stat() != self._stamp:
+    def _refresh(self, *, saving=False):
+        """Readers can cache metadata. Under the write lock compare against the actual file, even when a
+        replacement has the same timestamp and size. A missing file can have a recovered .bak in memory."""
+        if self.path and ((saving and self._stamp is not None) or self._stat() != self._stamp):
             self.data = self._read()
 
     def _write(self, data):
@@ -480,7 +481,7 @@ class Store:
                     and changes["printers"] and changes["printers"] == self.data.get("printers")
                     and changes["active_printer"] != self.data.get("active_printer")):
                 changes, select = {"active_printer": changes["active_printer"]}, True
-            self._refresh()
+            self._refresh(saving=True)
             if self._unread is not None:   # a file that can't be read now is never replaced by the defaults or .bak
                 raise OSError(tr("settings.json can't be read now (%s); nothing was saved") % self._unread)
             before = self._effective(self.data)

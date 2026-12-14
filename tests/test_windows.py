@@ -76,6 +76,11 @@ class SettingsInTwoWindows(unittest.TestCase):
         self.assertEqual([p["id"] for p in store.effective()["printers"]], ["a"])
         self.assertEqual(store.effective()["spoolman_url"], "http://box:7912")
         self.assertTrue(logged and "settings" in logged[0], logged)
+        # Saving after the broken file was moved aside must keep the recovered copy.
+        store.update({"ui_language": "pt-BR"})
+        restored = settings.Store(self.path).effective()
+        self.assertEqual([p["id"] for p in restored["printers"]], ["a"])
+        self.assertEqual(restored["ui_language"], "pt-BR")
 
     def test_an_empty_file_does_not_lose_the_saved_printers(self):
         settings.Store(self.path).update({"printers": [PRINTER_A]})

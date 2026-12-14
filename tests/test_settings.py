@@ -27,6 +27,25 @@ class StoreTests(unittest.TestCase):
         self.assertEqual(st.effective()["printers"], [{"id": "a", "name": "Study", "host": "", "cloud": "1234",
                                                       "camera_url": "https://camera.invalid/live"}])
 
+    def test_same_length_rename_with_a_preserved_timestamp_cannot_be_overwritten(self):
+        with tempfile.TemporaryDirectory() as d:
+            path = os.path.join(d, "settings.json")
+            writer = settings.Store(path)
+            old = writer.update({"printers": [{"id": "a", "name": "Desk", "host": "192.0.2.1"}],
+                                 "active_printer": "a"})
+            reader = settings.Store(path)
+            before = os.stat(path)
+            settings.Store(path).update({"printer_name": "Hall"})
+            self.assertEqual(before.st_size, os.stat(path).st_size)
+            os.utime(path, ns=(before.st_atime_ns, before.st_mtime_ns))
+            with self.subTest("an atomic replacement also refreshes ordinary readers"):
+                self.assertEqual(reader.effective()["printer_name"], "Hall")
+            # A filesystem with coarse metadata can even return the entire old stamp. Saves read under lock.
+            with mock.patch.object(writer, "_stat", return_value=writer._stamp), self.assertRaises(settings.PrinterChanged):
+                writer.update({"host": "192.0.2.33"}, guard=settings.printer_guard(old))
+            latest = settings.Store(path).effective()
+            self.assertEqual((latest["printer_name"], latest["host"]), ("Hall", "192.0.2.1"))
+
     def test_a_selection_preserves_concurrent_edits_and_guarded_saves_detect_conflicts(self):
         with tempfile.TemporaryDirectory() as d:
             path = os.path.join(d, "settings.json")
