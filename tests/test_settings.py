@@ -13,6 +13,49 @@ import settings  # noqa: E402
 
 
 class StoreTests(unittest.TestCase):
+    def test_an_invalid_combination_preserves_the_entire_saved_record(self):
+        st = settings.Store()
+        st.update({"printers": [{"id": "a", "host": "192.0.2.11", "name": "Office"}], "active_printer": "a"})
+        before = st.raw()
+        with self.assertRaises(settings.InvalidSettings) as error:
+            st.update({"host": "", "printer_name": "Study", "camera_url": "https://camera.invalid/live",
+                       "ffmpeg_path": "/another/ffmpeg"})
+        self.assertEqual(error.exception.keys, ["host"])
+        self.assertEqual(st.raw(), before)
+        st.update({"cloud_printer": "1234"})
+        st.update({"host": "", "printer_name": "Study", "camera_url": "https://camera.invalid/live"})
+        self.assertEqual(st.effective()["printers"], [{"id": "a", "name": "Study", "host": "", "cloud": "1234",
+                                                      "camera_url": "https://camera.invalid/live"}])
+
+    def test_a_selection_preserves_concurrent_edits_and_guarded_saves_detect_conflicts(self):
+        with tempfile.TemporaryDirectory() as d:
+            path = os.path.join(d, "settings.json")
+            a, b = settings.Store(path), settings.Store(path)
+            old = a.update({"printers": [{"id": "a", "host": "192.0.2.11", "name": "Office"},
+                                          {"id": "b", "host": "192.0.2.12", "name": "Desk"}], "active_printer": "a"})
+            b.update({"printer_name": "Study"})
+            # An older caller sent the last unchanged list along with the ID.
+            selected = a.update({"printers": old["printers"], "active_printer": "b"})
+            self.assertEqual(selected["printers"][0]["name"], "Study")
+            self.assertEqual(b.effective()["active_printer"], "b")
+            guard = settings.printer_guard(selected)
+            full = settings.printer_guard(selected, full=True)
+            b.update({"active_printer": "a"})
+            with self.assertRaises(settings.PrinterChanged):
+                a.update({"camera_url": "https://camera.invalid/live", "host": "192.0.2.30"}, guard=guard)
+            self.assertEqual(b.effective()["host"], "192.0.2.11")
+            b.update({"active_printer": "b", "printer_name": "Office 2"})
+            with self.assertRaises(settings.PrinterChanged):
+                a.update({"host": "192.0.2.40"}, guard=guard)
+            with self.assertRaises(settings.PrinterChanged):
+                a.update({"printers": selected["printers"][1:], "active_printer": "b"}, guard=full)
+            self.assertEqual(b.effective()["printer_name"], "Office 2")
+            self.assertEqual(len(b.effective()["printers"]), 2)
+            b.update({"printers": selected["printers"][:1], "active_printer": "a"})
+            with self.assertRaises(settings.PrinterChanged):
+                a.update({"active_printer": "b"}, select=True)
+            self.assertEqual(b.effective()["active_printer"], "a")
+
     def test_connection_address_of_another_saved_printer_drops_nothing(self):
         """Settings > Connection on the printer in use, set to an address (or cloud printer) another saved printer has:
         refused, both printers and the one in use stay (it used to drop one, leaving active_printer dangling)."""

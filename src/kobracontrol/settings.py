@@ -4,6 +4,7 @@ hold a secret: a camera stream URL with a user name and password (camera_url, rt
 typed in settings.json and settings.json.bak; the page and Save diagnostics hide it (connection.public_url)."""
 
 import contextlib
+import hmac
 import ipaddress
 import json
 import os
@@ -142,7 +143,7 @@ def clean_printers(value):
     for p in value:
         if not isinstance(p, dict) or not all(isinstance(p.get(k, ""), str) for k in fields):
             return None
-        pid, host, cloud = p["id"], p.get("host", "").strip(), p.get("cloud", "")
+        pid, host, cloud = p.get("id", ""), p.get("host", "").strip(), p.get("cloud", "")
         camera = connection.clean_camera_url(p.get("camera_url", ""))
         if camera is None or not (0 < len(pid) <= 40 and pid.isalnum()) or pid in ids or len(host) > 253 or " " in host \
                 or not (cloud == "" or (cloud.isdigit() and len(cloud) <= 20)) or not (host or cloud):
@@ -328,6 +329,31 @@ def invalid(changes):
     return sorted(k for k, v in changes.items() if k in DEFAULTS and _clean(k, v) is None)
 
 
+class InvalidSettings(ValueError):
+    """The page marks these fields without including any of their values in the error."""
+
+    def __init__(self, keys):
+        super().__init__(tr("not a valid setting: %s; nothing was saved") % ", ".join(keys))
+        self.keys = list(keys)
+
+
+class PrinterChanged(ValueError):
+    def __init__(self):
+        super().__init__(tr("The saved printer changed. Review the latest settings. Discard restores the saved values."))
+
+
+_revision_key = uuid.uuid4().bytes
+
+
+def printer_guard(cfg, full=False):
+    """Compare the record the user saw, even in a Device tab where camera credentials are redacted."""
+    record = [cfg[k] for k in PER_PRINTER]
+    if full:
+        record.append(cfg["printers"])
+    packed = json.dumps(record, sort_keys=True).encode()
+    return {"id": cfg["active_printer"], "revision": hmac.digest(_revision_key, packed, "sha256").hex()}
+
+
 # False while the plugin registers (before OrcaSlicer was asked for its permissions, when a write is refused): a damaged
 # settings file is then read around, and set aside on the first read after.
 WRITES_ALLOWED = True
@@ -445,13 +471,27 @@ class Store:
             self._refresh()
             return dict(self.data)
 
-    def update(self, changes):
+    def update(self, changes, *, guard=None, select=False):
         """Validate and persist {key: value}; unknown or invalid keys are ignored. Returns effective(). While a saved
         printer is in use, its name, address, cloud printer id and camera URL (PER_PRINTER) are saved on that printer."""
         with self.lock, filelock.locked(self.path) if self.path else _nothing():
+            # Older pages repeated the whole list to switch. An unedited cached list is never a list edit.
+            if (guard is None and isinstance(changes, dict) and set(changes) == {"printers", "active_printer"}
+                    and changes["printers"] and changes["printers"] == self.data.get("printers")
+                    and changes["active_printer"] != self.data.get("active_printer")):
+                changes, select = {"active_printer": changes["active_printer"]}, True
             self._refresh()
             if self._unread is not None:   # a file that can't be read now is never replaced by the defaults or .bak
                 raise OSError(tr("settings.json can't be read now (%s); nothing was saved") % self._unread)
+            before = self._effective(self.data)
+            if select and not any(p["id"] == changes["active_printer"] for p in before["printers"]):
+                raise PrinterChanged()
+            if guard is not None:
+                if guard != printer_guard(before, full="printers" in changes):
+                    raise PrinterChanged()
+                if (PER_PRINTER.keys() & changes.keys() and
+                        changes.get("active_printer", before["active_printer"]) != before["active_printer"]):
+                    raise PrinterChanged()
             data = dict(self.data)
             for key, value in (changes if isinstance(changes, dict) else {}).items():
                 clean = _clean(key, value) if key in DEFAULTS else None
@@ -475,17 +515,18 @@ class Store:
                 edited = clean_printers(wanted)
                 if edited is not None:
                     data["printers"] = edited
-            chosen = active(self._effective(data)) if active(self._effective(self.data)) is not None else None
+            chosen = active(self._effective(data)) if active(before) is not None else None
             if chosen is not None and isinstance(changes, dict):
                 mine = [k for k in PER_PRINTER if k in changes and k in data]
                 if mine:
                     own = {PER_PRINTER[k]: data[k] for k in mine}
                     wanted = [dict(p, **own) if p["id"] == chosen["id"] else p for p in data["printers"]]
                     edited = clean_printers(wanted)
-                    if edited is not None and _dropped(wanted, edited):   # another saved printer has it: never lost
+                    if edited is None:
+                        raise InvalidSettings([k for k in ("host", "cloud_printer") if k in mine] or mine)
+                    if _dropped(wanted, edited):   # another saved printer has it: never lost
                         raise ValueError(tr("another saved printer has this address or cloud printer; nothing was saved"))
-                    if edited is not None:   # a saved printer keeps an address or a cloud printer
-                        data["printers"] = edited
+                    data["printers"] = edited
                 for k in mine:   # what was stored for the one printer stays as it was
                     if k in self.data:
                         data[k] = self.data[k]

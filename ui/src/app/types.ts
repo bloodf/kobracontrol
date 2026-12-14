@@ -85,6 +85,7 @@ export interface OtherCopy { path: string; version: string }
 export interface Certificate { found: boolean; source?: string }
 export interface Limits { nozzle_max: number; bed_max: number; /** 0 or absent: no chamber heater */ chamber_max?: number }
 export interface Config {
+  printer_guard?: { id: string; revision: string }; printers_guard?: { id: string; revision: string };
   settings: Record<string, any>; certificate: Certificate; spooler: { installed?: boolean; url?: string; dismissed?: boolean };
   version: string; limits: Limits; located?: Located | null; agent_id?: string; bridge?: BridgeState; web?: WebState;
   /** Sent to a web access browser: the config cut down to what the page shows (webaccess.remote_config). */ remote?: boolean;

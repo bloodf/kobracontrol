@@ -1732,6 +1732,24 @@ class PageBrowser(PageCase):
 
 
 class PageTab(PageCase):
+    def test_invalid_combined_record_and_expired_form_never_report_success(self):
+        store = plugin.get_store()
+        store.update({"printers": PRINTERS, "active_printer": "a"})
+        original = store.raw()
+        guard = self.page._config_message()["printer_guard"]
+        changes = {"host": "", "printer_name": "Study", "camera_url": "https://camera.invalid/live"}
+        self.page.handle({"type": "save_settings", "settings": changes, "id": 10, "printer_guard": guard})
+        self.assertEqual(self.replies(10)[0]["invalid"], ["host"])
+        self.assertNotIn("result", self.replies(10)[0])
+        self.assertEqual(store.raw(), original)
+        store.update({"active_printer": "b"})
+        for stale in (guard, None):
+            self.page.handle({"type": "save_settings", "settings": {"camera_url": "https://camera.invalid/live"},
+                              "id": 11, "printer_guard": stale})
+            self.assertIn("error", self.replies(11)[-1])
+            self.assertEqual(store.effective()["camera_url"], "")
+        self.svc.set_target.assert_not_called()
+
     def test_hello_fills_the_presets_address(self):
         plans = []
         self.patch(plugin, "automagic", lambda: None)

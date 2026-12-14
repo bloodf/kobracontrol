@@ -2926,6 +2926,40 @@ test('settings: what is typed waits for Save, a switch saves at once; unsaved is
   await until(() => sent().filter(x => x.type === 'hello').length === 2, 'reconnects with the new address');
 `);
 
+test('settings: printer drafts and guarded saves stay with the editor that owns them', `
+  const list = [{id: 'a', name: 'Office', host: '192.0.2.11', cloud: '', camera_url: 'https://a.invalid/live'},
+                {id: 'b', name: 'Desk', host: '192.0.2.12', cloud: '', camera_url: 'https://b.invalid/live'}];
+  const config = (n, revision) => CONFIG({settings: {...SETTINGS, printers: list, active_printer: list[n].id,
+    host: list[n].host, printer_name: list[n].name, camera_url: list[n].camera_url}, printer_guard: {id: list[n].id, revision}});
+  await ready(VIEW()); await post(config(0, 'office1')); await tab('settings');
+  await type(q('#c-host'), '192.0.2.30');
+  await type(q('#c-name'), 'Study');
+  await type(q('#c-cam-url'), 'https://study.invalid/live');
+  await type(q('#c-ffmpeg'), '/opt/ffmpeg');
+  await post(config(1, 'desk1'));
+  eq([q('#c-host').value, q('#c-name').value, q('#c-cam-url').value], [list[1].host, 'Desk', list[1].camera_url], 'no Office draft on Desk');
+  eq(q('#c-ffmpeg').value, '/opt/ffmpeg', 'global draft stays');
+  await type(q('#c-name'), 'Corner');
+  await post(config(0, 'office1'));
+  eq([q('#c-host').value, q('#c-name').value, q('#c-cam-url').value], ['192.0.2.30', 'Study', 'https://study.invalid/live'], 'Office draft restored');
+  await click(byTest('save'));
+  const m = last('save_settings');
+  eq(m.printer_guard, {id: 'a', revision: 'office1'}, 'save checks the displayed printer again');
+  eq(m.settings, {host: '192.0.2.30', printer_name: 'Study', ffmpeg_path: '/opt/ffmpeg', camera_url: 'https://study.invalid/live'}, 'only this draft');
+  await fail(m, 'The saved printer changed.');
+  list[0].name = 'Library';
+  await post(config(0, 'office2'));
+  eq(q('#c-name').value, 'Study', 'failed edit stays visible');
+  await click(byTest('save'));
+  eq(last('save_settings').printer_guard, {id: 'a', revision: 'office1'}, 'newer config cannot silently rebase the old edit');
+  await fail(last('save_settings'), 'The saved printer changed.');
+  await click(byTest('discard'));
+  eq(q('#c-name').value, 'Library', 'discard restores current settings');
+  await post(config(1, 'desk1'));
+  eq(q('#c-name').value, 'Corner', 'the separate Desk draft remains');
+  await post(config(0, 'office2'));
+  eq(q('#c-name').value, 'Library', 'discarded draft stays gone');
+`);
 test('settings: a failed save keeps the typed values and says why', `
   await ready(VIEW());
   await tab('settings');
@@ -3220,8 +3254,8 @@ test('anycubic cloud: the account printers are saved printers; Use and Add pick 
   eq(qa('[data-test="cloud-printers"] input[type="radio"]').length, 0, 'no separate choice of a cloud printer');
   eq(byTest('cloud-use-lan'), null, 'no separate way back to the LAN printer');
   await click(q('[data-printer="42"] [data-test="cloud-use"]'));
-  const m = last('save_settings');
-  eq([m.settings.active_printer, m.settings.printers.length], ['c42', 2], 'Use picks the saved printer, like the header select');
+  const m = last('fleet');
+  eq([m.printer, m.use, m.settings], ['c42', true, undefined], 'Use picks the saved printer by ID');
   await reply(m, {});
   await post(CLOUD_ON({printers: SAVED, active_printer: 'c42'}));
   await until(() => q('[data-printer="42"] [data-test="cloud-in-use"]'), 'in use');
@@ -3293,9 +3327,11 @@ test('printers: none saved is one printer as before; the first add keeps it; hea
   assert(!text(q('#printers-h')).match(/\\b[a-z0-9]{6}\\b.*id/i), 'no ids on screen');
   const helloes = sent().filter(x => x.type === 'hello').length;
   await pick(q('[data-test="printer-pick"]'), 'Desk');
-  const sw = last('save_settings');
-  eq([sw.settings.active_printer, sw.settings.printers.length], [list[1].id, 2], 'the header select saves the pick');
-  await reply(sw, {saved: true});
+  const sw = last('fleet');
+  eq([sw.printer, sw.use, sw.settings], [list[1].id, true, undefined], 'the header select switches by ID');
+  eq(last('save_settings').id, m.id, 'does not resubmit a stale printer list');
+  await reply(sw, {id: list[1].id});
+  await post({type: 'selection_changed'});
   await until(() => sent().filter(x => x.type === 'hello').length > helloes, 'the tab says hello again for the new printer');
 `);
 test('printers tab: every saved printer with state, file, temperatures and picture; actions ask as the Dashboard; Open switches; only with two', `

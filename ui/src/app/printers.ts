@@ -22,7 +22,7 @@ export const current = computed(() => {
 
 export async function savePrinters(list: SavedPrinter[], active: string, okText?: string): Promise<boolean> {
   try {
-    await bridge.request({ type: 'save_settings', settings: { printers: list, active_printer: active } });
+    await bridge.request({ type: 'save_settings', printer_guard: config.value?.printers_guard, settings: { printers: list, active_printer: active } });
     if (okText) tracker.notify('success', okText);
     void hello();
     return true;
@@ -47,7 +47,14 @@ export async function reloadPrinters(): Promise<void> {
 onPrintersChanged(() => void reloadPrinters());
 
 /** The header's and Settings' "Use": this printer from now on (remembered). */
-export function usePrinter(id: string): void {
-  if (id && id !== activeId.value) void savePrinters(printers.value, id);
+export async function usePrinter(id: string): Promise<void> {
+  if (!id || id === activeId.value) return;
+  try {
+    // The same ID-only switch as Fleet. The plugin publishes selection_changed after switching.
+    await bridge.request({ type: 'fleet', printer: id, use: true });
+  } catch (e) {
+    tracker.notify('error', t('settings.notSaved', { error: message(e) }));
+    void reloadPrinters();
+  }
 }
 

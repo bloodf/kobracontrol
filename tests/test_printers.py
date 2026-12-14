@@ -43,7 +43,8 @@ class StoreTests(unittest.TestCase):
         self.assertEqual((raw["host"], raw["printer_name"]), ("10.0.0.5", "Mine"))   # the one printer's stay
         self.assertEqual(raw["printers"][1], {"id": "b", "name": "Desk 2", "host": "10.0.0.9", "cloud": ""})
         self.assertEqual(raw["printers"][0], A)
-        st.update({"host": ""})   # a saved printer without an address or a cloud printer is not stored
+        with self.assertRaises(settings.InvalidSettings):
+            st.update({"host": ""})   # a saved printer needs an address or a cloud printer
         self.assertEqual(st.effective()["host"], "10.0.0.9")
 
     def test_each_saved_printer_keeps_its_own_camera_stream(self):
@@ -188,7 +189,8 @@ class CrudTests(unittest.TestCase):
 
 class Printers(Base):
     def save(self, page, n, **changes):
-        page.on_message({"type": "save_settings", "id": n, "settings": changes})
+        guard = settings.printer_guard(plugin.get_store().effective(), full="printers" in changes)
+        page.on_message({"type": "save_settings", "id": n, "settings": changes, "printer_guard": guard})
         reply = wait(lambda: next((m for m in page.posted if m.get("type") == "reply" and m.get("id") == n), None))
         self.assertNotIn("error", reply)
 

@@ -1,6 +1,7 @@
 """The plugin's own texts in German, keyed by the English text (i18n.tr). Placeholders keep their order."""
 
 TEXT = {
+    'The saved printer changed. Review the latest settings. Discard restores the saved values.': 'Der gespeicherte Drucker hat sich geändert. Prüfe die aktuellen Einstellungen. Mit Verwerfen stellst du die gespeicherten Werte wieder her.',
     'The spool link changed. Check the printer, slot and Spoolman server and try again.': 'Die Spulenzuordnung hat sich geändert. Prüfe Drucker, Steckplatz und Spoolman-Server und versuche es erneut.',
     'The file changed. Select it again and check the details.': 'Die Datei wurde geändert. Wähle sie erneut aus und prüfe die Details.',
     'the print changed. Nothing was sent. Check the current print and try again.': 'Der Druck hat sich geändert. Es wurde nichts gesendet. Prüfe den aktuellen Druck und versuche es erneut.',

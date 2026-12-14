@@ -908,14 +908,6 @@ def _make_bridge(port, folder):
 
 # ---------------------------------------------------------------------- the page in OrcaSlicer's Device tab
 
-class InvalidSettings(ValueError):
-    """save_settings refused: `keys` (the plugin's names) go to the page with the reply, which names its fields."""
-
-    def __init__(self, keys):
-        super().__init__(tr("not a valid setting: %s; nothing was saved") % ", ".join(keys))
-        self.keys = list(keys)
-
-
 class TabOnly(Exception):
     """A page message that needs OrcaSlicer's UI thread, sent by the page in the Device tab while OrcaSlicer gave no
     way there (printer agents off)."""
@@ -2229,12 +2221,17 @@ class KobraControlPage(orca.pages.PagesPluginCapabilityBase):
                     changes = browser_camera_urls(changes, before)
                 bad = settings.invalid(changes)
                 if bad:
-                    raise InvalidSettings(bad)
+                    raise settings.InvalidSettings(bad)
                 if browser and any(k in changes and changes[k] != before[k] for k in BROWSER_LOCKED):
                     raise TabOnly()
                 if browser and changes.get("cloud_enabled") and not before["cloud_enabled"]:   # OrcaSlicer asks about
                     raise TabOnly()   # Anycubic's hosts on its UI thread, which only the tab's messages run on
-                after = get_store(self).update(changes)
+                guard = None
+                if settings.PER_PRINTER.keys() & changes.keys() or "printers" in changes:
+                    # A single-printer caller can predate revision-bearing pages. Bind it to this read.
+                    guard = data.get("printer_guard") or ({} if before["printers"] else
+                                                         settings.printer_guard(before, full="printers" in changes))
+                after = get_store(self).update(changes, guard=guard)
                 set_raw_reports(svc, after["raw_reports"])
                 renames = settings.renames(before, after)
                 if not browser:
@@ -2268,8 +2265,10 @@ class KobraControlPage(orca.pages.PagesPluginCapabilityBase):
                 self._requirements(svc, self._post_config(browser), force=True, browser=browser)   # a Settings save checks again too
                 self._post({"type": "reply", "id": data.get("id"), "result": result})
         except Exception as e:
-            extra = {"invalid": e.keys} if isinstance(e, InvalidSettings) else {}
+            extra = {"invalid": e.keys} if isinstance(e, settings.InvalidSettings) else {}
             self._post({"type": "reply", "id": data.get("id"), "error": str(e), **extra})
+            if isinstance(e, settings.PrinterChanged):
+                self._post_config(browser)
 
     def _fleet(self, svc, data, browser):
         """The Printers tab's ask: hidden lets go of the LAN printers held for it; use makes the saved printer `printer`
@@ -2371,6 +2370,7 @@ class KobraControlPage(orca.pages.PagesPluginCapabilityBase):
                    "preset_agent": target.preset_agent, "other_agent": other_agent(target, browser),
                    "spoolman_url": target.spoolman_url, "spoolman_source": target.spoolman_source} if target else None
         return {"type": "config", "settings": cfg, "certificate": certificate_state(), "spooler": spooler, "setup": dict(_last_setup),
+                "printer_guard": settings.printer_guard(cfg), "printers_guard": settings.printer_guard(cfg, full=True),
                 "version": VERSION, "limits": dict(LIMITS), "located": located, "agent_id": AGENT_ID,
                 "bridge": {**bridge_state(), **({"key": ""} if browser else {})},   # the Device tab never holds the key
                 "web": web_state()}
@@ -2556,9 +2556,10 @@ def use_printer(printer_id):
     """Any thread: make the saved printer printer_id the one in use (the tab and the printer agents follow).
     False when there is no such printer."""
     store = get_store()
-    if not any(p["id"] == printer_id for p in store.effective()["printers"]):
+    try:
+        store.update({"active_printer": printer_id}, select=True)
+    except settings.PrinterChanged:
         return False
-    store.update({"active_printer": printer_id})
     svc = service()
 
     def on_ui():   # the presets, OrcaSlicer's permission dialog and the agents belong to the UI thread

@@ -166,7 +166,8 @@ class DeviceTab(test_plugin.Base):
         self.assertFalse(any(p.get("camera_url") for p in plugin.get_store().effective()["printers"]))
         mine = "http://127.0.0.1:8080/?action=stream"   # set in the tab: the Device tab may keep it on a printer
         plugin.get_store().update({"camera_url": mine})
-        self.send({"type": "save_settings", "id": 41, "settings": {
+        guard = plugin.settings.printer_guard(plugin.get_store().effective(), full=True)
+        self.send({"type": "save_settings", "id": 41, "printer_guard": guard, "settings": {
             "printers": [dict(shop, camera_url=mine)], "active_printer": "a"}})
         self.assertEqual(self.reply(41)["result"], {"saved": True})
         self.assertEqual(plugin.get_store().effective()["camera_url"], mine)
@@ -178,7 +179,8 @@ class DeviceTab(test_plugin.Base):
         config = [m for m in self.got if m.get("type") == "config"][-1]["settings"]
         self.assertEqual(config["camera_url"], "rtsp://[hidden]@127.0.0.1/live")
         self.assertNotIn("s3cret", json.dumps(config))
-        self.send({"type": "save_settings", "id": 43, "settings": {   # and saving that list back keeps the real one
+        guard = [m for m in self.got if m.get("type") == "config"][-1]["printers_guard"]
+        self.send({"type": "save_settings", "id": 43, "printer_guard": guard, "settings": {   # and saving that list back keeps the real one
             "printers": [dict(shop, camera_url=config["camera_url"])], "active_printer": "a"}})
         self.assertEqual(self.reply(43).get("result"), {"saved": True}, self.reply(43))
         self.assertEqual(plugin.get_store().effective()["camera_url"], secret)
