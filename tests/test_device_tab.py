@@ -23,6 +23,7 @@ sys.path[:0] = [os.path.join(ROOT, "src", "kobracontrol"), os.path.join(ROOT, "t
 import test_plugin  # noqa: E402  (installs the fake orca module first)
 from test_service import wait  # noqa: E402
 import plugin  # noqa: E402
+import bridge  # noqa: E402
 import pagehost  # noqa: E402
 
 orca = test_plugin.orca
@@ -86,7 +87,7 @@ class DeviceTab(test_plugin.Base):
         self.assertNotIn(self.key.encode(), data)   # the page itself holds no key
         csp = resp.getheader("Content-Security-Policy")
         nonce = re.search(r"script-src 'nonce-([\w-]+)';", csp).group(1)
-        self.assertEqual(csp, pagehost.CSP % nonce)
+        self.assertEqual(csp, (pagehost.CSP % nonce).replace("connect-src 'self'", "connect-src 'self' " + " ".join(bridge.CLOUD_CAMERA_CONNECT), 1))
         self.assertIn(('<script nonce="%s" type="module"' % nonce).encode(), data)
         for part in ("default-src 'none'", "connect-src 'self'", "frame-ancestors 'none'"):
             self.assertIn(part, csp)

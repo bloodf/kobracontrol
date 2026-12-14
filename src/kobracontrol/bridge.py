@@ -54,12 +54,10 @@ CHUNK = 64 * 1024
 STALE_PART_S = 3600.0          # an upload's temp file older than this was left by a crash
 CONNECTIONS_MAX = 8            # the page's long poll holds one; OrcaSlicer's requests and a reload the others
 # The cloud camera (cloud_camera.py): the Agora SDK in the page reaches Agora's access points and edge gateways (any port)
-# over HTTPS and WSS. The picture itself is WebRTC, which CSP does not govern. ponytail: patched here, not in the
-# foundation's pagehost.py (a copy kept equal to it); move it there as a PageHost option if U1 Control needs it too.
-CLOUD_CAMERA_CONNECT = " ".join("%s://*.%s:*" % (scheme, domain) for domain in ("agora.io", "sd-rtn.com", "rtesvc.com", "rtnsvc.com")
-                                for scheme in ("https", "wss"))
-if CLOUD_CAMERA_CONNECT not in pagehost.CSP:   # tests/test_cloud_camera.py checks it took
-    pagehost.CSP = pagehost.CSP.replace("connect-src 'self'", "connect-src 'self' " + CLOUD_CAMERA_CONNECT, 1)
+# over HTTPS and WSS, added to the page's connect-src (PageHost connect_src, webaccess). The picture itself is WebRTC,
+# which CSP does not govern.
+CLOUD_CAMERA_CONNECT = tuple("%s://*.%s:*" % (scheme, domain) for domain in ("agora.io", "sd-rtn.com", "rtesvc.com", "rtnsvc.com")
+                             for scheme in ("https", "wss"))
 
 
 class Refused(Exception):
@@ -293,7 +291,7 @@ class Bridge:
     def __init__(self, port, key, on_upload, work_dir, log=print, page=None, on_message=None):
         self.port, self.key, self.on_upload, self.work_dir, self.log = port, key, on_upload, work_dir, log
         self.limiter = _Limiter()
-        self.pages = pagehost.PageHost(page, on_message, key, self.limiter, log) if page is not None else None
+        self.pages = pagehost.PageHost(page, on_message, key, self.limiter, log, CLOUD_CAMERA_CONNECT) if page is not None else None
         self.uploading = threading.Lock()
         self.server = None
         self.thread = None

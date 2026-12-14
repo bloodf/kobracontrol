@@ -29,8 +29,8 @@ console.log(JSON.stringify(info));
 // The shared filament matcher, the project filament sync and the Device tab's page host (Python) ship in the foundation package; the plugin keeps
 // committed copies among its modules, with LF line ends (a git checkout on Windows may give CRLF). projectsync imports
 // filmatch and ships beside it; pagehost serves the page in OrcaSlicer's Device tab (bridge.py).
-// mesh and wizard: the foundation's slim copies (no docstrings or comments), made for tight wheels.
-const SLIM = new Set(['mesh', 'wizard']);
+// filmatch, mesh and wizard: the foundation's slim copies (no docstrings or comments; filmatch without its OFD part), made for tight wheels.
+const SLIM = new Set(['filmatch', 'mesh', 'wizard']);
 for (const name of ['filmatch', 'projectsync', 'pagehost', 'mesh', 'wizard']) {
   const from = SLIM.has(name) ? `slim/${name}` : name;
   const text = await readFile(new URL(`../node_modules/@orca-plugins/ui-foundation/python/${from}.py`, import.meta.url), 'utf8');

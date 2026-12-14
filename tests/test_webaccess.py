@@ -23,6 +23,7 @@ sys.path[:0] = [os.path.join(ROOT, "src", "kobracontrol"), os.path.join(ROOT, "t
 
 import test_plugin  # noqa: E402  (installs the fake orca module first)
 from test_service import wait  # noqa: E402
+import bridge  # noqa: E402
 import pagehost  # noqa: E402
 import plugin  # noqa: E402
 import settings  # noqa: E402
@@ -115,7 +116,7 @@ class Server(unittest.TestCase):
         status, data, resp = self.c.request("GET", "/", headers={"Origin": None, "Sec-Fetch-Site": "same-origin"})
         self.assertEqual(status, 200)
         nonce = re.search(r"script-src 'nonce-([\w-]+)';", resp.getheader("Content-Security-Policy")).group(1)
-        self.assertEqual(resp.getheader("Content-Security-Policy"), pagehost.CSP % nonce)
+        self.assertEqual(resp.getheader("Content-Security-Policy"), (pagehost.CSP % nonce).replace("connect-src 'self'", "connect-src 'self' " + " ".join(bridge.CLOUD_CAMERA_CONNECT), 1))
         self.assertIn(('<script nonce="%s"' % nonce).encode(), data)
 
     def test_a_wrong_token_is_refused_and_counted_then_locked(self):
