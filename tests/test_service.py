@@ -238,6 +238,43 @@ class LateAce(unittest.TestCase):
     answers the first getInfo with no boxes and later ones with the ACE and the spool holder, as KX-Bridge and
     Kobralink would see them by asking every poll."""
 
+    def test_spooler_distinguishes_waiting_holder_late_ace_and_disconnect(self):
+        state = kobra.State("Kobra X")
+        state.set_model("20030", "Kobra X")
+        held = {"type": "PLA", "color": [5, 4, 3], "private": "omit"}
+        conn = types.SimpleNamespace(connected=True, view=lambda: {**state.view(), "holder": held})
+        svc = types.SimpleNamespace(connections={"192.0.2.11:8000": conn})
+
+        def shared():
+            return service.Service.shared_printers(svc)[0]
+
+        def report(boxes):
+            state.apply("multiColorBox/report", {"state": "success", "data": {"multi_color_box": boxes}})
+
+        for _ in range(kobra.EMPTY_BOX_REPORTS):
+            report([None])
+        for _ in range(kobra.EMPTY_BOX_REPORTS):
+            self.assertFalse(shared()["boxes_reported"])
+            self.assertNotIn("holder", shared())
+            report([])
+        self.assertEqual(shared(), {"host": "192.0.2.11:8000", "device": "", "connected": True,
+                                    "boxes_reported": True, "boxes": [],
+                                    "holder": {"type": "PLA", "color": [5, 4, 3]}})
+        report([HOLDER_BOX, {**ACE0, "private": "omit", "slots": [
+            {"index": 2, "type": "PETG", "color": [1, 2, 3], "status": 5, "consumables_percent": 67,
+             "rfid": "private", "sku": "private", "url": "https://example.org/private"},
+            {"index": 3, "type": "https://example.org/private", "color": ["private"] * 3}]}])
+        row = shared()
+        self.assertNotIn("holder", row)
+        self.assertEqual([b["id"] for b in row["boxes"]], [-1, 0])
+        self.assertEqual(row["boxes"][1]["slots"][0], {"index": 2, "type": "PETG", "color": [1, 2, 3],
+                                                       "status": 5, "consumables_percent": 67})
+        self.assertNotIn("private", json.dumps(row))
+        conn.connected = False
+        self.assertFalse(shared()["boxes_reported"])
+        self.assertEqual(shared()["boxes"], [])
+        self.assertNotIn("holder", shared())
+
     def test_held_printers_and_their_slots_are_shared_with_spooler(self):
         fake = FakeKobra().start()
         self.addCleanup(fake.stop)

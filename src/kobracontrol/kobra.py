@@ -1207,7 +1207,7 @@ class State:
             # The printer has said what feeds it. An empty list counts only from the third one in a row: firmware
             # 1.1.5.1 answered some polls without its ACE, and a first empty answer then showed one spool, not four.
             # ponytail: 3 polls (about 15 s) before a printer without any box (Kobra S1 Max) shows its one spool.
-            self._empty_boxes = 0 if boxes else self._empty_boxes + 1
+            self._empty_boxes = 0 if d["multi_color_box"] else self._empty_boxes + 1
             if boxes or self._empty_boxes >= EMPTY_BOX_REPORTS:
                 self._v["boxes_reported"] = True
             if boxes:

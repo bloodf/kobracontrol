@@ -2019,7 +2019,8 @@ def publish_printers(printers):
     m = _mesh
     if m is None:
         return
-    lan = [{"host": p["host"], "name": str(p.get("name") or ""), "family": "kobra-lan", "connected": bool(p.get("connected"))}
+    lan = [{"host": p["host"], "name": str(p.get("name") or ""), "family": "kobra-lan", "connected": bool(p.get("connected")),
+            **{key: p[key] for key in ("boxes", "boxes_reported", "holder") if key in p}}
            for p in printers if p.get("host") and not cloud.printer_id(p["host"])]
     try:
         m.update(printers=lan)
@@ -2043,7 +2044,7 @@ def _mesh_beat():
     svc, cfg = _service, get_store().effective()
     names = {host_of(p.get("host")): p.get("name") for p in cfg["printers"] if p.get("host")}
     held = svc.shared_printers() if svc is not None else []
-    publish_printers([{"host": p.get("host"), "connected": p.get("connected"),
+    publish_printers([{**p,
                        "name": names.get(p.get("host")) or settings.printer_label(cfg.get("printer_name"))} for p in held])
 
 

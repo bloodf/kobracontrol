@@ -66,6 +66,13 @@ matching.
 Linking clears the slot's location from every other spool, in either form. Spooler sends nothing to
 the printer.
 
+Each held LAN printer reserves its connection while connecting, waiting for slot reports and online.
+Both the plugin mesh and the presence file publish `boxes_reported` with `boxes`. An empty list is
+inconclusive until three empty reports arrive in succession. After that, an optional `holder` carries
+the material and colour the user saved locally for an external spool. A reported head stays in
+`boxes` with ID −1. Only slot indices, materials, colours, status and remaining percentages are shared.
+Disconnecting clears these readings while the reservation remains.
+
 **One rule for both sides:** the spool's Spoolman location is the only record of which spool is on a
 slot. Neither plugin keeps links of its own, so a slot linked from both sides holds whichever location
 was written last, and both tabs show that after their next read. The tab re-reads spools and links

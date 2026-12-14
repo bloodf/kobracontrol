@@ -14,7 +14,8 @@ writes a small presence file, refreshed every HEARTBEAT seconds while it is load
 Kobra Control's presence also lists every LAN printer it holds a connection to, while active:
 
     "printers": [{"host": "<address>", "device": "<device id or "">", "connected": bool,
-                  "boxes": [<multiColorBox/report "multi_color_box" boxes, merged as kobra.State keeps them>]}]
+        "boxes_reported": bool, "boxes": [<merged box IDs and public slot fields>],
+        "holder": <optional user-set material and colour when no boxes were reported>}]
 
 Kobra 3/S1 printers take one MQTT client only, so Spooler reads such a printer's slots from here and does not
 log in itself while it is listed (connected or still connecting).
@@ -134,6 +135,44 @@ def _num(value):
 
 def _text(value):
     return value[:TEXT_MAX] if isinstance(value, str) else ""
+
+
+def _slot(raw):
+    """Only the feeder fields Spooler reads. Never publish raw reports, RFID tags, URLs or settings."""
+    if not isinstance(raw, dict):
+        return {}
+    out = {}
+    for key in ("index", "status", "consumables_percent"):
+        n = _num(raw.get(key))
+        if n is not None and 0 <= n <= 255:
+            out[key] = n
+    if "index" in raw and "index" not in out:
+        out["index"] = None   # an invalid index must not become a positional one
+    material = _text(raw.get("type"))
+    if material and "://" not in material:
+        out["type"] = material[:32]
+    rgb = raw.get("color")
+    if isinstance(rgb, list) and len(rgb) >= 3 and all(type(n) is int and 0 <= n <= 255 for n in rgb[:3]):
+        out["color"] = rgb[:3]
+    return out
+
+
+def feeders(view):
+    """Waiting, reported empty, or actual feeders. Keep the head's box -1 and each slot's own index."""
+    raw = view.get("multi_color_box")
+    boxes = []
+    for box in raw[:17] if isinstance(raw, list) else ():
+        bid = box.get("id") if isinstance(box, dict) else None
+        if type(bid) is int and -1 <= bid < 16:
+            slots = box.get("slots")
+            boxes.append({"id": bid, "slots": [_slot(s) for s in slots[:4]] if isinstance(slots, list) else []})
+    reported = view.get("boxes_reported") is True and (bool(boxes) or raw == [])
+    out = {"boxes_reported": reported, "boxes": boxes}
+    if reported and not boxes:
+        held = _slot(view.get("holder"))
+        if "type" in held and "color" in held:
+            out["holder"] = {"type": held["type"], "color": held["color"]}
+    return out
 
 
 def peer_status(doc, now=None, pid=None, plugin=SPOOLER):

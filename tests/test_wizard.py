@@ -56,6 +56,18 @@ class Base(unittest.TestCase):
 
 
 class Mesh(Base):
+    def test_mesh_beat_shares_the_same_feeders_as_presence(self):
+        self.register()
+        printer = {"host": "192.0.2.1", "connected": True, "boxes_reported": True, "boxes": [],
+                   "holder": {"type": "PLA", "color": [2, 5, 12]}, "device": "private"}
+        with mock.patch.object(plugin, "_service") as service:
+            service.shared_printers.return_value = [printer]
+            plugin._mesh_beat()
+        entry, = mesh._registry().entries["kobracontrol"]["printers"]
+        for key in ("host", "connected", "boxes_reported", "boxes", "holder"):
+            self.assertEqual(entry[key], printer[key])
+        self.assertNotIn("device", entry)
+
     def test_joined_as_kobracontrol_with_its_lan_printers(self):
         self.register()
         entry = mesh._registry().entries["kobracontrol"]

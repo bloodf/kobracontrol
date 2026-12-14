@@ -472,8 +472,9 @@ class Service(LocatingMixin, FilesMixin, JobsMixin, StockMixin, UsageMixin, Clou
                 continue
             creds = getattr(getattr(conn, "printer", None), "creds", None)
             connected = bool(conn.connected)
-            out.append({"host": host, "device": str(getattr(creds, "device_id", "") or ""), "connected": connected,
-                        "boxes": conn.view().get("multi_color_box") or [] if connected else []})
+            device = str(getattr(creds, "device_id", "") or "")
+            out.append({"host": host, "device": device if re.fullmatch(r"[A-Za-z0-9_.-]{1,64}", device) else "",
+                        "connected": connected, **peers.feeders(conn.view() if connected else {})})
         return out
 
     def _share_printers(self):
