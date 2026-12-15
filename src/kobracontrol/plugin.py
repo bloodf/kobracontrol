@@ -799,7 +799,17 @@ def sync_reads():
     project = [{"preset": n, "colour": colours[i] if i < len(colours) else ""}
                for i, n in enumerate(bundle.current_filament_preset_names())]
     return {"presets": presets, "label": label, "users": _user_presets_safe(), "own": _own_ofd_presets(),
-            "available": available, "project": project}
+            "available": available, "project": project,
+            "virtual": printsetup.virtual_slots(clean(bundle.full_config_value("filament_is_mixed")))}
+
+
+def plan_physical(printer, project, available, virtual):
+    """projectsync.plan over the project's physical slots only: a virtual (mixed) slot is no printer slot's, so its preset
+    and colour stay. Its steps are numbered as the project numbers its slots, a slot to add after the last one."""
+    # own: the slot numbers a printer's slots go to, in order: the physical ones, then the ones added after the last
+    own = [n for n in range(1, len(project) + len(printer) + 1) if n - 1 not in virtual]
+    planned = projectsync.plan(printer, [project[n - 1] for n in own if n <= len(project)], available)
+    return {**planned, "count": len(project), "steps": [{**s, "slot": own[s["slot"] - 1]} for s in planned["steps"]]}
 
 
 def sync_to_project(svc, reads):
@@ -824,7 +834,7 @@ def sync_to_project(svc, reads):
         held = as_loaded(slot, spool)
         printer.append({"type": held["type"], "colour": spooler_bridge._slot_colour(held), "loaded": True,
                         "preset": spooler_bridge.slot_match(ctx, held, spool)["name"]})
-    planned = projectsync.plan(printer, reads["project"], reads["available"])
+    planned = plan_physical(printer, reads["project"], reads["available"], reads.get("virtual", ()))
     done, problems = projectsync.apply(planned, orca, log=log)
     return projectsync.summary(done, problems, i18n.language())
 
@@ -2460,13 +2470,17 @@ def job_filaments(params):
     trays = [int(t) if isinstance(t, (int, float)) and not isinstance(t, bool) else -1
              for t in _parse_json(getattr(params, "ams_mapping", ""), [])]
     v1 = _parse_json(getattr(params, "ams_mapping2", ""), [])
+    info = _parse_json(getattr(params, "ams_mapping_info", ""), [])
     for i, t in enumerate(trays):
         item = v1[i] if i < len(v1) and isinstance(v1[i], dict) else {}
-        if t < 0 and item.get("ams_id") == bambu.VIRTUAL_TRAY:
+        note = info[i] if i < len(info) and isinstance(info[i], dict) else {}
+        # an index the plate doesn't use (a virtual one too) is also -1 / 255 there (SelectMachine.cpp get_ams_mapping_result),
+        # but with no type, colour or id in ams_mapping_info: not the external spool
+        unused = bool(note) and not any(note.get(k) for k in ("filamentType", "sourceColor", "filamentId"))
+        if t < 0 and item.get("ams_id") == bambu.VIRTUAL_TRAY and not unused:
             trays[i] = bambu.VIRTUAL_TRAY
     if trays.count(bambu.VIRTUAL_TRAY) > 1:   # one external spool can't print several filaments: no choice made
         trays = [-1 if t == bambu.VIRTUAL_TRAY else t for t in trays]
-    info = _parse_json(getattr(params, "ams_mapping_info", ""), [])
     filaments = []
     for i in range(len(trays)):
         item = info[i] if i < len(info) and isinstance(info[i], dict) else {}
@@ -3192,6 +3206,12 @@ class KobraAgent(pa.PrinterAgentBase):
             return self._fail(update_fn, ERR_LP_PUBLISH, tr("the selected printer changed; nothing was sent to it"))
         path = params.dst_file if getattr(params, "dst_file", "") and os.path.exists(params.dst_file) else params.filename
         trays, filaments = job_filaments(params)
+        plate_index = getattr(params, "plate_index", 1)
+        plate = printsetup.plate_summary(path, plate_index)
+        try:   # a mixed project's virtual slots have no tray, and with no dialog every physical one the slice used needs one
+            trays = printsetup.physical_trays(trays, plate, not options["print_dialog"])
+        except kobra.KobraError as e:
+            return self._fail(update_fn, ERR_LP_PUBLISH, e)
         trays = self._external_trays(host, trays)
         name = clean(params.project_name) or clean(params.task_name)
         task = job_task(params, options)
@@ -3199,9 +3219,7 @@ class KobraAgent(pa.PrinterAgentBase):
             try:
                 if update_fn:
                     update_fn(STAGE_CREATE, 0, tr("Choose the slots and options in the Kobra Control window..."))
-                plate_index = getattr(params, "plate_index", 1)
-                choice = ask_print(name, plate_index, printsetup.plate_summary(path, plate_index), host, trays, filaments,
-                                   task, cancel_fn)
+                choice = ask_print(name, plate_index, plate, host, trays, filaments, task, cancel_fn)
             except printsetup.Cancelled:
                 return ERR_CANCELED
             except Exception as e:

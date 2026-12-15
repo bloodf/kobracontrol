@@ -35,7 +35,7 @@ class Cancelled(Exception):
 def plate_summary(path, plate_index=1):
     """{"thumbnail": base64 PNG or "", "seconds": int, "grams": float, "metres": float, "filaments": {index: {"type", "colour",
     "grams"}}} from a sliced .3mf; empty values for a plain .gcode or anything unreadable. Never raises."""
-    out = {"thumbnail": "", "seconds": 0, "grams": 0.0, "metres": 0.0, "filaments": {}}
+    out = {"thumbnail": "", "seconds": 0, "grams": 0.0, "metres": 0.0, "filaments": {}, "virtual": []}
     plate = int(plate_index) if str(plate_index).isdigit() and int(plate_index) > 0 else 1
     try:
         with zipfile.ZipFile(path) as z:
@@ -43,11 +43,29 @@ def plate_summary(path, plate_index=1):
             png = "Metadata/plate_%d.png" % plate
             if png in names and z.getinfo(png).file_size <= THUMB_MAX:
                 out["thumbnail"] = base64.b64encode(z.read(png)).decode("ascii")
+            cfg = "Metadata/project_settings.config"
+            if cfg in names and z.getinfo(cfg).file_size <= INFO_MAX:
+                out["virtual"] = virtual_slots(json.loads(z.read(cfg)).get("filament_is_mixed"))
             info = "Metadata/slice_info.config"
             if info in names and z.getinfo(info).file_size <= INFO_MAX:
                 _read_slice_info(ET.fromstring(z.read(info)), plate, out)
-    except (OSError, zipfile.BadZipFile, ET.ParseError, ValueError, KeyError, RecursionError):
+    except (OSError, zipfile.BadZipFile, ET.ParseError, ValueError, KeyError, RecursionError, AttributeError):
         pass
+    return _physical(out)
+
+
+def virtual_slots(flags):
+    """0-based indexes of the virtual (mixed) filaments in a filament_is_mixed value: '0,0,1' or ['0', '0', '1']."""
+    flags = flags.split(",") if isinstance(flags, str) else flags if isinstance(flags, list) else []
+    return [i for i, f in enumerate(flags) if str(f).strip() == "1"]
+
+
+def _physical(out):
+    """A mixed project's summary keeps only the physical filaments the slice used, by index: never a virtual slot (it
+    prints through its components, whose grams already hold its share) and, when the slice told the grams, none at 0 g."""
+    if out["virtual"]:
+        out["filaments"] = {i: f for i, f in out["filaments"].items()
+                            if i not in out["virtual"] and (f["grams"] > 0 or not out["grams"])}
     return out
 
 
@@ -56,6 +74,7 @@ GCODE_TAIL = 256 * 1024    # the statistics and the settings block
 _GCODE_VALUE = re.compile(r"^;[ \t]*([^=\n]+?)[ \t]*=[ \t]*(.*?)[ \t]*$", re.M)
 _THUMB = re.compile(r"^;[ \t]*thumbnail begin \d+x\d+ \d+[ \t]*\n(.*?)^;[ \t]*thumbnail end", re.M | re.S)
 _DURATION = re.compile(r"(\d+)\s*([dhms])")
+_USED = re.compile(r"^;[ \t]*filament:[ \t]*(\d[\d,]*)", re.M)
 
 
 def _seconds(text):
@@ -68,7 +87,7 @@ def gcode_summary(path):
     """plate_summary's answer from a plain G-code file (OrcaSlicer's print-host upload, before it is sent): the PNG
     preview, the time, the grams and metres, and each used filament's type and colour from the header, the
     statistics and the settings block. Reads at most GCODE_HEAD + GCODE_TAIL bytes; never raises."""
-    out = {"thumbnail": "", "seconds": 0, "grams": 0.0, "metres": 0.0, "filaments": {}}
+    out = {"thumbnail": "", "seconds": 0, "grams": 0.0, "metres": 0.0, "filaments": {}, "virtual": []}
     try:
         with open(path, "rb") as f:
             size = os.fstat(f.fileno()).st_size
@@ -92,11 +111,14 @@ def gcode_summary(path):
     types = [t.strip() for t in values.get("filament_type", "").split(";")]
     colours = [c.strip() for c in values.get("filament_colour", "").split(";")]
     out["grams"], out["metres"] = round(sum(grams), 2), sum(metres)
+    out["virtual"] = virtual_slots(values.get("filament_is_mixed"))
+    named = _USED.search(text)   # "; filament: 1,3,4" the physical filaments the slice used, 1-based, never a virtual slot
+    named = {int(n) - 1 for n in named.group(1).split(",") if n} if named and out["virtual"] else set()
     for i, typ in enumerate(types if any(types) else []):
         used = grams[i] if i < len(grams) else 0.0
-        if used > 0 or not grams:
+        if (used > 0) if grams else (not named or i in named):
             out["filaments"][i] = {"type": typ, "colour": colours[i] if i < len(colours) else "", "grams": used}
-    return out
+    return _physical(out)
 
 
 # ---------------------------------------------------------------------- the choice, handed to the upload bridge
@@ -158,7 +180,9 @@ def job_filaments(trays, described, plate):
     """The project filaments this print uses: [{"index", "colour", "type", "family", "grams"}]. OrcaSlicer's dialog chose a
     tray for each one it prints (described: its ams_mapping_info); with no tray chosen at all, the plate's own
     filament list (slice_info) is used."""
-    wanted = [i for i, t in enumerate(trays) if t >= 0] or sorted(plate["filaments"])
+    # a mixed project: the slice's physical filaments, whichever OrcaSlicer mapped
+    wanted = (plate.get("virtual") and sorted(plate["filaments"])) or [i for i, t in enumerate(trays) if t >= 0] \
+        or sorted(plate["filaments"])
     out = []
     for i in wanted:
         sliced = plate["filaments"].get(i, {})
@@ -168,6 +192,18 @@ def job_filaments(trays, described, plate):
         out.append({"index": i, "colour": colour, "type": typ, "family": ace.material_family(typ),
                     "material": ace.normalize_material(typ) if typ else "",
                     "grams": round(sliced.get("grams", 0.0), 2)})
+    return out
+
+
+def physical_trays(trays, plate, strict=False):
+    """trays without a mixed project's virtual slots: they print from their components' slots, so none of their own.
+    strict (no dialog to ask): raises when a tray is chosen and a physical filament the slice used has none, its
+    slot would be lost."""
+    virtual = plate.get("virtual", ())
+    out = [-1 if i in virtual else t for i, t in enumerate(trays)]
+    for i in plate["filaments"] if strict and virtual and max(out, default=-1) >= 0 else ():
+        if i >= len(out) or out[i] < 0:
+            raise kobra.KobraError(tr("filament %d has no usable slot; nothing was sent") % (i + 1))
     return out
 
 
