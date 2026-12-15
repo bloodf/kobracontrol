@@ -4,18 +4,18 @@ import json
 import os
 import sys
 import unittest
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from pathlib import Path
 from unittest import mock
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path[:0] = [os.path.join(ROOT, "src", "kobracontrol"), os.path.join(ROOT, "tests")]
 
-import peers  # noqa: E402
-import test_usage  # noqa: E402
-import usage  # noqa: E402
+import peers
+import test_usage
+import usage
 
-YEAR = datetime(2026, 1, 1, tzinfo=timezone.utc).timestamp()
+YEAR = datetime(2026, 1, 1, tzinfo=UTC).timestamp()
 FINISH = YEAR - 20
 MODEL = "Kobra X"
 
@@ -70,7 +70,7 @@ class JobTests(unittest.TestCase):
                 self.assertNotIn("model", job.to_dict())
                 json.dumps(job.to_dict(), allow_nan=False)
                 with mock.patch.object(usage.time, "time", return_value=YEAR + 45):
-                    host._share_print(job, job.bindings)
+                    host._share_print(job, job.per_slot)
                 record = host.peers.note_print.call_args.args[0]
                 self.assertEqual((record["finished_at"], record["model"]), (YEAR + 45, ""))
 

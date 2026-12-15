@@ -66,6 +66,16 @@ matching.
 Linking clears the slot's location from every other spool, in either form. Spooler sends nothing to
 the printer.
 
+Kobra Control shares up to 200 completed prints with Spooler in `kobracontrol/prints.json`.
+A version 1 record with `confirmed_slots: true` grows as Spoolman confirms each linked slot.
+A retry adds a slot only after a successful booking or a verified earlier booking. Checking off an
+unresolved entry does not count as confirmation. Slots with no spool are informational. The original
+finish time and printer model stay with the job across restarts. An older pending job with no time
+uses the time of its next booking attempt.
+
+Both plugins need this update to show late confirmations in Statistics. An older Spooler may retain
+only the first slots it read for the print. History sharing never requests an extra inventory update.
+
 Each held LAN printer reserves its connection while connecting, waiting for slot reports and online.
 Both the plugin mesh and the presence file publish `boxes_reported` with `boxes`. An empty list is
 inconclusive until three empty reports arrive in succession. After that, an optional `holder` carries

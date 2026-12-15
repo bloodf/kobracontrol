@@ -635,10 +635,15 @@ def _with_id(entry):
     return {**entry, "id": "%s:%s" % (entry.get("job") or "legacy", entry.get("slot")), "at": entry.get("at")}
 
 
+def _print_details(job):
+    """A retry after restart still describes the same completed print."""
+    return {"job": job.id, "file": job.path, "printer_name": job.printer_name, "spoolman": job.spoolman_url,
+            "model": job.model, "finished_at": job.finished_at}
+
+
 def _unconfirmed(job, slot, grams, error):
-    return {"id": uuid.uuid4().hex, "at": time.time(), "spool": (job.bindings or {}).get(slot), "grams": grams,
-            "slot": slot, "file": job.path, "error": error, "job": job.id, "printer": job.host,
-            "printer_name": job.printer_name, "spoolman": job.spoolman_url}
+    return {**_print_details(job), "id": uuid.uuid4().hex, "at": time.time(), "printer": job.host,
+            "spool": (job.bindings or {}).get(slot), "slot": slot, "grams": grams, "error": error}
 
 
 def _step(job, state, path, now):
@@ -840,7 +845,11 @@ class UsageMixin:
                 self._job_notice(job, tr("Spoolman usage for %s waits for a retry: %s") % (job.path, sm.user_reason(e)))
             return
         job.bindings = bindings
-        self._share_print(job, bindings)
+        if job.finished_at is None:   # older ledgers have no finish time
+            job.finished_at = time.time()
+        # An unlinked slot is informational. Never publish a linked one before its own response.
+        shared = {slot: g for slot, g in job.per_slot.items() if not bindings.get(slot) and round(g, 2) > 0}
+        sharing = True
         booked, unlinked = [], []
         for slot in sorted(job.per_slot):
             grams, sid = job.per_slot[slot], bindings.get(slot)
@@ -868,6 +877,9 @@ class UsageMixin:
             if step == "rest":
                 break
             booked.append(slot)
+            if sharing and round(grams, 2) > 0:
+                shared[slot] = grams
+                sharing = self._share_print(job, shared)
         if booked:
             self._job_notice(job, tr("Spoolman updated with this print's filament use"))
         if unlinked:
@@ -904,17 +916,20 @@ class UsageMixin:
         self.ledger.end_use(job, slot, True, used_before=before)
         return None
 
-    def _share_print(self, job, bindings):
-        """Hand the finished print to Spooler's print history (peers.SpoolerLink.note_print). Called on the first
-        booking attempt, while per_slot still holds every slot; a retry finds it listed and changes nothing."""
+    def _share_print(self, job, amounts):
+        """Record this pass's confirmed slots. The shared file retains earlier confirmations."""
+        return self._publish_print(_print_details(job), job.bindings, amounts)
+
+    def _publish_print(self, details, bindings, amounts):
         link = getattr(self, "peers", None)
-        if link is None or not hasattr(link, "note_print"):
-            return
-        finished_at = getattr(job, "finished_at", None) or time.time()   # older ledgers have no finish time
-        link.note_print({"id": job.id, "finished_at": finished_at, "file": job.path, "printer": job.printer_name,
-                         "model": getattr(job, "model", ""), "spoolman": job.spoolman_url,
-                         "slots": [{"slot": slot, "grams": round(grams, 2), "spool": bindings.get(slot)}
-                                   for slot, grams in sorted(job.per_slot.items())]})
+        if not amounts or link is None or not hasattr(link, "note_print"):
+            return False
+        return link.note_print({
+            "id": details.get("job"), "finished_at": details.get("finished_at") or time.time(),
+            "file": details.get("file", ""), "printer": details.get("printer_name", ""),
+            "model": details.get("model", ""), "spoolman": details.get("spoolman"), "confirmed_slots": True,
+            "slots": [{"slot": slot, "grams": round(grams, 2), "spool": bindings.get(slot)}
+                      for slot, grams in sorted(amounts.items())]})
 
     def cmd_usage(self):
         """What the page shows about filament use: unconfirmed entries (with identity), the last acknowledged
@@ -984,6 +999,10 @@ class UsageMixin:
 
     def _settled(self, entry, before, **note):
         self.ledger.settle(entry["id"], before, **note)
+        # Only a verified landing or a successful retry reaches this point. Mark checked is separate.
+        if entry.get("finished_at") and entry.get("job") and type(entry.get("slot")) is int:
+            slot = entry["slot"]
+            self._publish_print(entry, {slot: entry["spool"]}, {slot: float(entry["grams"])})
         return self.cmd_usage()
 
     def cmd_usage_ack(self, id):

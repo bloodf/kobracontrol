@@ -47,6 +47,7 @@ import urllib.parse
 import filelock
 from filmatch import _replace   # os.replace retried while Windows refuses it to a reader
 from i18n import lazy, tr
+from spoolman import MAX_SLOTS
 
 SCHEMA = "orca-plugin-presence"
 VERSION = 1
@@ -100,6 +101,52 @@ def peer_file(root, plugin, name=PRESENCE_FILE):
 
 def _identified_print(record):
     return isinstance(record, dict) and isinstance(record.get("id"), str) and bool(record["id"])
+
+
+def _confirmed_rows(record):
+    """Only new, individually confirmed records support adding a missing slot."""
+    rows = record.get("slots")
+    if (record.get("confirmed_slots") is not True or not re.fullmatch("[0-9a-f]{32}", record["id"])
+            or not 0 < (_num(record.get("finished_at")) or 0) < 1e12
+            or any(not isinstance(record.get(k), str) for k in ("file", "printer", "model", "spoolman"))
+            or not isinstance(rows, list) or not 0 < len(rows) <= MAX_SLOTS):
+        raise ValueError("invalid print confirmation")
+    result = {}
+    for row in rows:
+        slot = row.get("slot") if isinstance(row, dict) else None
+        if type(slot) is not int or not 0 <= slot < MAX_SLOTS or slot in result:
+            raise ValueError("ambiguous print slot")
+        spool, grams = row.get("spool"), _num(row.get("grams"))
+        if ("spool" not in row or (spool is not None and (type(spool) is not int or spool <= 0))
+                or grams is None or not 0 < grams < 1e12 or round(grams, 2) != grams):
+            raise ValueError("invalid confirmed amount")
+        result[slot] = row
+    if not any(row["spool"] for row in rows):
+        raise ValueError("no confirmed spool")
+    return result
+
+
+def _add_print(prints, record):
+    """Append a print or extend it in place. Old snapshots and conflicting amounts are immutable."""
+    matches = [p for p in prints if p["id"] == record["id"]]
+    rows = _confirmed_rows(record) if "confirmed_slots" in record else None
+    if not matches:
+        prints.append(record)
+        return True
+    if rows is None:
+        return False
+    fields = ("spoolman", "finished_at", "file", "printer", "model")
+    if len(matches) != 1 or any(matches[0].get(k) != record.get(k) for k in fields):
+        raise ValueError("conflicting print identity")
+    old = _confirmed_rows(matches[0])
+    for slot in rows.keys() & old.keys():
+        if any(rows[slot][key] != old[slot][key] for key in ("grams", "spool")):
+            raise ValueError("conflicting print slot")
+    if rows.keys() <= old.keys():
+        return False
+    combined = {**rows, **old}
+    matches[0]["slots"] = [combined[k] for k in sorted(combined)]
+    return True
 
 
 def _unique_object(pairs):
@@ -451,9 +498,7 @@ class SpoolerLink:
             self.presence.poke()
 
     def note_print(self, record):
-        """Add one finished print to <data folder>/kobracontrol/prints.json (the last PRINTS_MAX), so Spooler notes it
-        in its print history. Spooler never books these: Kobra Control did. A print already listed (same id) is
-        left as it is. Never raises."""
+        """Record confirmed use for Spooler's history. A later confirmation can add slots, never debit stock."""
         path = peer_file(self.root, SELF, PRINTS_FILE)
         try:
             if not _identified_print(record):
@@ -468,9 +513,9 @@ class SpoolerLink:
                       or not all(_identified_print(p) for p in doc["prints"])):
                     raise ValueError(problem or "incompatible print history")
                 prints = doc["prints"]
-                if any(p["id"] == record["id"] for p in prints):
-                    return
-                write_json(path, {**doc, "prints": (prints + [record])[-PRINTS_MAX:]})
+                if _add_print(prints, record):
+                    write_json(path, {**doc, "prints": prints[-PRINTS_MAX:]})
+                return True
         except (OSError, ValueError, RecursionError) as e:   # includes filelock.Busy; never write unlocked
             self.presence.log("kobracontrol: can't write %s (%s); Spooler's history won't show this print" % (path, e))
 
