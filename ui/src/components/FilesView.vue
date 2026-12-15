@@ -45,7 +45,11 @@ const local = ref<FileRow[]>([]);
 const ambiguous = computed(() => new Set(local.value.filter(f => f.ambiguous).map(f => f.id)));
 const hasAmbiguous = (ids: string[]) => ids.some(id => ambiguous.value.has(id));
 const videos = ref<VideoEntry[]>([]);
-const target = computed(() => JSON.stringify([s.epoch, s.info?.generation, s.info?.address, s.status?.transport, place.value]));
+// Invalidate the rendered browser immediately, even on a round trip before Vue flushes.
+// Reading the next list can still wait for the final state of the printer and storage.
+const target = ref(0);
+watch([() => s.epoch, () => s.info?.generation, () => s.info?.address, () => s.status?.transport, () => s.phase, place],
+  () => { target.value++; }, { flush: 'sync' });
 const thumbs = ref<Record<string, string>>({});
 let listSeq = 0, detailSeq = 0, disposed = false;
 onBeforeUnmount(() => { disposed = true; listSeq++; detailSeq++; });
@@ -69,7 +73,7 @@ function deleteArgs(ids: string[]) {
   if (!cloudFiles.value) return { names: ids, ...where() };
   const refs = new Map<string, string | undefined>();
   for (const f of local.value) refs.set(f.name, !refs.has(f.name) && typeof f.cloud_ref === 'string' ? f.cloud_ref : undefined);
-  if (cloudListPending.value || ids.length !== files.selected.length || new Set(ids).size !== ids.length
+  if (listPending.value || ids.length !== files.selected.length || new Set(ids).size !== ids.length
       || ids.some((name, i) => name !== files.selected[i] || !refs.get(name))) {
     throw new Error(t('files.changed'));
   }
@@ -85,7 +89,7 @@ const backend: OuiFileBackend = {
       const result: VideosResult = await bridge.command('videos', {}, generation);
       if (!current()) return [];
       videos.value = result.videos ?? [];
-      return videos.value.map(v => ({ id: v.filename, name: v.name || v.filename }));
+      return recordings.value.map(v => ({ id: v.filename, name: v.name }));
     }
     const result: FilesResult = await bridge.command('files', where(), generation);
     if (!current()) return [];
@@ -100,7 +104,7 @@ const backend: OuiFileBackend = {
   },
   // The browser has already asked. A delete that removed only some rejects with how many are left.
   async remove(ids) {
-    const source = target.value, generation = s.info?.generation;
+    const source = target.value, generation = s.info?.generation, listed = listSeq;
     if (generation == null || disposed) throw new Error(t('files.waiting'));
     const why = deletionReason(ids);
     if (why) throw new Error(why);
@@ -121,7 +125,7 @@ const backend: OuiFileBackend = {
     // The printer deletes one video per message: one after the other, behind the one question.
     let last: { reason: string; error?: string } | null = null, count = 0;
     for (const [i, name] of ids.entries()) {
-      if (source !== target.value || disposed) {
+      if (source !== target.value || listed !== listSeq || disposed || controlsOff.value) {
         tracker.notify('unknown', t('files.deleteInterrupted', { left: ids.length - i + count, n: ids.length }));
         throw new Said();
       }
@@ -174,14 +178,23 @@ function prepareAction(event: MouseEvent | KeyboardEvent) {
       row.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, ...point }));
   });
 }
+const storageButtons = ref<HTMLElement | null>(null);
 // No selection, open menu or preview belongs to another printer or storage.
-watch([target, () => s.phase], () => {
+watch(target, async source => {
+  const previous = document.activeElement;
   files.selected = []; local.value = []; videos.value = []; thumbs.value = {};
   if (!placeOk(place.value)) { place.value = 'local'; return; }
   void files.reload();
+  // The switch and the dialog both disappear with the old browser, including on a host change.
+  // Replace lost focus only. Another action may already have moved it elsewhere.
+  await nextTick();
+  if (disposed || source !== target.value || !previous || previous.isConnected || document.activeElement !== document.body) return;
+  const active = storageButtons.value?.querySelector<HTMLElement>('[aria-pressed="true"]');
+  (active ?? document.querySelector<HTMLElement>('[data-tab="files"]'))?.focus();
 });
-/** The other list: nothing stays selected across the two. */
-function openList(to: Place) { if (to !== place.value) place.value = to; }
+function openList(to: Place) {
+  if (to !== place.value && placeOk(to)) place.value = to;
+}
 
 // Storage comes with the status, in MB.
 const disk = computed(() => { const st = s.status?.storage; return st?.total ? t('files.used', { used: fmt.bytes((st.used ?? 0) * 1e6), total: fmt.bytes(st.total * 1e6) }) : ''; });
@@ -269,7 +282,7 @@ const facts = computed(() => {
   ];
 });
 const pending = computed(() => !details.value && !detailsError.value);
-const printOff = computed(() => !selectedFile.value || pending.value || files.loading || cloudListPending.value || !!controlsOff.value
+const printOff = computed(() => !selectedFile.value || pending.value || files.loading || (cloudFiles.value && listPending.value) || !!controlsOff.value
   || busy.value.print || tracker.isBusy('print') || pickBlocked.value || (picked.value && !pick.value));
 const printKey = computed(() => JSON.stringify([fileKey.value, slotKey.value, options.value, chosen(), issues.value,
   mismatch.value, info.value?.model_ok, info.value?.printer_model, detailsError.value, canFlow.value, canTimelapse.value]));
@@ -326,23 +339,49 @@ const NEWEST = { key: 'modified', down: true } as const;   // a printer's list r
 // A time-lapse is listed by the print it recorded (its file name is the printer's own, with a timestamp in it) and is
 // found by either; an empty recording says so in place of its size.
 const found = <T,>(list: T[], nameOf: (x: T) => string) => (needle.value ? fuzzyFilter(list, query.value, nameOf) : list.map(item => ({ item, match: null })));
+// The row, its accessible name and the question must identify the same recording, even
+// when a search hides its namesake. Two recordings can share a displayed minute.
+const recordings = computed(() => {
+  const groups = new Map<string, VideoEntry[]>();
+  for (const v of videos.value) {
+    const title = v.name || v.filename;
+    if (!groups.has(title)) groups.set(title, []);
+    groups.get(title)!.push(v);
+  }
+  const labels = new Map<string, string>();
+  for (const [title, group] of groups) {
+    if (group.length < 2) continue;
+    const times = group.map(v => v.created ? fmt.dateTime(v.created) : '');
+    const distinct = times.every(Boolean) && new Set(times).size === group.length;
+    group.forEach((v, i) => labels.set(v.filename, `${title} · ${distinct ? times[i] : v.filename}`));
+  }
+  return videos.value.map(v => ({ ...v, name: labels.get(v.filename) ?? (v.name || v.filename) }));
+});
 const rows = computed(() => (place.value === 'videos'
-  ? found(videos.value, v => `${v.name || v.filename} ${v.filename}`).map(({ item: v, match }) => ({ match: match?.hits,
-    id: v.filename, name: v.name || v.filename, size: v.size, sizeText: v.empty ? t('videos.aborted') : fmt.bytes(v.size), modified: v.created || null, modifiedText: v.created ? fmt.when(v.created, s.now / 1000) : undefined,
+  ? found(recordings.value, v => `${v.name} ${v.filename}`).map(({ item: v, match }) => ({ match: match?.hits,
+    id: v.filename, name: v.name, size: v.size, sizeText: v.empty ? t('videos.aborted') : fmt.bytes(v.size), modified: v.created || null, modifiedText: v.created ? fmt.when(v.created, s.now / 1000) : undefined,
     kind: v.empty ? undefined : clipLength(v.duration) || undefined,
     facts: [{ label: t('videos.col.length'), value: v.empty ? t('videos.abortedHint') : clipLength(v.duration) || '—' },
       ...(v.created ? [{ label: t('videos.col.recorded'), value: fmt.dateTime(v.created) }] : [])] }))
   : found(local.value, f => f.name).map(({ item: f, match }) => ({ match: match?.hits,
     id: f.id, name: f.name, size: f.size, sizeText: fmt.bytes(f.size), modified: f.timestamp ? seconds(f.timestamp) : null, modifiedText: f.timestamp ? fmt.when(seconds(f.timestamp), s.now / 1000) : undefined,
     kind: kind(f.name), thumb: thumbs.value[f.id] || thumbSrc(f.thumbnail) || null, facts: one.value === f.id ? facts.value : undefined }))));
-// The browser normally keeps a question on reload and drops missing names from a batch. For cloud files
-// the same name can be a different object. Read-only withdraws the whole question before replacing any rows.
-const cloudListPending = computed(() => {
-  if (!cloudFiles.value) return false;
+// Withdraw the whole question on reload or filtering before the browser can drop a missing member.
+const listPending = computed(() => {
   if (files.loading || files.error) return true;
   if (!needle.value) return false;
   const visible = new Set(rows.value.map(row => row.id));
   return files.selected.some(name => !visible.has(name));
+});
+const readOnly = computed(() => !!controlsOff.value || !!cannotDelete.value || needsSelection.value || listPending.value);
+const browserEvents = computed(() => {
+  // A dialog can still emit from the previous keyed browser until the next render.
+  const source = target.value;
+  return { ...files.on, delete(ids: string[]) {
+    if (disposed || s.tab !== 'files' || source !== target.value || readOnly.value) return;
+    if (ids.length !== files.selected.length || ids.some((id, i) => id !== files.selected[i])) return;
+    files.on.delete(ids);
+  } };
 });
 const total = computed(() => (place.value === 'videos' ? videos.value.length : local.value.length));
 const labels = computed<OuiFileBrowserLabels>(() => {
@@ -382,11 +421,11 @@ const labels = computed<OuiFileBrowserLabels>(() => {
 
   <!-- The rows are this page's (search, language, the opened file's picture and facts); the rest is the storage's. -->
   <OuiFileBrowser v-else :key="target" fill v-bind="files.props" :files="rows" :ranked="!!needle" :labels="labels" :sort="NEWEST"
-                  :readonly="!!controlsOff || !!cannotDelete || needsSelection || cloudListPending" :describedby="cannotDelete ? 'fv-delete-why' : whyId(false)" :data-place="place" view-key="kobracontrol"
-                  :file-menu="fileMenu" v-on="files.on" @open="onOpen" @focusout="focusAfterCheck = null"
+                  :readonly="readOnly" :describedby="cannotDelete ? 'fv-delete-why' : whyId(false)" :data-place="place" view-key="kobracontrol"
+                  :file-menu="fileMenu" v-on="browserEvents" @open="onOpen" @focusout="focusAfterCheck = null"
                   @contextmenu.capture="prepareAction" @keydown.capture="prepareAction">
     <template #toolbar>
-      <span v-if="hasVideos || onCloud" class="kc-seg" role="group" :aria-label="t('files.places')" data-test="files-lists">
+      <span v-if="hasVideos || onCloud" ref="storageButtons" class="kc-seg" role="group" :aria-label="t('files.places')" data-test="files-lists">
         <Button v-for="p in places" :key="p.id" size="small" :severity="place === p.id ? undefined : 'secondary'" :text="place !== p.id" :aria-pressed="place === p.id"
                 :label="p.name" :data-list="p.id" @click="openList(p.id)" />
       </span>

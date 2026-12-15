@@ -3091,6 +3091,168 @@ test('files: search and sort the list', `
   eq(names(), ['Arch.gcode', 'cube.gcode', 'benchy.gcode'], 'oldest first');
 `);
 
+// Two programmatic clicks in one turn exercise the old dialog before Vue unmounts it.
+// A real pointer cannot reach the storage switch through the modal mask.
+for (const [from, to] of [['account', 'usb'], ['account', 'printer'], ['usb', 'printer'], ['printer', 'usb'],
+  ['printer', 'account'], ['usb', 'account'], ['local', 'videos'], ['videos', 'local']]) {
+  for (const count of [1, 2]) test(`files: a pending delete stays with its storage (${from} to ${to}, ${count})`, `
+    const from = '${from}', to = '${to}', count = ${count};
+    const button = p => q('[data-list="' + (p === 'account' ? 'local' : p) + '"]');
+    const list = p => p === 'videos' ? 'videos' : 'files';
+    const files = ['a.gcode', 'b.gcode'].slice(0, count).map((name, i) => ({name, size: 20, timestamp: 40 - i}));
+    const videos = VIDEOS().slice(0, count);
+    const data = p => p === 'videos' ? {videos} : {files: p === 'account' ? files.map(f => ({...f, cloud_ref: 'ref-' + f.name})) : files};
+    const select = async p => {
+      await reply(last('cmd', list(p)), data(p));
+      for (const id of fileNames()) await check(id);
+      await click(btn('Delete', filesBar()));
+      await until(() => dialogOpen() && document.activeElement === q('[data-dlg="cancel"]'), 'safe focus');
+      eq(qa('.oui-files-names li', dialogEl()).length, count, 'whole question');
+      assert(!dialogText().includes('ref-'), 'no private reference in the question');
+    };
+    await ready(VIEW(['local', 'videos'].includes(from) ? {} : {transport: 'cloud'}), 7);
+    await tab('files');
+    if (from !== 'account' && from !== 'local') {
+      await reply(last('cmd', 'files'), {files: []});
+      await click(button(from));
+    }
+    await select(from);
+    const old = q('[data-dlg="confirm"]'), reads = cmds(list(to)).length;
+    button(to).click();
+    old.click();
+    await settle();
+    eq([cmds('file_delete'), cmds('video_delete'), cmds('file_print')], [[], [], []], 'no write to either storage');
+    assert(!dialogOpen() && !old.isConnected && !btn('Delete', filesBar()), 'question and selection withdrawn');
+    eq(cmds(list(to)).length, reads + 1, 'only the new list is requested');
+    assert(document.activeElement === button(to) && button(to).getAttribute('aria-pressed') === 'true', 'focus on the new switch');
+    await select(to);
+    old.click(); await settle();
+    assert(dialogOpen() && !cmds('file_delete').length && !cmds('video_delete').length, 'old button cannot answer the new question');
+    await answer('confirm');
+    if (to === 'videos') {
+      for (const [i, v] of videos.entries()) {
+        eq(cmds('video_delete').length, i + 1, 'one video at a time');
+        const m = last('cmd', 'video_delete');
+        eq([m.gen, m.args], [7, {name: v.filename}], 'confirmed recording');
+        await reply(m, {deleted: v.filename});
+      }
+      eq(cmds('file_delete'), [], 'no file delete');
+    } else {
+      const names = files.map(f => f.name);
+      const args = to === 'account' ? {names, cloud_refs: Object.fromEntries(names.map(n => [n, 'ref-' + n]))}
+        : to === 'local' ? {names} : {names, place: to};
+      eq(cmds('file_delete').map(m => [m.gen, m.args]), [[7, args]], 'one freshly confirmed batch');
+      eq(cmds('video_delete'), [], 'no video delete');
+      await reply(last('cmd', 'file_delete'), {files: []});
+    }
+    await reply(last('cmd', list(to)), to === 'videos' ? {videos: []} : {files: []});
+    await until(focusInList, 'list retains focus after the fresh deletion');
+  `);
+}
+
+test('files: a same-turn round trip cannot revive a question or inherit cloud references', `
+  await ready(VIEW({transport: 'cloud'})); await tab('files');
+  const name = 'same.gcode';
+  const listed = cloud_ref => reply(last('cmd', 'files'), {files: [{name, size: 7, timestamp: 12, cloud_ref}]});
+  await listed('before'); await check(name); await click(btn('Delete', filesBar()));
+  const old = q('[data-dlg="confirm"]');
+  q('[data-list="usb"]').click(); q('[data-list="local"]').click(); old.click();
+  await settle();
+  eq(cmds('file_delete'), [], 'the original question expired');
+  eq(cmds('files').map(m => m.args), [{}, {}], 'only the final storage is reloaded');
+  await listed('after');
+  assert(!dialogOpen() && !btn('Delete', filesBar()), 'new selection required');
+  await check(name); await click(btn('Delete', filesBar())); await answer('confirm');
+  eq(last('cmd', 'file_delete').args, {names: [name], cloud_refs: {[name]: 'after'}}, 'new question and new identity');
+`);
+
+for (const change of ['account', 'local', 'printer', 'tab']) test(`files: the host invalidates a pending delete synchronously (${change})`, `
+  const change = '${change}', cloud = change === 'local';
+  await ready(VIEW(cloud ? {transport: 'cloud'} : {})); await tab('files');
+  const name = 'part.gcode';
+  await reply(last('cmd', 'files'), {files: [{name, size: 7, timestamp: 9, ...(cloud ? {cloud_ref: 'from-account'} : {})}]});
+  await check(name); await click(btn('Delete', filesBar()));
+  await until(() => dialogOpen() && document.activeElement === q('[data-dlg="cancel"]'), 'focus in old question');
+  const old = q('[data-dlg="confirm"]');
+  if (change === 'printer') __t.handler({type: 'selection_changed'});
+  else if (change === 'tab') __t.handler({type: 'show_tab', tab: 'dash'});
+  else __t.handler({type: 'status', data: VIEW(cloud ? {} : {transport: 'cloud'})});
+  old.click(); await settle();
+  eq([cmds('file_delete'), cmds('video_delete')], [[], []], 'no command after a host change');
+  assert(!old.isConnected && !dialogOpen(), 'old dialog gone');
+  if (change === 'printer') assert(document.activeElement === q('[data-tab="files"]'), 'Files tab while connecting');
+  else if (change !== 'tab') assert(document.activeElement === q('[data-list="local"]'), 'focused switch for the new transport');
+`);
+
+test('files: refresh cannot reduce a pending local delete to the remaining name', `
+  await ready(VIEW()); await tab('files');
+  const files = ['a.gcode', 'b.gcode'].map(name => ({name, size: 1, timestamp: 7}));
+  await reply(last('cmd', 'files'), {files});
+  await check('a.gcode'); await check('b.gcode'); await click(btn('Delete', filesBar()));
+  const old = q('[data-dlg="confirm"]');
+  await click(byTest('refresh'));
+  await reply(last('cmd', 'files'), {files: files.slice(0, 1)});
+  old.click(); await settle();
+  eq(cmds('file_delete'), [], 'no reduced batch');
+  await until(() => !dialogOpen(), 'old question dismissed after refresh', 3000);
+  await click(btn('Delete', filesBar())); await answer('confirm');
+  eq(last('cmd', 'file_delete').args, {names: ['a.gcode']}, 'a new question permits the remaining file');
+`);
+
+test('files: losing permission invalidates the delete before the next render', `
+  await ready(VIEW()); await tab('files');
+  await reply(last('cmd', 'files'), {files: [{name: 'a.gcode', size: 1, timestamp: 7}]});
+  await check('a.gcode'); await click(btn('Delete', filesBar()));
+  const confirm = q('[data-dlg="confirm"]');
+  __t.handler({type: 'offline', error: 'connection lost'}); confirm.click();
+  await settle();
+  eq(cmds('file_delete'), [], 'permissions checked before the next render');
+  eq(btn('Delete', filesBar()).getAttribute('aria-describedby'), 'kc-why', 'the disabled action explains why');
+`);
+
+for (const change of ['refresh', 'offline']) test(`time-lapses: recheck permission and list between messages (${change})`, `
+  await openVideos();
+  await click(q('.oui-files-table thead input'));
+  await click(btn('Delete', filesBar())); await answer('confirm');
+  const first = last('cmd', 'video_delete');
+  if ('${change}' === 'refresh') {
+    await click(byTest('refresh'));
+    await reply(last('cmd', 'videos'), {videos: VIDEOS().slice(1)});
+  } else await post({type: 'offline', error: 'connection lost'});
+  await reply(first, {deleted: first.args.name});
+  await until(() => toasts().includes('1 of 2') || cmds('video_delete').length > 1, 'result of the interrupted batch');
+  eq(cmds('video_delete').map(m => m.args.name), [VIDEOS()[0].filename], 'no second delete');
+  assert(toasts().includes('1 of 2'), 'the skipped recording is reported');
+`);
+
+test('time-lapses: the question distinguishes equal print titles even when filtered or recorded in one minute', `
+  const clips = VIDEOS().map((v, i) => ({...v, name: 'Cubo', filename: 'take-' + i + '.mp4', created: 1700000100 - i * 60}));
+  await openVideos(clips);
+  const labels = clips.map(v => text(q('.oui-files-name .oui-truncate', videoRow(v.filename))));
+  assert(labels[0] !== labels[1] && labels.every(name => name.includes('Cubo')), 'distinguishable names in the list');
+  for (const [i, v] of clips.entries()) {
+    assert(q('input', videoRow(v.filename)).getAttribute('aria-label').includes(labels[i]), 'same accessible name');
+    await check(v.filename);
+  }
+  await click(btn('Delete', filesBar()));
+  eq(qa('.oui-files-names li', dialogEl()).map(text), labels, 'both recordings identified');
+  await answer('cancel'); await click(btn('Clear', filesBar()));
+  await type(byTest('files-q'), 'take-1.mp4');
+  eq(fileNames(), ['take-1.mp4'], 'search by physical name');
+  await check('take-1.mp4'); await click(btn('Delete', filesBar()));
+  eq(text(q('.oui-files-names li', dialogEl())), labels[1], 'filter does not hide the disambiguation');
+  await answer('confirm');
+  eq(cmds('video_delete').map(m => m.args), [{name: 'take-1.mp4'}], 'only the confirmed recording');
+  await reply(last('cmd', 'video_delete'), {deleted: 'take-1.mp4'});
+  await reply(last('cmd', 'videos'), {videos: clips.map(v => ({...v, created: clips[0].created}))});
+  await type(byTest('files-q'), ''); await click(q('.oui-files-table thead input'));
+  await click(btn('Delete', filesBar()));
+  const names = qa('.oui-files-names li', dialogEl()).map(text);
+  assert(clips.every((v, i) => names[i].includes(v.filename)), 'file names break a tie in the displayed dates');
+  await answer('cancel');
+  eq(cmds('video_delete').length, 1, 'no extra deletion');
+`);
+
 test('status: a running print says when it will finish', `
   const at = Math.floor(Date.now() / 1000);
   await ready(PRINTING({updated_at: at, remaining_s: 7000}));
