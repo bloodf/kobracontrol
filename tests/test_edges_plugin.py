@@ -2646,6 +2646,27 @@ class Dialog(PluginCase):
         self.assertEqual(out["value"], ({"trays": {}}, DATA))
         self.assertEqual(plugin._open_dialogs, set())
 
+    def test_print_dialog_refreshes_a_link_even_with_unchanged_printer_slots(self):
+        slot = {"global_index": 0, "box_id": 0, "box_pos": 1, "index": 0, "type": "PLA", "color": [255, 0, 0],
+                "usable": True, "percent": 37}
+        data = {**DATA, "slots": [slot]}
+        link = {0: {"name": "Ruby", "fraction": 0.8}}
+        self.svc.print_snapshot.return_value = (data, link)
+        window, thread, out = self.show()
+        window.on_message({"ready": True})
+        try:
+            wait(lambda: window.posted and window.posted[-1]["slots"][0]["spool"] == "Ruby")
+            self.svc.print_snapshot.return_value = (data, {})
+            wait(lambda: window.posted[-1]["slots"][0]["spool"] == "")
+            self.assertEqual(window.posted[-1]["slots"][0]["fraction"], 0.37)
+            self.svc.print_snapshot.return_value = (data, link)
+            wait(lambda: window.posted[-1]["slots"][0]["fraction"] == 0.8)
+            self.assertEqual(window.posted[-1]["slots"][0]["spool"], "Ruby")
+        finally:
+            window.on_submit({"ok": 1})
+            thread.join(5)
+        self.assertEqual(out["value"], ({"ok": 1}, data))
+
     def test_a_refresh_posts_the_colour_hints_of_the_new_slots(self):
         """Review r5 (Gemini): a spool swapped while the window was open kept the colour hint from when it opened."""
         def slot(rgb):

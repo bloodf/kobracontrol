@@ -12,6 +12,7 @@ import zipfile
 
 import ace
 import kobra
+import spoolman
 from filmatch import DELTA_E_FAR, delta_e
 from i18n import tr
 
@@ -318,11 +319,11 @@ def _fraction(part, whole):
 
 def spool_links(spools, bindings):
     """{global slot index: {"name": "Vendor Name", "fraction": remaining / initial or None}} for the slots linked to a
-    Spoolman spool."""
-    by_id = {s.get("id"): s for s in spools or []}
+    single active Spoolman spool."""
+    by_id = spoolman.active_by_id(spools or [])
     out = {}
     for g, sid in (bindings or {}).items():
-        s = by_id.get(sid)
+        s = by_id.get(_int(sid))
         if s:
             out[g] = {"name": " ".join(x for x in (s.get("vendor"), s.get("name")) if x) or s.get("material") or "Spoolman",
                       "fraction": _fraction(s.get("remaining"), s.get("initial"))}

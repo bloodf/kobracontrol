@@ -2652,12 +2652,16 @@ def _show_print_dialog(page, host, cancel_fn, data, rebuild=None):
             try:
                 fresh, names = service().print_snapshot(at[0])
                 last = shown[0]
-                if asked or offline[0] or fresh["slots"] != last["slots"] or fresh["state"] != last["state"]:
+                slots = printsetup.page_slots(fresh, names)   # stock can change without an ACE change
+                if (asked or offline[0] or slots != current[0].get("slots", []) or
+                        fresh["slots"] != last["slots"] or fresh["state"] != last["state"] or
+                        fresh["can"]["print"] != last["can"]["print"]):
+                    update = {"slots": slots, "state": fresh["state"], "can_print": fresh["can"]["print"],
+                              "colour_far": printsetup.colour_far(current[0].get("filaments") or [], fresh["slots"])}
                     shown[0] = fresh
                     offline[0] = False
-                    window.post({"slots": printsetup.page_slots(fresh, names), "state": fresh["state"],
-                                 "can_print": fresh["can"]["print"],   # the colour hints of the slots now (review r5)
-                                 "colour_far": printsetup.colour_far(current[0].get("filaments") or [], fresh["slots"])})
+                    current[0] = {**current[0], **update}
+                    window.post(update)
             except Exception as e:   # unreachable meanwhile: the window locks Start print until it answers again
                 log("print dialog: slots not refreshed (%s)" % e)
                 try:

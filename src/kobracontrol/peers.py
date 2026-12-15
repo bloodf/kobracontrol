@@ -47,7 +47,7 @@ import urllib.parse
 import filelock
 from filmatch import _replace   # os.replace retried while Windows refuses it to a reader
 from i18n import lazy, tr
-from spoolman import MAX_SLOTS
+from spoolman import MAX_SLOTS, active_by_id
 
 SCHEMA = "orca-plugin-presence"
 VERSION = 1
@@ -351,8 +351,7 @@ def parse_stock(doc, presence, now=None):
     spools = doc.get("spools")
     if not isinstance(spools, list):
         return {**out, "key": "", "state": "error", "code": "no_list", "text": tr("Spooler's stock list holds no spools list.")}
-    rows = [r for r in (_row(s) for s in spools[:STOCK_MAX]) if r]
-    out["rows"] = rows
+    out["rows"] = [_row(s) for s in active_by_id(spools[:STOCK_MAX]).values()]
     age = None if out["ts"] is None else now - out["ts"]
     if age is None or age > STOCK_STALE or age < -FUTURE_SLACK:
         out.update(state="stale", code="stale", text=tr("Spooler's stock list may be out of date."))

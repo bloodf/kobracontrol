@@ -1084,7 +1084,7 @@ class Service(LocatingMixin, FilesMixin, JobsMixin, StockMixin, UsageMixin, Clou
             name, others, prefix = opts["printer_name"], opts["others"], opts["printer_name"] + ": "
         try:
             if selected:   # the tab's own spools and links, so the page shows the new link at once
-                self.cmd_spools()
+                self._read_spools(strict=True)
                 with self.lock:
                     spools, bindings = list(self.spools), dict(self.bindings)
 
@@ -1092,7 +1092,7 @@ class Service(LocatingMixin, FilesMixin, JobsMixin, StockMixin, UsageMixin, Clou
                     self.cmd_bind(g, sid)
             else:
                 smc = self._spoolman(target)
-                spools = [sm.spool_view(s) for s in smc.spools()]
+                spools = [sm.spool_view(s) for s in sm.active_by_id(smc.spools(), strict=True).values()]
                 bindings = sm.bindings_from_locations(spools, name, others)
 
                 def bind(g, sid, old):
@@ -1814,7 +1814,7 @@ class Service(LocatingMixin, FilesMixin, JobsMixin, StockMixin, UsageMixin, Clou
             self._spool_cache_read = True
             doc, _ = peers.read_json(self.spools_path)
             if doc and doc.get("v") == 1 and isinstance(doc.get("url"), str) and isinstance(doc.get("spools"), list):
-                self._spool_cache = {"url": doc["url"], "spools": [s for s in doc["spools"] if isinstance(s, dict) and isinstance(s.get("id"), int)]}
+                self._spool_cache = {"url": doc["url"], "spools": sm.active_rows(doc["spools"])}
         c = self._spool_cache
         return c["spools"] if c and c["url"] == url else None
 
@@ -1827,7 +1827,7 @@ class Service(LocatingMixin, FilesMixin, JobsMixin, StockMixin, UsageMixin, Clou
         try:
             smc = self._spoolman(types.SimpleNamespace(spoolman_url=spoolman_url))
             moved = {}
-            for sp in smc.spools():
+            for sp in sm.active_by_id(smc.spools(), strict=True).values():
                 found = sm._split(sp.get("location"))
                 if found and found[0] in renames and 1 <= found[1] <= sm.MAX_SLOTS:
                     moved[sp["id"]] = sm.location_for(renames[found[0]], found[1] - 1)
@@ -1861,11 +1861,15 @@ class Service(LocatingMixin, FilesMixin, JobsMixin, StockMixin, UsageMixin, Clou
         return data, names
 
     def cmd_spools(self):
+        return self._read_spools(strict=False)
+
+    def _read_spools(self, *, strict):
         gen, _, target = self._ctx()
         for _ in range(2):
             url = target.spoolman_url
             client = self._spoolman(types.SimpleNamespace(spoolman_url=url))
-            spools = [sm.spool_view(s) for s in client.spools()]
+            rows = [sm.spool_view(s) for s in sm.active_rows(client.spools())]
+            spools = list(sm.active_by_id(rows, strict=strict).values())
             if target.spoolman_url != url:   # Spooler's inherited address changed during the read
                 continue
             with self.lock:
@@ -1877,12 +1881,12 @@ class Service(LocatingMixin, FilesMixin, JobsMixin, StockMixin, UsageMixin, Clou
                     continue
                 self.spools = spools
                 if not self._binds:   # a bind in flight has already set its links here; this read may predate its writes
-                    self.bindings = sm.bindings_from_locations(spools, target.name, target.others)
+                    self.bindings = sm.bindings_from_locations(rows, target.name, target.others)
                 out = {"spools": spools, "bindings": {str(k): v for k, v in self.bindings.items()}}
                 break
         else:
             raise kobra.KobraError(tr(STALE))
-        self._remember_spools(url, spools)
+        self._remember_spools(url, rows)   # retain evidence of conflicting locations across a restart
         self.tell_printer(target)
         return out
 
@@ -1895,7 +1899,8 @@ class Service(LocatingMixin, FilesMixin, JobsMixin, StockMixin, UsageMixin, Clou
             if cached is None:
                 return {"spools": [], "bindings": {}, "cached": False}
             if not self.spools:   # a fresh start or another printer: its links come from the list's locations
-                self.spools, self.bindings = list(cached), sm.bindings_from_locations(cached, target.name, target.others)
+                self.spools = list(sm.active_by_id(cached).values())
+                self.bindings = sm.bindings_from_locations(cached, target.name, target.others)
             return {"spools": list(self.spools), "bindings": {str(k): v for k, v in self.bindings.items()}, "cached": True}
 
     def links_for(self, target):
@@ -1904,8 +1909,9 @@ class Service(LocatingMixin, FilesMixin, JobsMixin, StockMixin, UsageMixin, Clou
         target.spooler_origin = self._spooler_origin
         if not target.spoolman_url:
             return [], {}
-        spools = [sm.spool_view(s) for s in self._spoolman(target).spools()]
-        return spools, sm.bindings_from_locations(spools, target.name, target.others)
+        rows = self._spoolman(target).spools()
+        spools = [sm.spool_view(s) for s in sm.active_by_id(rows).values()]
+        return spools, sm.bindings_from_locations(rows, target.name, target.others)
 
     @staticmethod
     def _link_scope(gen, target, url):
@@ -1933,7 +1939,7 @@ class Service(LocatingMixin, FilesMixin, JobsMixin, StockMixin, UsageMixin, Clou
             if (remember is not None and remember != linked) or (remember is None and previous != restore):
                 raise ValueError(tr(LINK_CHANGED))
         client = self._spoolman(types.SimpleNamespace(spoolman_url=url))
-        current = [sm.spool_view(s) for s in client.spools()]
+        current = [sm.spool_view(s) for s in sm.active_by_id(client.spools(), strict=True).values()]
         here = [s["id"] for s in current if not s["archived"] and
                 sm.location_score(s["location"], target.name, slot, target.others)]
         if here != ([] if linked is None else [linked]):

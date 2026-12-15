@@ -254,6 +254,25 @@ def linked_preset(spool):
     return _extra_text(spool) or _extra_text(spool.get("filament"))
 
 
+def active_rows(spools):
+    return [s for s in spools if isinstance(s, dict) and not s.get("archived")
+            and type(s.get("id")) is int and s["id"] > 0]
+
+
+def active_by_id(spools, *, strict=False):
+    """Index raw or flattened rows. Hide conflicts on display, refuse automatic writes on an ambiguous list."""
+    rows = {}
+    for row in active_rows(spools):
+        sid = row["id"]
+        if sid in rows:
+            if strict:
+                raise SpoolmanError(tr(REASONS["answer"]), "answer")
+            rows[sid] = None
+        else:
+            rows[sid] = row
+    return {sid: row for sid, row in rows.items() if row is not None}
+
+
 def spool_view(spool):
     """Flatten a Spoolman spool for the UI and for matching."""
     f = spool.get("filament") or {}
@@ -374,16 +393,18 @@ def bindings_from_locations(spools, printer_name, others=()):
     """{slot: spool_id} from spool locations like "Anycubic Kobra X S2" (1-based in the UI). Archived spools
     never bind; this printer's own name beats the model name; between equals the one used last wins. others: the
     other saved printers' names, whose links never bind here."""
+    rows = active_rows(spools)
+    unique = active_by_id(rows)
     found = {}
-    for sp in spools:
-        if sp.get("archived"):
-            continue
+    for sp in rows:
         loc = _split(sp.get("location"))
         score = _name_score(loc[0], printer_name, others) if loc else 0
         if not score or not 1 <= loc[1] <= MAX_SLOTS:
             continue
-        found.setdefault(loc[1] - 1, []).append((score, str(sp.get("last_used") or ""), sp["id"]))
-    return {slot: max(items)[2] for slot, items in found.items()}
+        # Rank before filtering. An ambiguous winner or tie cannot promote a different spool.
+        sid = sp["id"]
+        found.setdefault(loc[1] - 1, []).append((score, str(sp.get("last_used") or ""), sid not in unique, sid))
+    return {slot: sid for slot, items in found.items() if (sid := max(items)[-1]) in unique}
 
 
 def slot_changed(old, new):

@@ -879,7 +879,8 @@ class UsageMixin:
             client.connect()
             bindings = job.bindings
             if bindings is None:
-                bindings = sm.bindings_from_locations([sm.spool_view(s) for s in client.spools()], job.printer_name,
+                rows = sm.active_by_id(client.spools(), strict=True)
+                bindings = sm.bindings_from_locations([sm.spool_view(s) for s in rows.values()], job.printer_name,
                                                       job.others)
         except (sm.SpoolmanError, OSError, ValueError) as e:
             self.ledger.retry_later(job)
