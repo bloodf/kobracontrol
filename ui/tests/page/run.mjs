@@ -2118,6 +2118,39 @@ test('files: compact dock leaves the selected file clear of the top navigation',
   await tab('settings');
   eq(getComputedStyle(q('.oui-appbar')).position, 'sticky', 'settings retain the regular navigation');
 `, {size: [320, 320]});
+for (const [width, height, lang, picker = false, sticky = true] of [
+  [421, 320, 'en'], [420, 361, 'en'], [320, 640, 'de'], [421, 220, 'ru', true],
+  [421, 180, 'ru', true, false], [960, 400, 'ru'], [1280, 900, 'en'],
+]) {
+  test(`files: scrolling a row below navigation (${width} x ${height}, ${lang})`, `
+    await ready(VIEW());
+    if (${picker}) {
+      const printers = ['Bench Kobra', 'Desk'].map((name, i) => ({id: 'p' + i, name, host: '192.168.1.' + (50 + i), cloud: ''}));
+      await post(CONFIG({settings: {...SETTINGS, printers, active_printer: 'p0'}}));
+      assert(byTest('printer-pick'), 'the printer picker is present');
+    }
+    await tab('files');
+    await reply(last('cmd', 'files'), {files: Array.from({length: 30}, (_, i) => ({name: 'row-' + i + '.gcode', size: 1000, timestamp: 1700000000 + i}))});
+    await document.fonts.ready;
+    const target = fileRow('row-12.gcode'), bar = q('.oui-appbar');
+    target.scrollIntoView({block: 'start'});
+    await settle();
+    eq(getComputedStyle(bar).position, '${sticky ? "sticky" : "relative"}', 'navigation matches the dock height');
+    const r = target.getBoundingClientRect(), nav = bar.getBoundingClientRect();
+    if (${sticky}) assert(Math.abs(nav.top) < 1, 'navigation at the top of the window');
+    assert(r.top >= Math.max(0, nav.bottom) - 1 && r.bottom <= innerHeight + 1 && r.left >= -1 && r.right <= innerWidth + 1,
+      'whole row below navigation: ' + [r.top, r.bottom, nav.bottom]);
+    const [x, y] = centre(target);
+    for (const at of [r.top + 1, y, r.bottom - 1]) assert(target.contains(document.elementFromPoint(x, at)), 'row hit at ' + at);
+    // mouse() would scroll the row again before clicking.
+    await cdp({op: 'clickAt', x, y});
+    eq(cmds('file_details').map(m => m.args.name), ['row-12.gcode'], 'click opens this file');
+    if (!${sticky}) {
+      await tab('settings');
+      eq(getComputedStyle(q('.oui-appbar')).position, 'sticky', 'other tabs stay pinned');
+    }
+  `, { size: [width, height], lang });
+}
 test('files: target changes discard pending details, previews and old lists', `
   await openDetails(DETAILS());
   await post({type: 'selection_changed'});
