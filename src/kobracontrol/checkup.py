@@ -12,7 +12,6 @@ Each result is {"id", "state": "pass" | "fail" | "off", "reason", "detail", "act
 import cloud
 import connection
 import locate
-import spoolman as sm
 
 PASS, FAIL, OFF = "pass", "fail", "off"
 ORDER = ("printer", "login", "certificate", "printer_agents", "spoolman", "cloud")
