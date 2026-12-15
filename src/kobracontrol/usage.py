@@ -91,6 +91,8 @@ class Job:
         self.armed = False        # seen printing this file after it was registered
         self.saw_other = False    # seen any other state or file after it was registered
         self.retry_at = None      # set when part of the job waits for a new attempt
+        self.finished_at = None   # Unix seconds at the first confirmed finish, before any booking attempts
+        self.model = ""
         self.restored = False     # read back from disk and not observed since
         self.sending = {}         # slot -> grams whose Spoolman call may be in flight
         self.booking = False      # taken out to be booked (still saved until that ends)
@@ -100,12 +102,23 @@ class Job:
     def key(self):
         return (self.host, self.path)
 
+    @property
+    def finished_at(self):
+        return self._finished_at
+
+    @finished_at.setter
+    def finished_at(self, value):
+        # Spooler's import needs positive Unix seconds and Stats treats times from 32e9 on as unknown.
+        self._finished_at = value if type(value) in (int, float) and 0 < value < 32e9 else None
+
     def to_dict(self):
         return {"id": self.id, "host": self.host, "path": self.path,
                 "per_slot": {str(h): g for h, g in self.per_slot.items()},
                 "bindings": None if self.bindings is None else {str(h): s for h, s in self.bindings.items()},
                 "printer_name": self.printer_name, "others": self.others, "spoolman_url": self.spoolman_url, "report": self.report,
                 "created": self.created, "armed": self.armed, "saw_other": self.saw_other, "retry_at": self.retry_at,
+                **({"finished_at": self.finished_at} if self.finished_at is not None else {}),
+                **({"model": self.model} if self.model else {}),
                 "sending": {str(h): g for h, g in self.sending.items()}, "booking": self.booking,
                 "claimed_by": self.claimed_by}
 
@@ -120,6 +133,9 @@ class Job:
                   float(d["created"]), str(d["id"]), [str(o) for o in d.get("others") or ()])
         job.armed, job.saw_other = bool(d.get("armed")), bool(d.get("saw_other"))
         job.retry_at = float(d["retry_at"]) if d.get("retry_at") is not None else None
+        job.finished_at = d.get("finished_at")
+        if isinstance(d.get("model"), str):
+            job.model = d["model"]
         job.sending = slots(d.get("sending"))
         job.booking = bool(d.get("booking"))
         job.claimed_by = d.get("claimed_by")
@@ -645,6 +661,8 @@ def _step(job, state, path, now):
         return None
     if state == COMPLETE:
         if job.armed:
+            if job.finished_at is None:
+                job.finished_at = time.time()   # now may be a relative scheduling clock
             return "book"
         return "ambiguous" if job.saw_other else None   # else: the previous print of this file, still shown
     if state in FAILED and job.armed:
@@ -892,7 +910,8 @@ class UsageMixin:
         link = getattr(self, "peers", None)
         if link is None or not hasattr(link, "note_print"):
             return
-        link.note_print({"id": job.id, "finished_at": time.time(), "file": job.path, "printer": job.printer_name,
+        finished_at = getattr(job, "finished_at", None) or time.time()   # older ledgers have no finish time
+        link.note_print({"id": job.id, "finished_at": finished_at, "file": job.path, "printer": job.printer_name,
                          "model": getattr(job, "model", ""), "spoolman": job.spoolman_url,
                          "slots": [{"slot": slot, "grams": round(grams, 2), "spool": bindings.get(slot)}
                                    for slot, grams in sorted(job.per_slot.items())]})
