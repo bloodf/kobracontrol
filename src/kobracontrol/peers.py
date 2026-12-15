@@ -467,6 +467,7 @@ class SpoolerLink:
         self.stock_until = 0.0
         self.stock_request = 0
         self._prints_lock = threading.Lock()
+        self._pending_prints = {}  # confirmed local receipts only, never requests to Spoolman
         self.presence = Presence(root, SELF, version, wants=self._wants, log=log, clock=clock)
 
     def _wants(self):
@@ -498,26 +499,59 @@ class SpoolerLink:
             self.presence.poke()
 
     def note_print(self, record):
-        """Record confirmed use for Spooler's history. A later confirmation can add slots, never debit stock."""
+        """Share confirmed slots. A busy history file must never cause another inventory request."""
         path = peer_file(self.root, SELF, PRINTS_FILE)
         try:
-            if not _identified_print(record):
-                raise ValueError("missing print id")
+            if not path or not _identified_print(record):
+                raise ValueError("missing history location or print id")
             record = {**record, "spoolman": normalize_origin(record.get("spoolman"))}
-            with self._prints_lock, filelock.locked(path):   # another OrcaSlicer window may add one at the same time
-                doc, problem = read_json(path)
-                if problem == "missing" and not os.path.lexists(path):
-                    doc = {"schema": PRINTS_SCHEMA, "version": PRINTS_VERSION, "prints": []}
-                elif (problem or doc.get("schema") != PRINTS_SCHEMA or type(doc.get("version")) is not int
-                      or doc["version"] != PRINTS_VERSION or not isinstance(doc.get("prints"), list)
-                      or not all(_identified_print(p) for p in doc["prints"])):
-                    raise ValueError(problem or "incompatible print history")
-                prints = doc["prints"]
-                if _add_print(prints, record):
-                    write_json(path, {**doc, "prints": prints[-PRINTS_MAX:]})
+            with self._prints_lock:
+                pending = self._pending_prints.get(record["id"])
+                if pending is not None:
+                    if _add_print([pending], record):
+                        pending["slots"] = [row.copy() for row in pending["slots"]]
+                    return True  # the next tracker tick writes the combined receipt
+                try:
+                    self._write_print(path, record)
+                except OSError as e:
+                    if record.get("confirmed_slots") is not True:
+                        raise
+                    _confirmed_rows(record)
+                    if len(self._pending_prints) >= PRINTS_MAX:
+                        self._pending_prints.pop(next(iter(self._pending_prints)))
+                        self.presence.log("kobracontrol: oldest pending print expired before history could be saved")
+                    self._pending_prints[record["id"]] = {**record, "slots": [row.copy() for row in record["slots"]]}
+                    self.presence.log("kobracontrol: shared history write deferred (%s)" % e)
                 return True
-        except (OSError, ValueError, RecursionError) as e:   # includes filelock.Busy; never write unlocked
+        except (OSError, ValueError, RecursionError) as e:
             self.presence.log("kobracontrol: can't write %s (%s); Spooler's history won't show this print" % (path, e))
+
+    def retry_prints(self):
+        """Retry only local history writes. Leave an incompatible or unreadable file untouched."""
+        path = peer_file(self.root, SELF, PRINTS_FILE)
+        with self._prints_lock:
+            for key, record in list(self._pending_prints.items()):
+                try:
+                    self._write_print(path, record, wait=0)
+                except OSError:
+                    break  # still locked or unwritable
+                except (ValueError, RecursionError) as e:
+                    self.presence.log("kobracontrol: incompatible print history, skipped pending receipt (%s)" % e)
+                del self._pending_prints[key]
+
+    @staticmethod
+    def _write_print(path, record, wait=None):
+        with filelock.locked(path, wait=wait):
+            doc, problem = read_json(path)
+            if problem == "missing" and not os.path.lexists(path):
+                doc = {"schema": PRINTS_SCHEMA, "version": PRINTS_VERSION, "prints": []}
+            elif (problem or doc.get("schema") != PRINTS_SCHEMA or type(doc.get("version")) is not int
+                  or doc["version"] != PRINTS_VERSION or not isinstance(doc.get("prints"), list)
+                  or not all(_identified_print(p) for p in doc["prints"])):
+                raise ValueError(problem or "incompatible print history")
+            prints = doc["prints"]
+            if _add_print(prints, record):
+                write_json(path, {**doc, "prints": prints[-PRINTS_MAX:]})
 
     def spooler(self):
         """{"state", "text", "detail", "version", "session", "origin", "links", ...} of the Spooler plugin. "links" moves

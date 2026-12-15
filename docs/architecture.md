@@ -73,6 +73,10 @@ unresolved entry does not count as confirmation. Slots with no spool are informa
 finish time and printer model stay with the job across restarts. An older pending job with no time
 uses the time of its next booking attempt.
 
+If a file lock or write temporarily fails, Kobra Control holds up to 200 confirmed receipts in memory.
+The tracker retries only the local history write, without sending another request to Spoolman. Closing
+OrcaSlicer before the next successful write can leave that receipt out of Statistics.
+
 Both plugins need this update to show late confirmations in Statistics. An older Spooler may retain
 only the first slots it read for the print. History sharing never requests an extra inventory update.
 

@@ -91,6 +91,67 @@ class ConfirmedPrints(retry.RetryCase):
         self.feed(host, ("printing", "part.gcode"), ("finished", ""))
         self.assertEqual(self.read()["slots"], [{"slot": 1, "grams": 1.19, "spool": 72}])
 
+    def test_busy_history_recovers_confirmations_without_booking_stock_again(self):
+        host = self.host()
+        locks = fixture.peers.filelock
+        with locks.locked(str(self.path_to_prints)), mock.patch.object(locks, "WAIT_S", 0):
+            job = self.finish(host)
+            host.retry_due()
+            self.assertFalse(self.path_to_prints.exists())
+        self.assertEqual(fixture.FakeSpoolman.uses, [(31, 1.23), (72, 0.04), (84, 0.07)])
+        host.retry_due()
+        self.assertTrue(self.path_to_prints.exists(), "confirmed usage lost after lock was released")
+        record = self.read()
+        self.assertEqual(record["id"], job.id)
+        self.assertEqual([(s["spool"], s["grams"]) for s in record["slots"]], fixture.FakeSpoolman.uses)
+        with mock.patch.object(fixture.peers, "write_json") as write:
+            host.retry_due()
+            write.assert_not_called()
+        self.assertEqual(len(fixture.FakeSpoolman.uses), 3)
+
+    def test_failed_history_replace_can_merge_with_a_late_manual_confirmation(self):
+        host = self.host()
+        retry.Spoolman.refuse = {72}
+        with mock.patch.object(fixture.peers, "_replace", side_effect=PermissionError("busy")):
+            job = self.finish(host)
+        self.assertFalse(self.path_to_prints.exists())
+        [rejected] = host.cmd_usage()["unconfirmed"]
+        retry.Spoolman.refuse.clear()
+        host.cmd_usage_retry(rejected["id"])
+        host.retry_due()
+        self.assertEqual(self.read()["id"], job.id)
+        self.assertEqual([row["spool"] for row in self.read()["slots"]], [31, 72])
+        self.assertEqual(fixture.FakeSpoolman.uses, [(31, 1.23), (72, 0.04)])
+
+    def test_later_writer_keeps_its_own_slots_and_an_older_deferred_receipt_is_frozen(self):
+        base = {"id": "a" * 32, "finished_at": 1000, "confirmed_slots": True, "file": "p.gcode",
+                "printer": "Kobra", "model": "X", "spoolman": fixture.URL}
+        first = {"slot": 0, "spool": 3, "grams": 0.25}
+        last = {"slot": 2, "spool": 7, "grams": 0.09}
+        with mock.patch.object(fixture.peers, "_replace", side_effect=PermissionError("busy")):
+            self.link.note_print({**base, "slots": [first]})
+            self.link.note_print({**base, "slots": [last]})
+        first["spool"], last["grams"] = 99, 88
+        other = fixture.peers.SpoolerLink(self.folder, log=self.logs.append)
+        other.note_print({**base, "slots": [{"slot": 1, "spool": 9, "grams": 3}]})
+        self.link.retry_prints()
+        self.assertEqual([(r["spool"], r["grams"]) for r in self.read()["slots"]],
+                         [(3, 0.25), (9, 3), (7, 0.09)])
+
+    def test_conflicting_deferred_job_does_not_hide_an_unrelated_receipt(self):
+        base = {"id": "a" * 32, "finished_at": 1000, "confirmed_slots": True, "file": "p.gcode",
+                "printer": "Kobra", "model": "X", "spoolman": fixture.URL,
+                "slots": [{"slot": 0, "spool": 3, "grams": 0.25}]}
+        with mock.patch.object(fixture.peers, "_replace", side_effect=PermissionError("busy")):
+            self.link.note_print(base)
+            self.link.note_print({**base, "id": "b" * 32})
+        other = fixture.peers.SpoolerLink(self.folder, log=self.logs.append)
+        other.note_print({**base, "file": "other.gcode"})
+        self.link.retry_prints()
+        records = json.loads(self.path_to_prints.read_text(encoding="utf-8"))["prints"]
+        self.assertEqual([(r["id"], r["file"]) for r in records],
+                         [(base["id"], "other.gcode"), ("b" * 32, "p.gcode")])
+
     def test_unmarked_history_cannot_be_extended_or_repriced(self):
         base = {"id": "b" * 32, "finished_at": 123, "file": "a.gcode", "printer": "Kobra", "model": "X",
                 "spoolman": fixture.URL, "slots": [{"slot": 1, "grams": 2, "spool": 7}], "future": [4]}

@@ -803,6 +803,9 @@ class UsageMixin:
         """Jobs whose Spoolman call waits for a new attempt (Spoolman was unreachable before anything was sent)."""
         for job in self.ledger.due():
             self._settle(job, "book")
+        link = getattr(self, "peers", None)
+        if hasattr(link, "retry_prints"):
+            link.retry_prints()
 
     def _job_notice(self, job, text):
         """A notice about a job, naming its printer when several are saved."""
