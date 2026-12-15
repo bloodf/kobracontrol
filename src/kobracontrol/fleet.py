@@ -101,6 +101,10 @@ def cloud_card(row, entry, project, error="", read=True):
 
 
 class Fleet:
+    # A page can outlive its Fleet. Allocate revisions across all Fleets, including overlapping ones.
+    _rev_lock = threading.Lock()
+    _last_rev = 0
+
     def __init__(self, svc, log=print, snapshot=camera.snapshot, https=cloud.https, clock=time.monotonic):
         self.svc, self.log, self.snapshot, self.https, self.clock = svc, log, snapshot, https, clock
         self.lock = threading.Lock()   # the data below; never held across a call out
@@ -108,7 +112,6 @@ class Fleet:
         self._held = {}          # host -> the Connection held open (our listener on it)
         self._pages = {}         # page ("tab", "device") -> monotonic time its hold ends
         self._reaper = None
-        self._rev = int(time.time() * 1000)   # above any revision a page kept from an earlier Fleet (a reload)
         self._images = {}        # host -> (when, revision, data URL or None)
         self._grabbing = set()
         self._slots = threading.BoundedSemaphore(SNAP_WORKERS)
@@ -126,9 +129,14 @@ class Fleet:
     def _keep(conn):   # our listener: the connection stays while it is there
         pass
 
-    def _next_rev(self):   # caller holds self.lock
-        self._rev += 1
-        return self._rev
+    @staticmethod
+    def _next_rev():
+        with Fleet._rev_lock:
+            rev = max(Fleet._last_rev, int(time.time() * 1000)) + 1
+            if rev >= 1 << 53:   # no safe JavaScript integer: zero always sends the image
+                return 0
+            Fleet._last_rev = rev
+            return rev
 
     # ------------------------------------------------------------------ the page's ask
     def summary(self, rows, camera_on=True, page="tab", have=None):

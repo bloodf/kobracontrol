@@ -726,5 +726,76 @@ class ServiceFrame(unittest.TestCase):
         self.assertIsNone(svc.last_frame)
 
 
+class ImageRevisions(unittest.TestCase):
+    host = "192.0.2.5"
+
+    def setUp(self):
+        self.rows = rows(("a", "Shop", self.host, True))
+        self.wall = self.enterContext(unittest.mock.patch.object(fleet, "time", wraps=time)).time
+        self.wall.return_value = 1_800_000_000.0
+        self.enterContext(unittest.mock.patch.object(fleet.Fleet, "_last_rev", 0))
+
+    def new_fleet(self):
+        svc = FakeService({self.host: LAN_VIEW})
+        svc.target, svc.camera_on = types.SimpleNamespace(host=self.host), True
+        tab = fleet.Fleet(svc, clock=Clock())
+        tab._reaper = object()   # drive the grabs synchronously, with no background threads
+        tab.summary(self.rows, camera_on=False)
+        return tab
+
+    def grab(self, tab, frame, have=0):
+        tab.svc.last_frame = frame
+        tab._grab(self.host, tab.svc.connections[self.host])
+        card = tab.summary(self.rows, have={"a": have})[0]
+        self.assertIs(type(card["image_rev"]), int)
+        self.assertTrue(0 < card["image_rev"] < 1 << 53)
+        return card
+
+    def test_same_millisecond_different_picture_is_sent_once(self):
+        first = self.grab(self.new_fleet(), JPEG)
+        tab = self.new_fleet()
+        png = b"\x89PNG\r\n\x1a\nnew"
+        changed = self.grab(tab, png, first["image_rev"])
+        self.assertEqual(changed.get("image"), "data:image/png;base64,iVBORw0KGgpuZXc=")
+        self.assertGreater(changed["image_rev"], first["image_rev"])
+        same = self.grab(tab, png, changed["image_rev"])
+        self.assertEqual(same["image_rev"], changed["image_rev"])
+        self.assertNotIn("image", same)
+
+    def test_new_fleet_is_ahead_of_all_previous_updates(self):
+        tab = self.new_fleet()
+        for n in range(8):
+            last = self.grab(tab, b"\xff\xd8%d\xff\xd9" % n)
+        self.wall.return_value += .001
+        self.assertGreater(self.grab(self.new_fleet(), JPEG)["image_rev"], last["image_rev"])
+
+    def test_new_fleet_after_the_clock_moves_back(self):
+        first = self.grab(self.new_fleet(), JPEG)
+        self.wall.return_value -= 3600
+        self.assertGreater(self.grab(self.new_fleet(), JPEG)["image_rev"], first["image_rev"])
+
+    def test_an_unsafe_js_revision_sends_the_picture_instead_of_trusting_the_cache(self):
+        fleet.Fleet._last_rev = (1 << 53) - 1
+        tab = self.new_fleet()
+        tab.svc.last_frame = JPEG
+        tab._grab(self.host, tab.svc.connections[self.host])
+        card = tab.summary(self.rows, have={"a": 0})[0]
+        self.assertEqual(card["image_rev"], 0)
+        self.assertTrue(card["image"].startswith("data:image/jpeg;base64,"))
+
+    def test_concurrent_fleets_never_share_a_revision(self):
+        from concurrent.futures import ThreadPoolExecutor
+
+        def revisions(i):
+            tab = self.new_fleet()
+            return [self.grab(tab, b"\xff\xd8%d/%d\xff\xd9" % (i, n))["image_rev"] for n in range(16)]
+
+        with ThreadPoolExecutor(max_workers=4) as pool:
+            batches = list(pool.map(revisions, range(4)))
+        self.assertEqual(len({rev for batch in batches for rev in batch}), 4 * 16)
+        for batch in batches:
+            self.assertEqual(batch, sorted(batch))
+
+
 if __name__ == "__main__":
     unittest.main()
