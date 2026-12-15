@@ -15,9 +15,9 @@ class CheckedTarget(edge.AgentCase):
         self.store.update({"cloud_enabled": True, "cloud_printer": "101", "print_dialog": False})
         self.agent.host = self.agent.dev_id = A
 
-    def check(self, address=A):
+    def check(self, address=A, cancel=None):
         params = edge._params(project_name="verify_job", filename="check.3mf", dev_ip=address, dev_id=address)
-        return self.agent.start_send_gcode_to_sdcard(params, None, None, None)
+        return self.agent.start_send_gcode_to_sdcard(params, None, cancel, None)
 
     def send(self, address=A):
         return self.agent.start_send_gcode_to_sdcard(edge._params(dev_ip=address, dev_id=address),
@@ -90,6 +90,26 @@ class CheckedTarget(edge.AgentCase):
         self.svc.ready.assert_called_once_with(A)
         self.assertEqual(self.send(), plugin.ERR_SG_UPLOAD)
         self.svc.send_file.assert_not_called()
+
+    def test_cancel_before_verification_avoids_contact_and_leaves_no_check(self):
+        self.assertEqual(self.check(cancel=lambda: True), plugin.ERR_CANCELED)
+        self.svc.ready.assert_not_called()
+        self.switch()
+        self.assertEqual(self.send(), plugin.OK)
+        self.assertEqual(self.svc.send_file.call_args.args[0], B)
+
+    def test_cancel_while_verifying_does_not_arm_a_later_job(self):
+        self.assertEqual(self.check(cancel=lambda: self.svc.ready.called), plugin.ERR_CANCELED)
+        self.svc.ready.assert_called_once_with(A)
+        self.switch()
+        self.assertEqual(self.start(), plugin.OK)
+        self.assertEqual(self.svc.print_job.call_args.args[0], B)
+
+    def test_cancelled_verification_is_not_a_connection_failure(self):
+        self.svc.ready.side_effect = plugin.kobra.Cancelled("cancelled")
+        self.assertEqual(self.check(), plugin.ERR_CANCELED)
+        self.svc.send_file.assert_not_called()
+        self.svc.print_job.assert_not_called()
 
     def test_cancel_consumes_the_check(self):
         self.assertEqual(self.check(), plugin.OK)

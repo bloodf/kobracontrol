@@ -3130,9 +3130,15 @@ class KobraAgent(pa.PrinterAgentBase):
         checked = self._job_check(params)
         if getattr(params, "project_name", "") == "verify_job":   # PrintJob.cpp: a connectivity check only
             try:
+                if cancel_fn and cancel_fn():
+                    return ERR_CANCELED
                 service().ready(host)
+                if cancel_fn and cancel_fn():
+                    return ERR_CANCELED
                 self._job_check(params, host)
                 return OK
+            except kobra.Cancelled:
+                return ERR_CANCELED
             except Exception as e:
                 log("verify: %s" % e)
                 return ERR_CONNECT
