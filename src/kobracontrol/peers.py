@@ -163,8 +163,8 @@ def _finite_float(text):
     return value
 
 
-def read_json(path):
-    """(object, problem): the parsed JSON object, or None and why ("missing", "unreadable", "not an object")."""
+def read_json(path, *, raise_io=False):
+    """Return (object, problem). Writers can distinguish a temporary I/O failure from invalid JSON."""
     if not path:
         return None, "missing"
     try:
@@ -178,7 +178,11 @@ def read_json(path):
                 data = json.load(f)
     except FileNotFoundError:
         return None, "missing"
-    except (OSError, ValueError):
+    except OSError:
+        if raise_io:
+            raise
+        return None, "unreadable"
+    except ValueError:
         return None, "unreadable"
     return (data, "") if isinstance(data, dict) else (None, "not an object")
 
@@ -542,8 +546,10 @@ class SpoolerLink:
     @staticmethod
     def _write_print(path, record, wait=None):
         with filelock.locked(path, wait=wait):
-            doc, problem = read_json(path)
-            if problem == "missing" and not os.path.lexists(path):
+            doc, problem = read_json(path, raise_io=True)
+            if problem == "missing":
+                if os.path.lexists(path):
+                    raise OSError("print history changed while reading")
                 doc = {"schema": PRINTS_SCHEMA, "version": PRINTS_VERSION, "prints": []}
             elif (problem or doc.get("schema") != PRINTS_SCHEMA or type(doc.get("version")) is not int
                   or doc["version"] != PRINTS_VERSION or not isinstance(doc.get("prints"), list)

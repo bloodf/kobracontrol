@@ -140,8 +140,8 @@ class PrintsJsonInTwoWindows(unittest.TestCase):
         real_read = peers.read_json
         gate = threading.Barrier(2)
 
-        def racing_read(path):   # both windows read prints.json before either writes it back
-            out = real_read(path)
+        def racing_read(path, **options):   # both windows read prints.json before either writes it back
+            out = real_read(path, **options)
             if path.endswith(peers.PRINTS_FILE):
                 try:   # with the lock the second window only reads after the first wrote: the gate then times out
                     gate.wait(0.5)

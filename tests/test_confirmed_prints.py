@@ -138,6 +138,53 @@ class ConfirmedPrints(retry.RetryCase):
         self.assertEqual([(r["spool"], r["grams"]) for r in self.read()["slots"]],
                          [(3, 0.25), (9, 3), (7, 0.09)])
 
+    def test_denied_read_during_retry_keeps_all_receipts_and_merges_another_windows_slot(self):
+        record = {"id": "a" * 32, "finished_at": 1000, "confirmed_slots": True, "file": "p.gcode",
+                  "printer": "Kobra", "model": "X", "spoolman": fixture.URL,
+                  "slots": [{"slot": 0, "spool": 600, "grams": 10.17}]}
+        second = {**record, "id": "b" * 32}
+        with mock.patch.object(fixture.peers, "_replace", side_effect=PermissionError("busy")):
+            self.link.note_print(record)
+            self.link.note_print(second)
+        other = fixture.peers.SpoolerLink(self.folder, log=self.logs.append)
+        other.note_print({**record, "slots": [{"slot": 1, "spool": 601, "grams": 13.68}]})
+        original = self.path_to_prints.read_bytes()
+        with mock.patch.object(fixture.peers, "open", create=True, side_effect=PermissionError("denied")) as read:
+            self.link.retry_prints()
+        self.assertEqual(read.call_count, 1)
+        self.assertEqual(self.path_to_prints.read_bytes(), original)
+        self.assertEqual(list(self.link._pending_prints), [record["id"], second["id"]])
+        self.link.retry_prints()
+        self.link.retry_prints()
+        self.assertFalse(self.link._pending_prints)
+        first, later = json.loads(self.path_to_prints.read_text(encoding="utf-8"))["prints"]
+        self.assertEqual([(row["slot"], row["grams"]) for row in first["slots"]], [(0, 10.17), (1, 13.68)])
+        self.assertEqual(later["id"], second["id"])
+        self.assertEqual(later["slots"], second["slots"])
+        self.assertEqual(fixture.FakeSpoolman.uses, [])
+
+    def test_initial_read_error_defers_confirmed_usage_but_bad_json_does_not(self):
+        record = {"id": "a" * 32, "finished_at": 1000, "confirmed_slots": True, "file": "p.gcode",
+                  "printer": "Kobra", "model": "X", "spoolman": fixture.URL,
+                  "slots": [{"slot": 0, "spool": 600, "grams": 10.17}]}
+        self.path_to_prints.parent.mkdir(parents=True, exist_ok=True)
+        self.path_to_prints.write_bytes(b"{")
+        self.assertFalse(self.link.note_print(record))
+        self.assertFalse(self.link._pending_prints)
+        self.assertEqual(self.path_to_prints.read_bytes(), b"{")
+        other = fixture.peers.SpoolerLink(self.folder, log=self.logs.append)
+        self.path_to_prints.unlink()
+        other.note_print({**record, "id": "b" * 32})
+        before = self.path_to_prints.read_bytes()
+        with mock.patch.object(fixture.peers, "open", create=True, side_effect=OSError("temporary")):
+            self.assertTrue(self.link.note_print(record))
+        self.assertEqual(self.path_to_prints.read_bytes(), before)
+        self.assertEqual(list(self.link._pending_prints), [record["id"]])
+        self.link.retry_prints()
+        self.assertEqual([r["id"] for r in json.loads(self.path_to_prints.read_bytes())["prints"]],
+                         ["b" * 32, record["id"]])
+        self.assertFalse(self.link._pending_prints)
+
     def test_conflicting_deferred_job_does_not_hide_an_unrelated_receipt(self):
         base = {"id": "a" * 32, "finished_at": 1000, "confirmed_slots": True, "file": "p.gcode",
                 "printer": "Kobra", "model": "X", "spoolman": fixture.URL,
