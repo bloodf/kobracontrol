@@ -66,7 +66,7 @@ const setLight = (on: boolean) => run({ key: 'light', label: t('act.light'), cmd
         <HeaterControl v-if="st.chamber_temp != null && s.limits.chamber_max" id="chamber" :off="heatOff" :why-id="whyId(busy.heat)" />
       </div>
 
-      <div class="oui-controls-group">
+      <div class="oui-controls-group kc-machine">
         <p class="oui-label">{{ t('controls.machine') }}</p>
         <OuiControlRow :label="t('fan.label')" :icon="fan" tone="sky" for="fan">
           <template #value><span v-if="fanDraft != null && fanValue == null" id="fan-why" class="kc-err" role="status">{{ t('fan.invalid') }}</span><template v-else>{{ fanNow }}</template></template>
@@ -102,5 +102,11 @@ const setLight = (on: boolean) => run({ key: 'light', label: t('act.light'), cmd
 
 <style>
 .kc-speed { min-width: 124px; }
+.kc-machine { container: kc-machine / inline-size; }
+@container kc-machine (max-width: 360px) {
+  .kc-machine .oui-control-row { grid-template-columns: max-content minmax(0, 1fr); padding-block: var(--oui-s2); }
+  .kc-machine .oui-control-row-value { white-space: normal; overflow-wrap: anywhere; }
+  .kc-machine .oui-control-row-control { grid-column: 1 / -1; min-width: 0; flex-wrap: wrap; }
+}
 .kc-light-note { margin: 0; }
 </style>

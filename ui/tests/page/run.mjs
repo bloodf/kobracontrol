@@ -159,6 +159,29 @@ const scenarios = [];
 const test = (name, body, opts = {}) => scenarios.push({ name, body, ...opts });
 
 // ------------------------------------------------------------------ connect and status
+for (const lang of ['en', 'pt-BR', 'es', 'de', 'zh-CN', 'pl', 'ru']) {
+  test(`controls: narrow dock keeps labels and actions visible (${lang})`, `
+    await ready(VIEW({ transport: 'cloud', slots: [], ace_units: [], loaded_slot: null }));
+    await document.fonts.ready;
+    for (const state of [VIEW({ transport: 'cloud' }), PRINTING({ transport: 'cloud' }), PRINTING()]) {
+      await post({type: 'status', data: state});
+      await settle();
+      const panel = byTest('temps');
+      const controls = qa('.oui-control-row button,.oui-control-row input,.kc-speed,.kc-heat-set button,.kc-heat-set input', panel);
+      assert(controls.length >= 7, 'machine and heater actions visible');
+      const box = panel.getBoundingClientRect();
+      const bad = controls.filter(el => {
+        const r = el.getBoundingClientRect();
+        return r.width < 1 || r.left < box.left - 1 || r.right > box.right + 1 || r.right > innerWidth + 1;
+      }).map(el => el.dataset.focusKey || el.dataset.test || el.id || el.tagName);
+      eq(bad, [], 'heater, fan, speed and light actions fit in the panel');
+      const labels = qa('.oui-control-row-label,.kc-heat-label', panel);
+      assert(labels.length >= 5, 'heater and machine labels visible');
+      eq(labels.filter(el => el.scrollWidth > el.clientWidth + 1).map(el => [text(el), el.scrollWidth, el.clientWidth]), [], 'labels fit');
+    }
+    eq(cmds('set_light').length + cmds('set_speed').length + cmds('set_fan').length, 0, 'layout sends nothing');
+  `, {lang, size: [280, 760]});
+}
 test('connect: hello first, the status renders, blank numbers are not zero', `
   await until(() => last('hello'), 'hello sent');
   assert(text(byTest('link')).includes('Connecting'), 'connecting pill: ' + text(byTest('link')));
