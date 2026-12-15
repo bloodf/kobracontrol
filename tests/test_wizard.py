@@ -347,6 +347,29 @@ class Guide(Base):
             self.assertEqual((step["kind"], step["load"], step["save"], step["action"]),
                              ("form", "account_values", "sign_in", "open_sign_in"), lang)
             self.assertIn("https://login/?code=", step["body"], lang)   # the return address, not the link out
+            self.assertTrue(step["body"].endswith(i18n.tr(plugin.guide.RETURN_ADDRESS)), lang)   # one wording, shared with the failure text
+            self.assertEqual(step["body"].count("https://login/?code="), 1, lang)
+
+    def test_a_failed_sign_in_page_start_logs_only_the_error_class(self):
+        """Both UI-thread hooks: whatever the failure's message carries (the sign-in address, its state), the log gets
+        the class name only."""
+        self.register()
+        plugin.get_store().update({"cloud_enabled": True})
+        secret = "https://uc.makeronline.com/login/oauth/authorize?state=SYNTHETIC-STATE-9"
+        svc = mock.Mock()
+        svc.cmd_cloud_state.return_value = {"signed_in": False, "login_url": secret}
+        svc.cmd_cloud_open_sign_in.side_effect = PermissionError(secret)
+        with mock.patch.object(plugin, "service", return_value=svc), mock.patch.object(plugin, "log") as log:
+            before = plugin.make_guide().before
+            for hook in ("sign_in", "open_sign_in"):
+                args = {"values": {"token": ""}}
+                before[hook](args)
+                self.assertEqual(args["sign_in_page"], {"opened": False}, hook)
+        self.assertEqual(log.call_count, 2)
+        for call in log.call_args_list:
+            self.assertIn("PermissionError", call.args[0])
+        for leaked in ("makeronline", "SYNTHETIC-STATE", "state="):
+            self.assertNotIn(leaked, repr(log.call_args_list))
 
     def test_nothing_found_says_so(self):
         self.register()

@@ -21,6 +21,9 @@ VERSION = 2   # a higher version opens the guide once more for those who finishe
 LAN, CLOUD = "lan", "cloud"
 CLOUD_CHANGED = lazy("The Anycubic account or printer list changed. Refresh the list and choose again.")
 BROWSER_FAILED = lazy("The browser didn't open. Copy this address into your browser to sign in. %s")
+OPENED = lazy("Anycubic's sign-in page opened in your browser.")
+RETURN_ADDRESS = lazy("After signing in, copy the full https://login/?code= address only if the page cannot load. "
+                      "Paste it here and press Next. If the page loads, do not paste the address. Sign in again.")
 SIGN_IN = "https://%s%s?" % (cloud.AUTH_HOST, cloud.AUTH_PATH)   # the only destination, as ui CloudSettings.vue checks it
 
 
@@ -41,10 +44,8 @@ def spec():
                                  {"value": CLOUD, "label": "Anycubic Cloud"}]}]},
         {"id": "account", "kind": "form", "title": tr("Anycubic account"), "load": "account_values", "save": "sign_in",
          "action": "open_sign_in",
-         "body": tr("Anycubic Cloud only: first sign in on Anycubic's page: open it with the button below, or copy its "
-                    "link into your browser. When the page after signing in cannot load, copy its full "
-                    "https://login/?code= address (not the sign-in link), paste it here and press Next. If that page "
-                    "loads, do not paste its address: sign in again. Over the local network, press Next."),
+         "body": tr("LAN mode: press Next. Anycubic Cloud: open the sign-in page with the button below, or copy its "
+                    "link.") + " " + tr(RETURN_ADDRESS),
          "fields": [{"key": "token", "kind": "text", "label": tr("Address after signing in"),
                      "placeholder": "https://login/?code=…",
                      "help": tr("The whole address or just its code works, and so does a token (starts with eyJ).")}]},
@@ -164,7 +165,7 @@ def actions(store, search=None, check=None, on_saved=None, account=None, current
         if link is None or not isinstance(page, dict):
             return _fail(tr("Anycubic's sign-in page is not available now."), link=link)
         if page.get("opened") is True:
-            return _ok(tr("Anycubic's sign-in page opened in your browser."), link=link)
+            return _ok(tr(OPENED), link=link)
         return _fail((tr(BROWSER_FAILED) % "").strip(), link=link)
 
     def sign_in(args):
@@ -191,11 +192,8 @@ def actions(store, search=None, check=None, on_saved=None, account=None, current
             except Exception:   # the address below still works by hand
                 pass
         page = page if isinstance(page, dict) else {}
-        launch = tr("Anycubic's sign-in page opened in your browser. You can also open %s") if page.get("opened") is True \
-            else tr(BROWSER_FAILED)
-        return _fail(launch % (page.get("url") or url) + "\n" +
-                     tr("After signing in, copy the full https://login/?code= address only if the page cannot load. "
-                        "Paste it here and press Next. If the page loads, do not paste the address. Sign in again."))
+        launch = tr(OPENED) + " " + tr("You can also open %s") if page.get("opened") is True else tr(BROWSER_FAILED)
+        return _fail(launch % (page.get("url") or url) + "\n" + tr(RETURN_ADDRESS))
 
     def cloud_owner():
         return getattr(getattr(account, "cloud", None), "identity", None)

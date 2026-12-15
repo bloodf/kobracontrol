@@ -73,6 +73,18 @@ class CloudSettings(unittest.TestCase):
         self.svc.open_url.assert_called_once()
         self.assertEqual(self.api.paths(), [])
 
+    def test_a_failed_browser_start_logs_only_the_error_class(self):
+        state = self.svc.cloud.login_state
+        for error in (PermissionError("denied " + self.svc.cmd_cloud_state()["login_url"]),
+                      ValueError("https://uc.makeronline.com/login/oauth/authorize?state=" + state)):
+            self.svc.open_url.side_effect = error
+            with mock.patch.object(self.svc, "log") as log:
+                self.assertEqual(self.svc.cmd_cloud_open_sign_in()["opened"], False)
+            log.assert_called_once()
+            self.assertIn(error.__class__.__name__, log.call_args.args[0])
+            for leaked in ("makeronline", "state=", state):
+                self.assertNotIn(leaked, repr(log.call_args_list))
+
     def test_the_account_step_offers_the_current_link_only_to_a_cloud_account_that_must_sign_in(self):
         data = self.wizard["account_values"]({})["data"]
         link = data["link"]

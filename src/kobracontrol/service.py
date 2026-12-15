@@ -1670,7 +1670,7 @@ class Service(LocatingMixin, FilesMixin, JobsMixin, StockMixin, UsageMixin, Clou
             self.open_url(url)
             return {"opened": True, "url": url}
         except (OSError, ValueError) as e:
-            self.log("kobracontrol: browser not opened for the Anycubic sign-in (%s)" % e)
+            self.log("kobracontrol: browser not opened for the Anycubic sign-in (%s)" % e.__class__.__name__)   # the address carries the login state: never logged
             return {"opened": False, "url": url}
 
     def cmd_open_link(self, url=""):

@@ -2001,7 +2001,7 @@ def guide_before():
                 args["sign_in_page"] = svc.cmd_cloud_open_sign_in()
         except Exception as e:   # the action still offers the address to open by hand
             args["sign_in_page"] = {"opened": False}
-            log("guide: Anycubic's sign-in page not opened (%s)" % e)
+            log("guide: Anycubic's sign-in page not opened (%s)" % e.__class__.__name__)
     def open_page(args):   # the Open button: one browser start per click, only from here, never an address from the page
         args.pop("sign_in_page", None)
         if not get_store().effective()["cloud_enabled"] or chosen.get("how") == guide.LAN:
