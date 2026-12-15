@@ -121,6 +121,121 @@ class QueueIdentityTests(fixture.LedgerCase):
         self.assertEqual([(u["job"], u["slot"]) for u in self.saved()["unconfirmed"]], [(job.id, 1)])
         self.assertEqual(fixture.FakeSpoolman.uses, [])
 
+    def fill_reviews(self, host, count):
+        for index in range(count):
+            host.ledger.unconfirmed_use({"id": f"previous-{index}", "slot": 0, "grams": 1.25, "file": PART})
+
+    def finish_without_answer(self, host):
+        job = self.send(host)
+        with mock.patch.object(fixture.FakeSpoolman, "use_weight", side_effect=TimeoutError("no reply")) as use:
+            self.feed(host, ("printing", PART), ("finished", ""))
+        use.assert_called_once_with(7, 5.13)
+        return job.id
+
+    def test_normal_bookings_never_forget_a_timeout_at_the_review_limit(self):
+        host = self.session()
+        jobs = [self.finish_without_answer(host) for _ in range(usage.MAX_UNCONFIRMED + 1)]
+        reviews = self.saved()["unconfirmed"]
+        self.assertCountEqual([u["job"] for u in reviews], jobs)
+        self.assertTrue(all(u["no_answer"] for u in reviews))
+        host.ledger.close()
+        fresh = self.session()
+        self.assertEqual(self.saved()["unconfirmed"], reviews)
+        response = fresh.cmd_usage()
+        self.assertEqual(response["unconfirmed_total"], len(jobs))
+        batch = response["unconfirmed"]
+        self.assertEqual([u["job"] for u in batch], jobs[1:])
+        self.assertFalse(any(u["retry"] for u in batch))
+        response = fresh.cmd_usage_ack(batch[-1]["id"])
+        self.assertEqual(response["unconfirmed_total"], len(jobs) - 1)
+        next_batch = response["unconfirmed"]
+        self.assertEqual([u["job"] for u in next_batch], jobs[:-1])
+        with self.assertRaises(ValueError):
+            fresh.cmd_usage_retry(next_batch[0]["id"])
+        fresh.retry_due()
+        self.assertEqual(fixture.FakeSpoolman.uses, [])
+
+    def test_two_writers_filling_the_last_space_keep_both_reviews(self):
+        a = self.session()
+        self.fill_reviews(a, usage.MAX_UNCONFIRMED - 1)
+        b = self.session()
+        last_a = self.finish_without_answer(a)
+        last_b = self.finish_without_answer(b)
+        full = self.saved()["unconfirmed"]
+        self.assertEqual(len(full), usage.MAX_UNCONFIRMED + 1)
+        self.assertCountEqual([u["job"] for u in full if "job" in u], [last_a, last_b])
+        self.assertEqual(b.cmd_usage()["unconfirmed_total"], len(full))
+        first = next(u for u in full if u.get("job") == last_a)
+        a.cmd_usage_ack(first["id"])
+        self.assertTrue(b.ledger.sync())
+        self.assertEqual([u["job"] for u in self.saved()["unconfirmed"] if "job" in u], [last_b])
+        self.assertEqual([u["job"] for u in self.saved()["acknowledged"]], [last_a])
+        self.assertEqual(b.cmd_usage()["unconfirmed_total"], len(full) - 1)
+        self.assertNotIn(first["id"], [u["id"] for u in b.cmd_usage()["unconfirmed"]])
+
+    def test_failed_check_at_capacity_preserves_the_entry_until_another_window_resolves_it(self):
+        a = self.session()
+        self.fill_reviews(a, usage.MAX_UNCONFIRMED + 1)
+        b = self.session()
+        before = self.saved()
+        with mock.patch.object(usage, "_replace", side_effect=OSError("disk full")):
+            with self.assertRaises(ValueError):
+                a.ledger.acknowledge("previous-1")
+        self.assertEqual(self.saved(), before)
+        self.assertEqual(a.cmd_usage()["unconfirmed_total"], usage.MAX_UNCONFIRMED + 1)
+        b.cmd_usage_ack("previous-1")
+        self.assertTrue(a.ledger.sync())
+        view = a.cmd_usage()
+        self.assertEqual(view["unconfirmed_total"], usage.MAX_UNCONFIRMED)
+        self.assertEqual({u["id"] for u in view["unconfirmed"]},
+                         {u["id"] for u in before["unconfirmed"]} - {"previous-1"})
+        self.assertEqual([u["id"] for u in self.saved()["acknowledged"]], ["previous-1"])
+        self.assertEqual(fixture.FakeSpoolman.uses, [])
+
+    def test_failed_save_at_acknowledgement_limit_does_not_drop_a_previous_check(self):
+        host = self.session()
+        old = [{"id": f"done-{i}", "acknowledged_at": i + 1} for i in range(usage.MAX_ACKNOWLEDGED)]
+        host.ledger.store.save([], [{"id": "open", "grams": 3.25}], old)
+        host.ledger.close()
+        current = self.session()
+        for method, args in ((current.ledger.acknowledge, ("open",)), (current.ledger.settle, ("open", 12.5))):
+            with self.subTest(method=method.__name__):
+                with mock.patch.object(usage, "_replace", side_effect=OSError("disk full")):
+                    with self.assertRaises(ValueError):
+                        method(*args)
+                self.assertEqual(current.ledger.acknowledged, old)
+                self.assertTrue(current.ledger.sync())
+                self.assertEqual(self.saved()["acknowledged"], old)
+                self.assertEqual(self.saved()["unconfirmed"][0]["id"], "open")
+        current.cmd_usage_ack("open")
+        checked = self.saved()["acknowledged"]
+        self.assertEqual(checked[:-1], old[1:])
+        self.assertEqual(checked[-1]["id"], "open")
+        self.assertEqual(fixture.FakeSpoolman.uses, [])
+
+    def test_unbooked_slots_and_unobserved_finishes_do_not_drop_earlier_reviews(self):
+        host = self.session()
+        self.fill_reviews(host, usage.MAX_UNCONFIRMED)
+        first = usage.Job(PRINTER, PART, {0: 0.27, 1: 2.09})
+        host.ledger.unbooked(first, "stopped before recording")
+        second = usage.Job(PRINTER, PART, {0: 5.13})
+        host._settle(second, "ambiguous")
+        self.assertEqual(len(host.cmd_usage()["unconfirmed"]), usage.MAX_UNCONFIRMED)
+        self.assertEqual(len(self.saved()["unconfirmed"]), usage.MAX_UNCONFIRMED + 3)
+        self.assertEqual([(u["job"], u["slot"]) for u in self.saved()["unconfirmed"] if "job" in u],
+                         [(first.id, 0), (first.id, 1), (second.id, 0)])
+        self.assertEqual(fixture.FakeSpoolman.uses, [])
+
+    def test_loading_a_backlog_does_not_trim_it_on_the_first_save(self):
+        host = self.session()
+        reviews = [{"id": str(i), "grams": 0.25, "file": PART} for i in range(usage.MAX_UNCONFIRMED + 3)]
+        host.ledger.store.save([], reviews)
+        host.ledger.close()
+        fresh = self.session()
+        self.assertEqual(self.saved()["unconfirmed"], reviews)
+        self.assertEqual(len(fresh.cmd_usage()["unconfirmed"]), usage.MAX_UNCONFIRMED)
+        self.assertEqual(fixture.FakeSpoolman.uses, [])
+
     def test_a_full_review_list_keeps_the_rest_pending_across_windows(self):
         host = self.session()
         weights = [i + 0.25 for i in range(usage.MAX_UNCONFIRMED + 1)]

@@ -118,11 +118,6 @@ once when it moved; Spooler does the same with Kobra Control's.
 | `connection.py` | One connection and one state per printer address, with the reconnect loop; certificate search | no |
 | `locate.py` | Where the printer is: Settings address, remembered printer, preset address, SSDP search; the address book (`addresses.json`) | no |
 | `locating.py` | The service side: locate threads, printer switch on a new address, identity and certificate checks, relocation limits | no |
-
-Filament use (`usage.py`) is booked by Kobra Control in its Spoolman, which is Spooler's when none is set
-here. Spooler 0.26 never books a Kobra X print: its Kobra link reads only slots (`kx_report` gives no print
-state, so `usage_track` never runs for it). A Spooler that does must list `"anycubic"` in its presence
-`provides.books`; Kobra Control then does not book in that same Spoolman (`Target.spoolman_report_usage`).
 | `gcode_check.py` | Read-only checks of the plate G-code (settings block, PNG preview) and of the printer preset | no |
 | `jobs.py` | Print and Send: plate G-code streamed from the sliced `.3mf` to the printer, then print start | no |
 | `printsetup.py` | The print dialog after OrcaSlicer's Print: slot matching, warnings, options, checking the answer. With saved printers the page carries `printer.choices` and `printer.id`; a pick posts `{printer: id}`, the plugin makes it the printer in use and posts `{page}` (that printer's slots and options), and the job goes there (`plugin.ask_print`) | no |
@@ -134,6 +129,15 @@ state, so `usage_track` never runs for it). A Spooler that does must list `"anyc
 | `ui/app.html` | The Kobra Control tab: one compiled Vue 3 + PrimeVue page, built from `ui/` | - |
 
 Only `plugin.py` imports `orca`, so everything else is tested without OrcaSlicer.
+
+Filament use (`usage.py`) is booked by Kobra Control in its Spoolman, which is Spooler's when none is set
+here. Spooler 0.26 never books a Kobra X print: its Kobra link reads only slots (`kx_report` gives no print
+state, so `usage_track` never runs for it). A Spooler that does must list `"anycubic"` in its presence
+`provides.books`. Kobra Control then skips booking in that Spoolman (`Target.spoolman_report_usage`).
+
+The ledger retains a use until it is resolved. The `usage` response shows up to 20 unresolved entries
+and reports their full count in `unconfirmed_total`. Resolving an entry brings the next one into view.
+The separate history of acknowledged entries retains 50 records.
 
 ## Capabilities
 

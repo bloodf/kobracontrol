@@ -125,6 +125,11 @@ Then slice and press **Print** (or **Send**):
 off: the loaded slots are then used in order (filament 1 = the first loaded slot), which is what Sync to project sets
 up. Run Plugins > **Check printer connection** to check the connection, the certificate and the firmware.
 
+If Spoolman did not confirm a filament update, open **Review**. The panel shows up to 20 entries at once.
+Check the spool in Spoolman before choosing **I checked it in Spoolman**. That action records your check
+locally and makes room for an older entry. Kobra Control keeps unresolved entries across restarts.
+It never automatically resends a usage request that may have arrived.
+
 ## 5. Sync the printer's filaments to the project
 
 **Sync to project** on the Filament card of the tab (or Plugins > **Sync Kobra slots to project filaments**) sets

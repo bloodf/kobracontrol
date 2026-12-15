@@ -33,7 +33,7 @@ from i18n import lazy, tr
 
 JOB_TTL = 3 * 24 * 3600.0       # a job that never finishes is dropped after this long
 RETRY_AFTER = 60.0              # slots not yet attempted (Spoolman unreachable before any write) retry after this
-MAX_UNCONFIRMED = 20
+MAX_UNCONFIRMED = 20   # review batch size, never evict an unresolved use from the ledger
 MAX_ACKNOWLEDGED = 50           # entries the user marked as checked in Spoolman, kept for audit
 MAX_JOBS = 200
 LEDGER_VERSION = 1
@@ -201,7 +201,7 @@ class LedgerStore:
                              "meanwhile") if bad_entries == 1 else
                           tr("%d unreadable unconfirmed entries in %s were skipped; check Spoolman for prints that finished "
                              "meanwhile")) % (bad_entries, self.path))
-        return jobs, unconfirmed[-MAX_UNCONFIRMED:], "; ".join(notes), acknowledged
+        return jobs, unconfirmed, "; ".join(notes), acknowledged
 
     def read(self):
         """(jobs, unconfirmed, acknowledged) as the file holds them now, for merging a save with what another window
@@ -282,11 +282,11 @@ class Ledger:
         self._lost = set()
         # Other windows share the file: a save merges with it. `_base` is what the file held at this Ledger's last
         # read or write (entry ids and each job's claim, retry time and remaining slots after completion).
-        # `_held` tracks the ids this Ledger manages, so an entry it dropped stays dropped and a peer's is kept.
+        # `_held_jobs` tracks the jobs this Ledger manages, so a peer's claims are kept.
         self.owner = uuid.uuid4().hex
         self._close_owner = None
         self._base = {"jobs": {}, "unconfirmed": set(), "acknowledged": set()}
-        self._held = {"jobs": set(), "unconfirmed": set(), "acknowledged": set()}
+        self._held_jobs = set()
         self._recovering = {}   # provisional review id -> job until the interrupted slots are saved
         if store is not None:
             # Held while this window lives: another window sees its claims as live, never as left by a crash.
@@ -297,9 +297,9 @@ class Ledger:
                 self._close_owner = weakref.finalize(self, self._owner_lock.close)
             jobs, self.unconfirmed, self.restore_notice, self.acknowledged = store.load()
             self._base = self._ids(jobs, map(_with_id, self.unconfirmed), self.acknowledged)
-            self._held = {k: set(v) for k, v in self._base.items()}
+            self._held_jobs = set(self._base["jobs"])
             live = [j for j in jobs if j.claimed_by and filelock.alive(store.owner_path(j.claimed_by))]
-            self._held["jobs"] -= {j.id for j in live}   # another live window is booking these: left to it, kept on disk
+            self._held_jobs -= {j.id for j in live}   # another live window is booking these: left to it, kept on disk
             for job in (j for j in jobs if j not in live):
                 self._recover(job, job.sending)
                 job.sending = {}
@@ -308,7 +308,7 @@ class Ledger:
                 job.booking = job.booking and job.finished_at is None
                 if job.per_slot:
                     self.jobs[job.id if self._finished(job) else job.key] = job
-            self.unconfirmed = [_with_id(u) for u in self.unconfirmed[-MAX_UNCONFIRMED:]]
+            self.unconfirmed = [_with_id(u) for u in self.unconfirmed]
             self._save()
 
     @staticmethod
@@ -376,13 +376,13 @@ class Ledger:
         # A peer may have claimed a job and put it back for retry or recovered it since our last read.
         taken = {i for i, (owner, _, remaining) in theirs.items()
                  if (owner not in (None, self.owner) or remaining is not None)
-                 and (i not in self._held["jobs"] or theirs[i] != base.get(i))}
+                 and (i not in self._held_jobs or theirs[i] != base.get(i))}
         self._lost = (base.keys() - theirs.keys()) | taken
         self.jobs = {k: j for k, j in self.jobs.items() if j.id not in self._lost}
         # Leave those jobs to the peer. A dead claim recovered at startup is still ours to remove.
-        self._held["jobs"] -= taken
-        self._held["jobs"] |= {j.id for j in self.jobs.values()}
-        foreign = sorted((j for j in disk_jobs if j.id not in self._held["jobs"]), key=lambda j: j.created)
+        self._held_jobs -= taken
+        self._held_jobs |= {j.id for j in self.jobs.values()}
+        foreign = sorted((j for j in disk_jobs if j.id not in self._held_jobs), key=lambda j: j.created)
         # Only unfinished sends compete for a printer and path. Each finished print keeps its own booking or retry.
         newest = {}
         for j in foreign + list(self.jobs.values()):
@@ -417,12 +417,13 @@ class Ledger:
             self.unconfirmed = reviews
         mine = list(self.jobs.values())
         jobs = foreign[max(0, len(foreign) + len(mine) - MAX_JOBS):] + mine
-        self.unconfirmed, unconfirmed = (self._stamped(e, disk_unconfirmed) for e in self._merged(
-            old, "unconfirmed", self.unconfirmed, disk_unconfirmed, MAX_UNCONFIRMED))
-        self.acknowledged, acknowledged = self._merged(old, "acknowledged", self.acknowledged, disk_acknowledged,
-                                                       MAX_ACKNOWLEDGED)
-        self._written = self._ids(jobs, unconfirmed, acknowledged)
-        return jobs, unconfirmed, acknowledged
+        self.unconfirmed = self._merge_reviews(old["unconfirmed"], disk_unconfirmed)
+        # Checks are append-only. A failed local save cannot erase a later check from another window.
+        known = old["acknowledged"] | self._base["acknowledged"]
+        added = [u for u in self.acknowledged if u.get("id") not in known]
+        self.acknowledged = (disk_acknowledged + added)[-MAX_ACKNOWLEDGED:]
+        self._written = self._ids(jobs, self.unconfirmed, self.acknowledged)
+        return jobs, self.unconfirmed, self.acknowledged
 
     def _shift(self, entries):
         """`entries` with the marks moved for the bookings that landed and are not saved yet (review r4 C3, r5, r6):
@@ -447,15 +448,14 @@ class Ledger:
         return [{**u, "rev": max(u.get("rev", 0), revs.get(u.get("id"), 0)) + 1}
                 if tokens.intersection(u.get("moves") or ()) else u for u in self._shift(entries)]
 
-    def _merged(self, old, kind, mine, disk, cap):
-        """(this Ledger's entries still valid, entries to write) for the unconfirmed or acknowledged list."""
-        on_disk, base = {u["id"]: u for u in disk}, old[kind]
-        # an entry another window changed since (a Try again's new mark: its "rev") is taken from the file
+    def _merge_reviews(self, base, disk):
+        """Keep peer additions and newer retry marks. A removal on either side settles the entry."""
+        on_disk = {u["id"]: u for u in disk}
         mine = [on_disk[u["id"]] if u.get("id") in on_disk and on_disk[u["id"]].get("rev", 0) > u.get("rev", 0) else u
-                for u in mine if u.get("id") in on_disk or u.get("id") not in base]
-        self._held[kind] |= {u.get("id") for u in mine}
-        foreign = [u for u in disk if u["id"] not in self._held[kind]]
-        return mine, (foreign + mine)[-cap:]
+                for u in self.unconfirmed if u.get("id") in on_disk or u.get("id") not in base]
+        known = base | {u.get("id") for u in mine}
+        foreign = [u for u in disk if u["id"] not in known]
+        return self._stamped(foreign + mine, disk)
 
     def add(self, job):
         with self.lock:
@@ -567,7 +567,7 @@ class Ledger:
                 entry = {**_unconfirmed(job, slot, grams, error), "attempt": True, "used_before": used_before,
                          "maybe_applied": bool(maybe_applied), "tried_at": time.time(),
                          **({"no_answer": True} if unanswered else {})}
-                self.unconfirmed = (self.unconfirmed + [entry])[-MAX_UNCONFIRMED:]
+                self.unconfirmed = self.unconfirmed + [entry]
             # booked: an earlier failed entry for the spool must not read this rise as its own (review r5)
             booking = {**_unconfirmed(job, slot, grams, ""), "id": ""}
             self._save(landed=(booking, used_before) if applied and used_before is not None else None)
@@ -589,32 +589,34 @@ class Ledger:
             left = sorted(job.sending.items()) + sorted(job.per_slot.items())
             job.sending, job.per_slot = {}, {}
             if left:
-                self.unconfirmed = (self.unconfirmed + [_unconfirmed(job, slot, grams, error)
-                                                        for slot, grams in left])[-MAX_UNCONFIRMED:]
+                self.unconfirmed = self.unconfirmed + [_unconfirmed(job, slot, grams, error) for slot, grams in left]
                 self._save()
 
     def unconfirmed_use(self, entry):
         with self.lock:
-            self.unconfirmed = (self.unconfirmed + [entry])[-MAX_UNCONFIRMED:]
+            self.unconfirmed = self.unconfirmed + [entry]
             self._save()
 
 
     def acknowledge(self, entry_id, now=None):
         """The user checked this unconfirmed use in Spoolman themselves: move it to the acknowledged list with the
         time. Only a local note; nothing is sent to Spoolman. Raises ValueError for an unknown id."""
+        return self._resolve(entry_id, time.time() if now is None else now)
+
+    def _resolve(self, entry_id, now, landed_on=None, **note):
         with self.lock:
             entry = next((u for u in self.unconfirmed if u.get("id") == entry_id), None)
             if entry is None:
                 raise ValueError(tr(GONE))
-            done = {**entry, "acknowledged_at": time.time() if now is None else now}
+            done = {**entry, "acknowledged_at": now, **note}
             self.unconfirmed = [u for u in self.unconfirmed if u is not entry]
-            self.acknowledged = (self.acknowledged + [done])[-MAX_ACKNOWLEDGED:]
-            if not self._save():
-                self.unconfirmed = self.unconfirmed + [entry]
-                self.acknowledged = [u for u in self.acknowledged if u is not done]
+            previous = self.acknowledged
+            self.acknowledged = (previous + [done])[-MAX_ACKNOWLEDGED:]
+            if not self._save(landed=(entry, landed_on) if landed_on is not None else None):
+                self.unconfirmed = self.unconfirmed + [entry]  # keep any shifts for a booking that landed
+                self.acknowledged = previous
                 raise ValueError(self.save_error)
             return done
-
 
     def replace(self, entry_id, **changes):
         """Save changes to one unconfirmed entry; ValueError (nothing changed) when it is gone or can't be saved."""
@@ -639,18 +641,7 @@ class Ledger:
     def settle(self, entry_id, landed_on, **note):
         """A retried entry is in Spoolman now, on top of used weight `landed_on`: moved to the acknowledged list with
         `note`, and the marks of other entries for its spool moved (_shift) in the same save. Saved, or ValueError."""
-        with self.lock:
-            entry = next((u for u in self.unconfirmed if u.get("id") == entry_id), None)
-            if entry is None:
-                raise ValueError(tr(GONE))
-            done = {**entry, "acknowledged_at": time.time(), **note}
-            self.unconfirmed = [u for u in self.unconfirmed if u is not entry]
-            self.acknowledged = (self.acknowledged + [done])[-MAX_ACKNOWLEDGED:]
-            if not self._save(landed=(entry, landed_on)):
-                self.unconfirmed = self.unconfirmed + [entry]   # the others' marks stay moved: the booking landed
-                self.acknowledged = [u for u in self.acknowledged if u is not done]
-                raise ValueError(self.save_error)
-            return done
+        return self._resolve(entry_id, time.time(), landed_on, **note)
 
 
 def no_answer(error):
@@ -987,8 +978,10 @@ class UsageMixin:
     def cmd_usage(self):
         """What the page shows about filament use: unconfirmed entries (with identity), the last acknowledged
         ones, and notices about the ledger file (set aside, unreadable entries, can't be saved)."""
+        reviews = self.ledger.unconfirmed.copy()
         return {"pending": [{"file": j.path, "printer": j.host, "grams": j.per_slot} for j in self.ledger.pending()],
-                "unconfirmed": [{**u, "retry": retryable(u)} for u in self.ledger.unconfirmed],
+                "unconfirmed": [{**u, "retry": retryable(u)} for u in reviews[-MAX_UNCONFIRMED:]],
+                "unconfirmed_total": len(reviews),
                 "acknowledged": list(self.ledger.acknowledged[-5:]),
                 "acknowledged_total": len(self.ledger.acknowledged),
                 "save_error": self.ledger.save_error, "restore_notice": self.ledger.restore_notice}
