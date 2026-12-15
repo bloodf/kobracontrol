@@ -152,7 +152,7 @@ class Spoolman:
     def use_weight(self, spool_id, grams):
         return self.call("PUT", "/v1/spool/%d/use" % int(spool_id), body={"use_weight": round(float(grams), 2)})
 
-    def remember_tag(self, spool_id, field, tag):
+    def remember_tag(self, spool_id, field, tag, before_write=None):
         """Write a slot's tag into the spool's `field` extra. Spoolman refuses an extra field that is not registered,
         so a missing one is registered first as a Text field; the spool's other extras go along unchanged (older
         Spoolman releases replace the whole extra dict on a PATCH), each value JSON-encoded as Spoolman keeps them."""
@@ -168,6 +168,8 @@ class Spoolman:
                 raise SpoolmanError(tr("the Spoolman spool field %s is of type %s, not Text") % (field, kind),
                                     "field_type")
         if not types:
+            if before_write:
+                before_write(None)
             registered = self.call("POST", "/v1/field/spool/" + field,
                                    body={"name": TAG_FIELD_NAME, "field_type": "text"})
             # The field key is in the URL, so an echo of the POST body can omit it.
@@ -195,6 +197,8 @@ class Spoolman:
         spool = self.call("GET", path)
         if not valid_spool(spool) or "extra" not in spool:
             raise SpoolmanError(tr(REASONS["answer"]), "answer")
+        if before_write:
+            before_write(spool)
         extra = spool["extra"] or {}
 
         # A successful PATCH need not echo the tag. If it does, it must identify the same tag.

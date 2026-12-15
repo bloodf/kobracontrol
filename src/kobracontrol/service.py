@@ -1947,13 +1947,16 @@ class Service(LocatingMixin, FilesMixin, JobsMixin, StockMixin, UsageMixin, Clou
                     sm.tag_key(s["extra"].get(field)) == sm.tag_key(tag) or
                     (s["id"] == linked and sm.tag_key(s["extra"].get(field))) for s in current):
                 raise ValueError(tr(LINK_CHANGED))
-        if target.spoolman_url != url:
-            raise ValueError(tr(LINK_CHANGED))
+        url = target.spoolman_url
         with self.lock:
-            if (not self._same_list(gen, target) or self._binds or self.bindings.get(slot) != linked
-                    or self._last_links.get(slot) != receipt or self._link_scope(gen, self.target, url) != receipt[1]):
+            if not self._link_matches(gen, target, slot, url, receipt):
                 raise ValueError(tr(LINK_CHANGED))
-        return client, current
+        return client, current, receipt
+
+    def _link_matches(self, gen, target, slot, url, receipt):
+        # Caller holds the lock and has resolved the Spooler address outside it.
+        return (self._same_list(gen, target) and not self._binds and self.bindings.get(slot) == receipt[3]
+                and self._last_links.get(slot) == receipt and self._link_scope(gen, self.target, url) == receipt[1])
 
     def cmd_remember_tag(self, spool_id, tag, slot=None, link_token=None):
         """Write a slot's RFID tag (the SKU the printer reports for it) into the spool's tag field in Spoolman, so the
@@ -1967,13 +1970,26 @@ class Service(LocatingMixin, FilesMixin, JobsMixin, StockMixin, UsageMixin, Clou
         field = target.spoolman_tag_field if target else ""
         if not field:
             raise ValueError(tr("set a Spoolman tag field under Settings first"))
+        client, _, receipt = self._check_link(gen, target, slot, link_token, remember=spool_id, tag=tag)
+
+        def before_write(spool):
+            # Field discovery and reading the spool can each outlive the offer shown to the user.
+            if spool is not None:
+                current = (spool["extra"] or {}).get(field)
+                if (spool.get("id") != spool_id or spool.get("archived") or current not in (None, "", '""')
+                        or not sm.location_score(spool.get("location"), target.name, slot, target.others)):
+                    raise ValueError(tr(LINK_CHANGED))
+            live = next((s for s in self._view()["slots"] if s["global_index"] == slot), {})
+            url = target.spoolman_url
+            with self.lock:
+                if (field != target.spoolman_tag_field or sm.tag_key(live.get("tag")) != sm.tag_key(tag)
+                        or not self._link_matches(gen, target, slot, url, receipt)):
+                    raise ValueError(tr(LINK_CHANGED))
+
+        client.remember_tag(spool_id, field, tag, before_write=before_write)
         url = target.spoolman_url
-        client, _ = self._check_link(gen, target, slot, link_token, remember=spool_id, tag=tag)
-        client.remember_tag(spool_id, field, tag)
-        if target.spoolman_url != url:
-            return {}
         with self.lock:   # the page's list knows the tag at once; the next read brings Spoolman's own
-            if not self._same_list(gen, target):
+            if not self._link_matches(gen, target, slot, url, receipt):
                 return {}
             self.spools = [{**sp, "extra": {**(sp.get("extra") or {}), field: tag}} if sp["id"] == spool_id else sp
                            for sp in self.spools]
@@ -2005,7 +2021,7 @@ class Service(LocatingMixin, FilesMixin, JobsMixin, StockMixin, UsageMixin, Clou
         if link_token is None:
             smc, fresh = self._spoolman(types.SimpleNamespace(spoolman_url=url)), None
         else:
-            smc, fresh = self._check_link(gen, target, slot, link_token, restore=spool_id)
+            smc, fresh, _ = self._check_link(gen, target, slot, link_token, restore=spool_id)
         if target.spoolman_url != url:
             raise ValueError(tr(LINK_CHANGED))
         with self.lock:   # every other spool on this slot, the model-name form Spooler may have written included
