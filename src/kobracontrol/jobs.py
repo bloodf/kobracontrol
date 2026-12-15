@@ -81,7 +81,8 @@ def plate_source(path, plate_index=1):
 
 
 def _plate_weights(z, plate):
-    """{0-based project filament index: grams} from Metadata/slice_info.config, {} when absent."""
+    """{0-based project filament index: grams} from Metadata/slice_info.config, {} when absent. A mixed project's virtual
+    slots are left out: their share is in their components' grams, and no tray of theirs exists to book it to."""
     try:
         info = z.getinfo("Metadata/slice_info.config")
         if info.file_size > SLICE_INFO_MAX:   # declared size checked before reading; larger counts as absent
@@ -92,12 +93,13 @@ def _plate_weights(z, plate):
     for p in root.iter("plate"):
         index = next((m.get("value") for m in p.iter("metadata") if m.get("key") == "index"), None)
         if index == str(plate):
-            out = {}
+            out, virtual = {}, {*printsetup.zip_virtual(z), *printsetup.mixed_ids(p)}
             for f in p.iter("filament"):
                 try:
                     grams = float(f.get("used_g") or 0)
-                    if math.isfinite(grams) and grams >= 0:   # NaN, inf or negative is never booked (KBR-022)
-                        out[int(f.get("id")) - 1] = grams
+                    n = int(f.get("id")) - 1
+                    if math.isfinite(grams) and grams >= 0 and n not in virtual:   # NaN, inf or negative is never booked (KBR-022)
+                        out[n] = grams
                 except (TypeError, ValueError):
                     continue
             return out

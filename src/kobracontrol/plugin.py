@@ -805,11 +805,27 @@ def sync_reads():
 
 def plan_physical(printer, project, available, virtual):
     """projectsync.plan over the project's physical slots only: a virtual (mixed) slot is no printer slot's, so its preset
-    and colour stay. Its steps are numbered as the project numbers its slots, a slot to add after the last one."""
-    # own: the slot numbers a printer's slots go to, in order: the physical ones, then the ones added after the last
-    own = [n for n in range(1, len(project) + len(printer) + 1) if n - 1 not in virtual]
-    planned = projectsync.plan(printer, [project[n - 1] for n in own if n <= len(project)], available)
-    return {**planned, "count": len(project), "steps": [{**s, "slot": own[s["slot"] - 1]} for s in planned["steps"]]}
+    and colour stay. Steps use the project's slot numbers. filament_add (Sidebar::add_custom_filament) puts a new physical
+    slot right after the last physical one and moves the mixed ones, kept last, to the end: so the slots to add are P+1.. (P
+    physical now) and `count` is P, never past a slot that was not added. Mixed slots not last would be moved with the
+    physical ones after them: nothing is added then, `short` is how many loaded slots have no project slot."""
+    virtual = {v for v in virtual if 0 <= v < len(project)}
+    own = [n for n in range(1, len(project) + 1) if n - 1 not in virtual]
+    planned = projectsync.plan(printer, [project[n - 1] for n in own], available)
+    tail = sorted(virtual) == list(range(len(own), len(project)))
+    steps = [{**s, "slot": own[s["slot"] - 1] if s["slot"] <= len(own) else s["slot"]}
+             for s in planned["steps"] if tail or s["slot"] <= len(own)]
+    if tail:
+        return {**planned, "steps": steps, "count": len(own)}
+    return {"steps": steps, "count": len(project), "add": 0, "short": planned["add"]}
+
+
+def apply_physical(planned, orca_module, log=print):
+    """projectsync.apply, with the loaded slots plan_physical left without a project slot reported as one to add."""
+    done, problems = projectsync.apply(planned, orca_module, log=log)
+    if planned.get("short"):
+        problems.append(["add_slots", planned["short"]])
+    return done, problems
 
 
 def sync_to_project(svc, reads):
@@ -835,7 +851,7 @@ def sync_to_project(svc, reads):
         printer.append({"type": held["type"], "colour": spooler_bridge._slot_colour(held), "loaded": True,
                         "preset": spooler_bridge.slot_match(ctx, held, spool)["name"]})
     planned = plan_physical(printer, reads["project"], reads["available"], reads.get("virtual", ()))
-    done, problems = projectsync.apply(planned, orca, log=log)
+    done, problems = apply_physical(planned, orca, log=log)
     return projectsync.summary(done, problems, i18n.language())
 
 
