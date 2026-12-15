@@ -13,7 +13,7 @@ import CertFinder from './CertFinder.vue';
 import Diagnostics from './Diagnostics.vue';
 import PrintersSettings from './PrintersSettings.vue';
 import Requirements from './Requirements.vue';
-import { s, controlsOff, link, tracker, loadSpools, searchAgain, otherAgent, stockVisible, noFfmpeg, requirement } from '../app/store';
+import { s, controlsOff, link, reported, stale, tracker, loadSpools, searchAgain, otherAgent, stockVisible, noFfmpeg, requirement } from '../app/store';
 import { config, form, changed, dirty, saving, save, discard, spoolmanSet, fieldName, bad } from '../app/settings';
 import type { RequirementId } from '../app/types';
 import { t, fmt, langPref, setLangPref, autoLocale } from '../core/i18n';
@@ -49,6 +49,15 @@ const EVERY = computed(() => [0, 10, 15, 30, 60, 120, 300].map(n => ({ value: n,
 const cert = computed(() => s.certificate ?? config.value?.certificate ?? null);
 const certText = computed(() => (!cert.value ? t('cert.unknown') : !cert.value.found ? t('cert.missing')
   : cert.value.source === 'saved' ? t('cert.saved') : t('cert.builtIn')));
+// A successful hello alone says neither how the printer is reached nor whether it is still answering.
+const connectedStatus = computed(() => link.value === 'connected' && s.status?.connected === true && reported.value ? s.status : null);
+const route = computed(() => {
+  const st = connectedStatus.value;
+  if (!st || stale.value) return '';
+  if (st.transport === 'cloud') return t('cloud.title') + (st.rinkhals_host ? ' + Rinkhals' : '');
+  if (st.transport === 'rinkhals') return 'Rinkhals';
+  return st.transport === undefined ? t('conn.help') : '';
+});
 // The address in use and how it was found; a blank "Printer address" means "find it by itself".
 const inUse = computed(() => (s.info?.address ? t('conn.inUse', { address: s.info.address, how: t(`conn.source.${s.info.source || 'override'}`) }) : ''));
 const smFrom = computed(() => (s.located?.spoolman_source === 'spooler' && !form.spoolman ? t('conn.smFromSpooler', { url: s.located.spoolman_url }) : ''));
@@ -95,8 +104,10 @@ function onEnter(e: KeyboardEvent) { if (e.target instanceof HTMLInputElement &&
   <div class="sv">
     <OuiSettingsPages ref="pages" :sections="sections" :nav-label="t('settings.nav')" :back-label="t('settings.back')" :error-label="t('settings.hasError')">
       <div id="conn-h" class="sv-page">
-        <OuiFormSection :icon="linkIcon" tone="cobalt" :title="t('conn.title')" :description="t('conn.help')">
-          <template v-if="link === 'connected'" #status><OuiStatus state="ok">{{ t('conn.answering') }}</OuiStatus></template>
+        <OuiFormSection :icon="linkIcon" tone="cobalt" :title="t('conn.title')" :description="route">
+          <template v-if="connectedStatus" #status>
+            <OuiStatus :state="stale ? 'stale' : 'ok'">{{ stale ? t('status.lastKnownShort') : t('conn.answering') }}</OuiStatus>
+          </template>
           <OuiEmpty v-if="!config" compact state="loading" :title="t('settings.notLoaded')" />
           <form class="oui-formsection-rows" @submit.prevent="save" @keydown.enter="onEnter">
             <OuiFormRow :label="t('conn.name')" for="c-name" :hint="t('conn.nameHelp')"><InputText id="c-name" v-model="form.name" :invalid="bad('printer_name')" /></OuiFormRow>

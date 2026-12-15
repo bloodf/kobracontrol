@@ -1,15 +1,16 @@
 <script setup lang="ts">
 import { deviceTab } from '../core/host';
-import { computed, ref } from 'vue';
+import { computed, ref, watch } from 'vue';
 import Button from 'primevue/button';
 import { OuiIcon, OuiRequirementList, OuiStatus, type OuiState } from '@orca-plugins/ui-foundation/src/components';
 import { link as linkIcon, shieldCheck } from '@orca-plugins/ui-foundation/src/icons';
 import { s, run, tracker, controlsOff, checkRequirements, loadSpools, openLink, openSettings, pagePlays, requirement } from '../app/store';
 import { config, spoolmanSet } from '../app/settings';
+import { activeId, current } from '../app/printers';
 import * as bridge from '../core/bridge';
 import type { MessageKey } from '../core/messages';
 import type { RequirementId } from '../app/types';
-import { t } from '../core/i18n';
+import { t, tMaybe } from '../core/i18n';
 
 // Settings > Requirements: one list of everything Kobra Control depends on, in one vocabulary (OK, Needs attention,
 // Optional), with one Check again for all of it. Two sources feed a row: what the plugin finds on this computer by
@@ -25,24 +26,42 @@ const error = ref('');
 const allowing = ref('');
 const checking = computed(() => tracker.isBusy('checkup'));
 
-async function checkAll(): Promise<void> {
+// A reconnect can reuse the same address and generation. An offline printer can also recover without a new hello.
+// Retire only the manual pass, including any outstanding reply or permission dialog. Local requirements stay.
+let revision = 0;
+function clearCheck(): void {
+  revision++;
+  results.value = null;
   error.value = '';
+  allowing.value = '';
+}
+// Config can select another printer before its hello. A name edit alone keeps the same target.
+watch([activeId, () => current.value.host, () => current.value.cloud, () => s.epoch, () => s.info?.generation,
+  () => s.status?.transport, () => !!s.offline || s.status?.connected === false], clearCheck, { flush: 'sync' });
+
+async function checkAll(): Promise<void> {
+  if (checking.value) return;
+  clearCheck();
+  const mine = revision;
   checkRequirements();   // first: the plugin notes whether OrcaSlicer runs its printer agent, the pass reads it
   if (spoolmanSet.value && !controlsOff.value) void loadSpools(false);
   const r = await run({ key: 'checkup', label: t('req.check'), cmd: 'checkup', timeoutMs: 90_000, quiet: true });
-  if (r.ok) results.value = Array.isArray(r.result) ? r.result as Check[] : [];
+  if (mine !== revision) return;
+  if (r.ok) results.value = validChecks(r.result) ? r.result : null;
   else if (r.reason === 'error') error.value = r.error ?? '';
 }
 async function allow(c: Check): Promise<void> {
+  const mine = revision;
   allowing.value = c.id;
   try {
     const r = await bridge.request({ type: 'allow_now', what: c.action === 'allow_printer' ? 'printer' : 'spoolman' }, 0);   // OrcaSlicer's dialog
+    if (mine !== revision) return;
     if (r?.allowed) await checkAll();
     else tracker.notify('error', t('check.notAllowed'));
   } catch (e) {
-    tracker.notify('error', t('msg.plugin', { error: String((e as Error)?.message ?? e) }));
+    if (mine === revision) tracker.notify('error', t('msg.plugin', { error: String((e as Error)?.message ?? e) }));
   } finally {
-    allowing.value = '';
+    if (mine === revision) allowing.value = '';
   }
 }
 
@@ -64,7 +83,20 @@ const NEEDS: Record<RequirementId, Need> = {
 // Rows only the pass knows: their names, and the Settings page that fixes each.
 const CHECK_NAME: Record<string, string | MessageKey> = { printer: 'check.name.printer', login: 'check.name.login', cloud: 'Anycubic Cloud' };
 const PAGE: Record<string, string> = { printer: 'conn-h', login: 'cert-h', certificate: 'cert-h', spoolman: 'sm-s-h', cloud: 'cloud-h' };
-const ORDER = ['printer', 'login', 'certificate', 'printer_agents', 'spoolman', 'cloud', 'ffmpeg', 'anycubic_slicer', 'spooler'];
+const CHECK_IDS = ['printer', 'login', 'certificate', 'printer_agents', 'spoolman', 'cloud'];
+const ORDER = [...CHECK_IDS, 'ffmpeg', 'anycubic_slicer', 'spooler'];
+// A missing or duplicate id could hide a failure when the list takes the first match for each row.
+function validChecks(value: unknown): value is Check[] {
+  if (!Array.isArray(value) || !value.length) return false;
+  const remaining = new Set(CHECK_IDS);
+  for (const c of value) {
+    if (!c || !remaining.delete(c.id) || !['pass', 'fail', 'off'].includes(c.state)) return false;
+    if (typeof c.reason !== 'string' || typeof c.detail !== 'string' || (c.state === 'pass' && c.reason)) return false;
+    if (c.action === '') continue;
+    if (c.state !== 'fail' || c.reason !== 'denied' || !['printer', 'spoolman'].includes(c.id) || c.action !== `allow_${c.id}`) return false;
+  }
+  return true;
+}
 const key = (k: string) => k as MessageKey;
 const text = (k: string | MessageKey) => (k.includes('.') ? t(key(k)) : k);   // a product name is the same in every language
 /** Missing, and nothing stops working: ffmpeg only where the page plays the camera itself; the printer agents only add
@@ -89,13 +121,17 @@ const rows = computed<Row[]>(() => [...copyRows.value, ...ORDER.flatMap((id): Ro
     : req.id === 'spoolman' ? smDetail.value : req.details;
   const detail = state !== 'ok' ? '' : id === 'certificate' ? '' : check?.id === 'cloud' ? t('check.cloudPrinters', { n: check.detail }) : found || check?.detail || '';
   const fix = state === 'ok' || state === 'checking' || state === 'unknown' ? '' : id === 'ffmpeg' && s.camReason === 'no_flv' ? t('cam.reason.no_flv')
-    : check && check.state !== 'pass' ? t(key(`check.fix.${check.id}.${check.reason || 'error'}`))
+    : check && check.state !== 'pass' ? tMaybe(`check.fix.${check.id}.${check.reason}`, t(key(`check.fix.${check.id}.error`)))
     : need ? need.how.map(k => t(k)).join(' · ') : '';
   const url = state === 'ok' || state === 'checking' || state === 'unknown' || !need ? undefined : req!.id === 'spooler' ? config.value?.spooler?.url : need.url;
   const why = need ? t(need.why) + (id === 'ffmpeg' ? ' ' + t('req.ffmpeg.scope') : '') : '';
   return [{ id, name: text(need?.name ?? CHECK_NAME[id] ?? id), why, state, detail, fix, url, urlLabel: need?.label, check }];
 })]);
-const attention = computed(() => rows.value.filter(r => r.state === 'attention').length);
+const summary = computed(() => {
+  if (checking.value || s.checking || !results.value?.some(c => c.state !== 'off')) return '';
+  const attention = rows.value.filter(r => r.state === 'attention').length;
+  return attention ? t('check.someFail', { n: attention }) : t('check.allPass');
+});
 </script>
 
 <template>
@@ -103,11 +139,11 @@ const attention = computed(() => rows.value.filter(r => r.state === 'attention')
     <p class="oui-meta">{{ t('req.help') }}</p>
     <p v-if="error" class="oui-meta rq-error" role="alert">{{ t('check.failed', { error }) }}</p>
     <!-- always there, filled when a check is in: a live region added already filled is often not read out -->
-    <p class="rq-sum" role="status" data-test="check-summary">{{ !results || checking ? '' : attention ? t('check.someFail', { n: attention }) : t('check.allPass') }}</p>
+    <p class="rq-sum" role="status" data-test="check-summary">{{ summary }}</p>
     <!-- One list with one Check again under it (OuiRequirementList); the rows are the plugin's own: they carry Allow and
          Open settings, which an OuiRequirement row has no room for. -->
     <OuiRequirementList :check-label="t('req.check')" :checking="checking || s.checking" class="rq-list" aria-live="polite" @check="checkAll">
-      <p v-if="!rows.length" class="oui-meta rq-wait">{{ t('req.checking') }}</p>
+      <p v-if="!rows.length && !error" class="oui-meta rq-wait">{{ checking || s.checking ? t('req.checking') : t('req.state.unknown') }}</p>
       <div v-for="r in rows" :key="r.id" class="rq-row" :data-need="r.id" :data-state="r.state">
         <OuiStatus :state="CHIP[r.state]" variant="plain">{{ t(LABEL[r.state]) }}</OuiStatus>
         <div class="rq-body">

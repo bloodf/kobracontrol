@@ -1504,6 +1504,116 @@ test('the camera starts on only when the saved setting says so', `
 `);
 
 // ------------------------------------------------------------------ requirements
+const CHECKUP = `
+  await ready(VIEW(), 4);
+  await tab('settings');
+  await click(q('.oui-settings-link[data-section="needs-h"]'));
+  const local = {type: 'requirements', checking: false, items: [{id: 'certificate', state: 'ok', details: ''}]};
+  const row = (id, state, reason = '') => ({id, state, reason, detail: '', action: ''});
+  const good = [row('printer', 'pass'), row('cloud', 'off', 'off')];
+  const summary = () => text(byTest('check-summary'));
+  async function start(items = local.items) {
+    const n = cmds('checkup').length;
+    await click(byTest('req-check'));
+    eq(cmds('checkup').length, n + 1, 'one manual check');
+    await post({...local, items});
+    eq(summary(), '', 'no previous summary while waiting');
+    return last('cmd', 'checkup');
+  }
+  async function pass() {
+    await reply(await start(), good);
+    eq(summary(), 'Everything works.', 'a current pass');
+  }
+`;
+test('requirements: health: errors discard the previous pass, but keep local checks and allow recovery', CHECKUP + `
+  await pass();
+  await fail(await start(), 'diagnostic unavailable');
+  assert(text(q('.rq-error')).includes('diagnostic unavailable'), 'inline error');
+  eq(summary(), '', 'no success beside the error');
+  eq(qa('[data-need]').map(r => r.dataset.need), ['certificate'], 'only local rows');
+  await pass();
+  assert(!q('.rq-error'), 'the new result replaces the error');
+`);
+test('requirements: health: a timeout and its late reply cannot restore a pass', CHECKUP + `
+  await pass();
+  const native = window.setTimeout;
+  let expire, pending;
+  window.setTimeout = (fn, ms, ...args) => {
+    if (ms === 90000) { expire = fn; return 0; }
+    return native(fn, ms, ...args);
+  };
+  try { pending = await start([]); } finally { window.setTimeout = native; }
+  expire(); await settle();
+  eq(qa('.oui-toast').filter(t => toastText(t).includes('no answer after 90 s')).length, 1, 'one timeout notice');
+  eq(summary(), '', 'no success after the timeout');
+  eq(text(q('.rq-wait')), 'Not checked', 'no longer checking');
+  await reply(pending, good);
+  eq([summary(), cmds('checkup').length], ['', 2], 'no late result or automatic retry');
+`);
+test('requirements: health: empty, invalid and skipped replies are not a pass', CHECKUP + `
+  for (const bad of [[], {}, [row('printer', 'unknown')], [row('extra', 'pass')], [good[0], null], [good[0], good[0]]]) {
+    await reply(await start([]), bad);
+    eq([summary(), text(q('.rq-wait'))], ['', 'Not checked'], 'unusable reply ' + JSON.stringify(bad));
+  }
+  await reply(await start([]), [row('printer', 'off', 'cloud')]);
+  eq(summary(), '', 'no item checked');
+  assert(text(byTest('check-fix')).includes('local network is not checked'), 'keep the reason');
+`);
+test('requirements: health: reconnecting clears the result and switching invalidates an outstanding check', CHECKUP + `
+  await pass();
+  await post({type: 'selection_changed'});
+  await connect(4);
+  eq(summary(), '', 'same printer and generation, new connection');
+  const pending = await start();
+  await post({type: 'selection_changed'});
+  await reply(last('hello'), {address: 'cloud:42', printer: 'Other Kobra', generation: 5});
+  await post({type: 'status', gen: 5, data: VIEW({transport: 'cloud'})});
+  await reply(pending, good);
+  eq(summary(), '', 'the old printer answered');
+  eq(qa('[data-need]').map(r => r.dataset.need), ['certificate'], 'no details from the previous printer');
+  await reply(await start(), [row('cloud', 'fail', 'signed_out')]);
+  eq(summary(), 'Needs attention: 1', 'new result');
+  assert(byTest('check-fix') && byTest('check-open'), 'the failing item still has guidance and a shortcut');
+`);
+
+test('requirements: health: a permission for a previous selection cannot start another check', CHECKUP + `
+  await reply(await start(), [{...row('printer', 'fail', 'denied'), action: 'allow_printer'}]);
+  await click(byTest('check-allow'));
+  const permission = last('allow_now');
+  await post(CONFIG({settings: {...SETTINGS, active_printer: 'other', host: '192.0.2.12'}}));
+  await reply(permission, {allowed: true});
+  eq(cmds('checkup').length, 1, 'no recheck of the new selection before its hello');
+  eq(summary(), '', 'no previous result');
+  assert(!byTest('check-allow'), 'no action for the other printer');
+`);
+
+test('settings: health: connection describes only the active route and a recent answer', `
+  await connect(); await post(CONFIG()); await tab('settings');
+  const panel = q('#c-host').closest('.oui-formsection');
+  const read = () => [text(q('.oui-formsection-desc', panel)), text(q(':scope > header .oui-status', panel))];
+  eq(read(), ['', ''], 'no first status');
+  await post({type: 'status', data: VIEW({updated_at: 0})});
+  eq(read(), ['', ''], 'no report yet');
+  for (const [data, description] of [
+    [{transport: 'cloud'}, 'Anycubic Cloud'], [{transport: 'cloud', rinkhals_host: '192.0.2.20'}, 'Anycubic Cloud + Rinkhals'],
+    [{transport: 'rinkhals'}, 'Rinkhals'], [{}, 'Kobra Control talks to the printer directly on your network.'],
+  ]) {
+    await post({type: 'status', data: VIEW(data)});
+    eq(read(), [description, 'Answering'], 'active route');
+  }
+  const real = Date.now;
+  try {
+    Date.now = () => real() + 30000;
+    await until(() => text(byTest('target-banner')).includes('out of date'), 'stale status');
+    eq(read(), ['', 'Last known'], 'an old status is not a live answer');
+  } finally { Date.now = real; }
+  await post({type: 'status', data: VIEW({connected: false})});
+  eq(read(), ['', ''], 'disconnected status');
+  await post({type: 'status', data: VIEW()});
+  await post({type: 'offline', error: 'unavailable'});
+  eq(read(), ['', ''], 'offline overrides a connected status');
+`);
+
 test('requirements: no ffmpeg keeps the built-in player; a page without it turns the camera off with one reason', `
   await connect();
   await post(CONFIG({settings: {...SETTINGS, camera_enabled: true}}));
@@ -1995,6 +2105,19 @@ test('stale selection: selection_changed cancels a question, clears data and ask
 `);
 
 // ------------------------------------------------------------------ files
+test('files: compact dock leaves the selected file clear of the top navigation', `
+  await ready(VIEW());
+  await tab('files');
+  await reply(last('cmd', 'files'), {files: Array.from({length: 30}, (_, i) => ({name: 'row-' + i + '.gcode', size: 1000, timestamp: 1700000000 + i}))});
+  const target = fileRow('row-12.gcode');
+  target.scrollIntoView({block: 'start'});
+  await settle();
+  const r = target.getBoundingClientRect(), bar = q('.oui-appbar').getBoundingClientRect();
+  assert(r.top >= -1 && r.bottom <= innerHeight + 1 && r.top >= bar.bottom - 1,
+    'the chosen row must be visible below the app bar: ' + [r.top, r.bottom, bar.bottom]);
+  await tab('settings');
+  eq(getComputedStyle(q('.oui-appbar')).position, 'sticky', 'settings retain the regular navigation');
+`, {size: [320, 320]});
 test('files: target changes discard pending details, previews and old lists', `
   await openDetails(DETAILS());
   await post({type: 'selection_changed'});

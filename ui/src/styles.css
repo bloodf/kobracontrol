@@ -23,6 +23,7 @@
 .kc-msgs .kc-live { gap: 0; }
 .kc-asleep { display: flex; flex-wrap: wrap; align-items: center; gap: var(--oui-s2); }
 .kc-asleep p { margin: 0; }
+@media (max-height: 360px) and (max-width: 420px) { .oui-appbar:has([data-tab="files"][aria-selected="true"]) { position: relative; } }
 
 
 /* First run: one panel, one task. */
