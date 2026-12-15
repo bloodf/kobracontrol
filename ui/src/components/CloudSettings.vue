@@ -257,13 +257,16 @@ async function selectPrinter(p: CloudPrinter): Promise<void> {
 </template>
 
 <style>
+/* Keep long account addresses, printer names and translated actions inside a narrow dock. */
+#cloud-h { overflow-wrap: anywhere; }
+#cloud-h .p-button { max-width: 100%; white-space: normal; }
 .cs-more { padding: var(--oui-s2) var(--oui-s4) var(--oui-s3); }
 .cs-grow { flex: 1 1 12rem; min-width: 0; }
 .cs-row { display: flex; flex-wrap: wrap; gap: var(--oui-s2); align-items: center; }
 .cs-hint { margin-top: var(--oui-s1); }
 .cs-full { flex-basis: 100%; margin: 0; }
 .cs-warn { color: var(--oui-warning); }
-.cs-list { display: grid; margin: 0; padding: 0; list-style: none; border: 1px solid var(--oui-border); border-radius: var(--oui-radius); }
+.cs-list { display: grid; grid-template-columns: minmax(0, 1fr); margin: 0; padding: 0; list-style: none; border: 1px solid var(--oui-border); border-radius: var(--oui-radius); }
 .cs-printer { display: flex; flex-wrap: wrap; align-items: center; gap: var(--oui-s2) var(--oui-s3); padding: var(--oui-s2) var(--oui-s3); min-height: 44px; }
 .cs-printer + .cs-printer { border-top: 1px solid var(--oui-border); }
 </style>

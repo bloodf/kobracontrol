@@ -3385,6 +3385,42 @@ test('anycubic cloud: a late sign-in reconciles the current account without repl
   assert(text(byTest('cloud-email')).includes(live.email) && byTest('cloud-printers'), 'current account and printers');
   eq([cmds('cloud_sign_in').length, cmds('cloud_find').length], [1, 0], 'no automatic retry or import');
 `);
+for (const lang of ['en', 'pt-BR', 'es', 'de', 'zh-CN', 'pl', 'ru']) {
+  test(`anycubic cloud: narrow account and printer controls (${lang})`, CLOUD_JS + `
+    await until(() => last('hello'), 'first activation');
+    await post(CLOUD_ON({printers: [], printer_name: ''}));
+    await fail(last('hello'), 'No printer', {no_target: true, candidates: [], pending: []});
+    await tab('settings');
+    await click(q('.oui-settings-link[data-section="conn-h"]'));
+    await until(() => last('cmd', 'cloud_state'), 'account');
+    const off = {...accountState('out', ''), can_import: true};
+    await reply(last('cmd', 'cloud_state'), off);
+    await click(q('[data-test="cloud-other"] summary'));
+    const outside = [];
+    function check(el) {
+      const r = el.getBoundingClientRect();
+      assert(r.width > 0, 'control visible ' + el.dataset.test);
+      if (r.left < -1 || r.right > innerWidth + 1 || el.scrollWidth > el.clientWidth + 2)
+        outside.push(el.dataset.test || el.tagName);
+    }
+    await document.fonts.ready;
+    await settle();
+    for (const id of ['cloud-browser', 'cloud-token', 'cloud-find']) check(byTest(id));
+    await click(byTest('cloud-browser'));
+    await reply(last('cmd', 'cloud_open_sign_in'), {opened: false, url: off.login_url});
+    await type(byTest('cloud-token'), 'https://login/?code=Example');
+    await click(byTest('cloud-token-sign-in'));
+    const state = accountState('live', 'a.very.long.test.email.with.narrow.wrapping@example.invalid');
+    await reply(last('cmd', 'cloud_sign_in'), {email: state.email});
+    await reply(last('cmd', 'cloud_state'), state);
+    await accountRows(state, [{...CLOUD_PRINTERS[0], name: 'Kobra-' + 'Z'.repeat(55), printing: true}, CLOUD_PRINTERS[1]]);
+    await settle();
+    for (const id of ['cloud-email', 'cloud-sign-out', 'cloud-refresh', 'cloud-printers', 'cloud-add']) check(byTest(id));
+    for (const printer of qa('.cs-printer')) check(printer);
+    eq(outside, [], 'account and printer actions fit without scrolling sideways');
+    eq(cmds('cloud_find').length, 0, 'expanding help never imports');
+  `, {lang, size: [280, 800]});
+}
 test('anycubic cloud: off by default; turning it on and saving shows the sign-in', CLOUD_JS + `
   await ready(VIEW());
   await tab('settings');
