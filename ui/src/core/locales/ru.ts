@@ -920,7 +920,7 @@ export const ru: Record<RussianKey, string> = {
   'files.selected_many': 'Выбрано {n}',
   'files.selected_other': 'Выбрано {n}',
   'common.clear': 'Очистить',
-  'files.deleteText': 'Удаление с принтера нельзя отменить.',
+  'files.deleteText': 'Удаление этих элементов из «{storage}» нельзя отменить.',
   'files.noneSelected': 'Файл не выбран',
   'ok.deleteMany': 'Удалено файлов: {n}.',
 

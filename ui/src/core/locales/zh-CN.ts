@@ -875,7 +875,7 @@ export const zhCN: Record<MessageKey, string> = {
   'files.selected_one': "已选 1 项",
   'files.selected_other': "已选 {n} 项",
   'common.clear': "清除",
-  'files.deleteText': "从打印机删除后无法撤销。",
+  'files.deleteText': '从“{storage}”删除这些项目后将无法撤销。',
   'files.noneSelected': "未选择文件",
   'ok.deleteMany': "已删除 {n} 个文件。",
 

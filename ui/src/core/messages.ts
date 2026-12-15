@@ -905,7 +905,7 @@ export const en = {
   'files.selected_one': '1 selected',
   'files.selected_other': '{n} selected',
   'common.clear': 'Clear',
-  'files.deleteText': 'Deleting from the printer can’t be undone.',
+  'files.deleteText': 'Deleting these items from “{storage}” can’t be undone.',
   'files.noneSelected': 'No file selected',
   'ok.deleteMany': '{n} files deleted.',
 
@@ -1933,7 +1933,7 @@ export const ptBR: Record<MessageKey, string> = {
   'files.selected_one': '1 selecionado',
   'files.selected_other': '{n} selecionados',
   'common.clear': 'Limpar',
-  'files.deleteText': 'A exclusão da impressora não pode ser desfeita.',
+  'files.deleteText': 'Não é possível desfazer a exclusão destes itens em “{storage}”.',
   'files.noneSelected': 'Nenhum arquivo selecionado',
   'ok.deleteMany': '{n} arquivos excluídos.',
 

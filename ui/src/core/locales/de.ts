@@ -875,7 +875,7 @@ export const de: Record<MessageKey, string> = {
   'files.selected_one': "1 ausgewählt",
   'files.selected_other': "{n} ausgewählt",
   'common.clear': "Auswahl aufheben",
-  'files.deleteText': "Das Löschen vom Drucker lässt sich nicht rückgängig machen.",
+  'files.deleteText': 'Das Löschen dieser Einträge aus „{storage}“ lässt sich nicht rückgängig machen.',
   'files.noneSelected': "Keine Datei ausgewählt",
   'ok.deleteMany': "{n} Dateien gelöscht.",
 

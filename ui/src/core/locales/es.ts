@@ -903,7 +903,7 @@ export const es: Record<MessageKey, string> = {
   'files.selected_one': "1 seleccionado",
   'files.selected_other': "{n} seleccionados",
   'common.clear': "Limpiar",
-  'files.deleteText': "Borrar de la impresora no se puede deshacer.",
+  'files.deleteText': 'No se puede deshacer la eliminación de estos elementos de «{storage}».',
   'files.noneSelected': "Ningún archivo seleccionado",
   'ok.deleteMany': "{n} archivos borrados.",
 

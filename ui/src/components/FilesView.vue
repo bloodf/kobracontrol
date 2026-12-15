@@ -347,12 +347,13 @@ const cloudListPending = computed(() => {
 const total = computed(() => (place.value === 'videos' ? videos.value.length : local.value.length));
 const labels = computed<OuiFileBrowserLabels>(() => {
   const vid = place.value === 'videos';
+  const storage = t(cloudFiles.value ? 'cloud.title' : place.value === 'usb' ? 'files.usb' : 'files.printer');
   return {
     folders: t('files.places'), files: vid ? t('videos.title') : t('files.title'), name: t('files.col.name'), size: t('files.col.size'),
     modified: vid ? t('videos.col.recorded') : t('files.col.modified'), selectAll: t('files.selectAll'), select: name => t('files.select', { name }),
     items: n => (needle.value ? t('files.count', { shown: n, total: total.value }) : tn(vid ? 'videos.count' : 'files.items', n)), selected: n => tn('files.selected', n),
     clear: t('common.clear'), moveTo: '', remove: t('files.delete'),
-    removeTitle: n => tn(vid ? 'videos.deleteTitle' : 'files.deleteTitle', n), removeText: t('files.deleteText'), andMore: n => t('files.andMore', { n }), cancel: t('common.cancel'),
+    removeTitle: n => tn(vid ? 'videos.deleteTitle' : 'files.deleteTitle', n), removeText: t('files.deleteText', { storage }), andMore: n => t('files.andMore', { n }), cancel: t('common.cancel'),
     empty: needle.value ? t('files.noMatch', { q: query.value.trim() }) : vid ? t('videos.empty') : t(onCloud.value && place.value === 'local' ? 'files.cloud.empty' : 'files.empty'),
     emptyText: needle.value || onCloud.value ? undefined : vid ? t('videos.emptyHint') : t('files.emptyHint'),
     loading: vid ? t('videos.loading') : t('files.loading'), loadFailed: vid ? t('videos.loadFailed') : t('files.loadFailed'), retry: t('common.retry'),

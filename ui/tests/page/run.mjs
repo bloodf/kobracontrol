@@ -2197,17 +2197,31 @@ test('files: replacing one cloud file withdraws the whole delete question and bi
   await click(btn('Delete', filesBar())); await answer('confirm');
   eq(last('cmd', 'file_delete').args, {names: [a], cloud_refs: {[a]: 'keep-a'}}, 'single file also bound');
 `);
+test('files: Portuguese delete warning identifies the items and account storage', `
+  await ready(VIEW({transport: 'cloud'})); await tab('files');
+  const name = 'plate.gcode';
+  await reply(last('cmd', 'files'), {files: [{name, size: 20, timestamp: 30, cloud_ref: 'account-file'}]});
+  await check(name); await click(btn('Excluir', filesBar())); await until(dialogOpen);
+  const question = dialogText();
+  assert(question.includes(name) && question.includes('Anycubic Cloud') && question.includes('itens'), 'names the file and storage');
+  await answer('cancel');
+  eq(cmds('file_delete'), [], 'cancel keeps the file');
+`, { lang: 'pt-BR' });
+
 test('files: a cloud delete cannot follow an equal name to another storage', `
   await ready(VIEW({transport: 'cloud'})); await tab('files');
   const name = 'plate.gcode', row = {name, size: 20, timestamp: 30};
   await reply(last('cmd', 'files'), {files: [{...row, cloud_ref: 'account-file'}]});
   await check(name); await click(btn('Delete', filesBar()));
   assert(dialogOpen(), 'asked about the cloud file');
+  assert(dialogText().includes('Anycubic Cloud'), 'confirmation identifies account storage');
   await click(q('[data-list="usb"]'));
   await reply(last('cmd', 'files'), {files: [row]});
   await until(() => !dialogOpen(), 'storage changed');
   eq(cmds('file_delete'), [], 'nothing sent to either storage');
-  await check(name); await click(btn('Delete', filesBar())); await answer('confirm');
+  await check(name); await click(btn('Delete', filesBar()));
+  assert(dialogText().includes('USB stick') && !dialogText().includes('Anycubic Cloud'), 'USB is a different destination');
+  await answer('confirm');
   eq(last('cmd', 'file_delete').args, {names: [name], place: 'usb'}, 'USB still deletes by name alone');
 `);
 test('files: a cloud delete never silently drops hidden or unverified files', `

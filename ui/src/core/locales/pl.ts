@@ -920,7 +920,7 @@ export const pl: Record<PolishKey, string> = {
   'files.selected_many': 'Zaznaczono {n}',
   'files.selected_other': 'Zaznaczono {n}',
   'common.clear': 'Wyczyść',
-  'files.deleteText': 'Usunięcia z drukarki nie da się cofnąć.',
+  'files.deleteText': 'Usunięcia tych elementów z lokalizacji „{storage}” nie można cofnąć.',
   'files.noneSelected': 'Nie wybrano pliku',
   'ok.deleteMany': 'Usunięto pliki: {n}.',
 
