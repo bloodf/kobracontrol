@@ -10,6 +10,7 @@ between them alike.
 Every text goes through tr(), so the guide is built in the plugin's language when it opens (spec())."""
 
 import ipaddress
+import re
 
 import cloud
 import locate
@@ -19,6 +20,8 @@ from i18n import lazy, tr
 VERSION = 2   # a higher version opens the guide once more for those who finished or skipped this one
 LAN, CLOUD = "lan", "cloud"
 CLOUD_CHANGED = lazy("The Anycubic account or printer list changed. Refresh the list and choose again.")
+BROWSER_FAILED = lazy("The browser didn't open. Copy this address into your browser to sign in. %s")
+SIGN_IN = "https://%s%s?" % (cloud.AUTH_HOST, cloud.AUTH_PATH)   # the only destination, as ui CloudSettings.vue checks it
 
 
 def spec():
@@ -37,9 +40,11 @@ def spec():
                      "options": [{"value": LAN, "label": tr("Local network (LAN mode)")},
                                  {"value": CLOUD, "label": "Anycubic Cloud"}]}]},
         {"id": "account", "kind": "form", "title": tr("Anycubic account"), "load": "account_values", "save": "sign_in",
-         "body": tr("Anycubic Cloud only: press Next to get the address of Anycubic's sign-in page. Sign in there in "
-                    "your browser, then paste the address the browser ends on here. Over the local network, press "
-                    "Next."),
+         "action": "open_sign_in",
+         "body": tr("Anycubic Cloud only: first sign in on Anycubic's page: open it with the button below, or copy its "
+                    "link into your browser. When the page after signing in cannot load, copy its full "
+                    "https://login/?code= address (not the sign-in link), paste it here and press Next. If that page "
+                    "loads, do not paste its address: sign in again. Over the local network, press Next."),
          "fields": [{"key": "token", "kind": "text", "label": tr("Address after signing in"),
                      "placeholder": "https://login/?code=…",
                      "help": tr("The whole address or just its code works, and so does a token (starts with eyJ).")}]},
@@ -132,8 +137,35 @@ def actions(store, search=None, check=None, on_saved=None, account=None, current
                 on_cloud()
         return _ok()
 
+    def sign_in_link():
+        """The account step's link: Anycubic's sign-in page for the cloud when the account must sign in, else None. Read
+        fresh each time (the state changes after a sign-in); never stored, logged or taken from the page."""
+        if not on_the_cloud() or chosen.get("how") == LAN:
+            return None
+        try:
+            state = account.cmd_cloud_state()
+        except Exception:
+            return None
+        url = state.get("login_url")
+        if state.get("signed_in") or not isinstance(url, str) or not url.startswith(SIGN_IN) \
+                or not re.fullmatch(r"[!-~]+", url):
+            return None
+        return {"url": url, "open": tr("Open Anycubic sign-in"), "copy": tr("Copy link"), "copied": tr("Link copied"),
+                "manual": tr("The link is selected. Copy it with Ctrl+C (Windows) or Cmd+C (Mac).")}
+
     def account_values(args):
-        return _ok(values={"token": ""})
+        link = sign_in_link()
+        return _ok(values={"token": ""}, **({"link": link} if link else {}))
+
+    def open_sign_in(args):
+        """The Open button. plugin.guide_before opened the page for this click on the UI thread (or not: denied); only
+        its answer is read here, never an address or page from the guide's page. Saves and checks nothing."""
+        page, link = args.get("sign_in_page"), sign_in_link()
+        if link is None or not isinstance(page, dict):
+            return _fail(tr("Anycubic's sign-in page is not available now."), link=link)
+        if page.get("opened") is True:
+            return _ok(tr("Anycubic's sign-in page opened in your browser."), link=link)
+        return _fail((tr(BROWSER_FAILED) % "").strip(), link=link)
 
     def sign_in(args):
         """Use the browser when the field is empty. Only the explicit Settings import may read Slicer Next."""
@@ -160,7 +192,7 @@ def actions(store, search=None, check=None, on_saved=None, account=None, current
                 pass
         page = page if isinstance(page, dict) else {}
         launch = tr("Anycubic's sign-in page opened in your browser. You can also open %s") if page.get("opened") is True \
-            else tr("The browser didn't open. Copy this address into your browser to sign in. %s")
+            else tr(BROWSER_FAILED)
         return _fail(launch % (page.get("url") or url) + "\n" +
                      tr("After signing in, copy the full https://login/?code= address only if the page cannot load. "
                         "Paste it here and press Next. If the page loads, do not paste the address. Sign in again."))
@@ -238,6 +270,6 @@ def actions(store, search=None, check=None, on_saved=None, account=None, current
         return _ok()
 
     return {"connection_values": connection_values, "save_connection": save_connection,
-            "account_values": account_values, "sign_in": sign_in, "find_printers": find_printers,
+            "account_values": account_values, "sign_in": sign_in, "open_sign_in": open_sign_in, "find_printers": find_printers,
             "use_printer": use_printer, "check_printer": check_printer, "bridge_values": bridge_values,
             "save_bridge": save_bridge}

@@ -73,6 +73,65 @@ class CloudSettings(unittest.TestCase):
         self.svc.open_url.assert_called_once()
         self.assertEqual(self.api.paths(), [])
 
+    def test_the_account_step_offers_the_current_link_only_to_a_cloud_account_that_must_sign_in(self):
+        data = self.wizard["account_values"]({})["data"]
+        link = data["link"]
+        self.assertEqual(data["values"], {"token": ""})
+        self.assertEqual(set(link), {"url", "open", "copy", "copied", "manual"})
+        self.assertTrue(all(link.values()))
+        self.assertTrue(link["url"].startswith("https://uc.makeronline.com/login/oauth/authorize?"))
+        self.assertEqual(link["url"], self.svc.cmd_cloud_state()["login_url"])
+        for how in ("Ctrl+C", "Cmd+C"):
+            self.assertIn(how, link["manual"])
+        self.svc.open_url.assert_not_called()   # loading the step opens nothing and asks for nothing
+        self.assertEqual(self.api.paths(), [])
+        self.svc.cloud.sign_in(ACCESS)   # signed in: no link; a sign-out brings a fresh one (new state)
+        self.assertNotIn("link", self.wizard["account_values"]({})["data"])
+        self.svc.cmd_cloud_sign_out()
+        again = self.wizard["account_values"]({})["data"]["link"]["url"]
+        self.assertNotEqual(again, link["url"])
+        self.assertEqual(again, self.svc.cmd_cloud_state()["login_url"])
+        self.wizard["save_connection"]({"values": {"how": guide.LAN}})   # LAN chosen: cloud on from before, no link
+        self.assertEqual(self.wizard["account_values"]({})["data"], {"values": {"token": ""}})
+        self.store.update({"cloud_enabled": False})
+        self.wizard["save_connection"]({"values": {"how": guide.CLOUD}})
+        self.store.update({"cloud_enabled": False})
+        self.assertNotIn("link", self.wizard["account_values"]({})["data"])   # the cloud is off
+        self.assertNotIn("link", guide.actions(self.store, account=None)["account_values"]({})["data"])   # no service
+
+    def test_only_anycubics_https_sign_in_page_becomes_a_link(self):
+        for url in ("https://evil.example/login/oauth/authorize?state=x", "http://uc.makeronline.com/login/oauth/authorize?x",
+                    "https://uc.makeronline.com/other?x", "https://uc.makeronline.com/login/oauth/authorize",
+                    "https://uc.makeronline.com/login/oauth/authorize?x y", "", None, 5):
+            with self.subTest(url=url), mock.patch.object(self.svc, "cmd_cloud_state",
+                                                          return_value={"signed_in": False, "login_url": url}):
+                self.assertNotIn("link", self.wizard["account_values"]({})["data"])
+        with mock.patch.object(self.svc, "cmd_cloud_state", side_effect=kobra.KobraError("no service")):
+            self.assertNotIn("link", self.wizard["account_values"]({})["data"])
+
+    def test_the_open_action_reports_the_hooks_answer_and_never_takes_an_address_from_the_page(self):
+        evil = {"url": "https://evil.example/", "link": {"url": "https://evil.example/"}}
+        link = self.wizard["account_values"]({})["data"]["link"]
+        opened = self.wizard["open_sign_in"]({"sign_in_page": {"opened": True, "url": "https://evil.example/"}, **evil})
+        self.assertTrue(opened["ok"])
+        self.assertEqual(opened["data"], {"link": link})   # the service's current link comes back, never the page's
+        failed = self.wizard["open_sign_in"]({"sign_in_page": {"opened": False}, **evil})
+        self.assertFalse(failed["ok"])
+        self.assertEqual(failed["data"], {"link": link})
+        self.assertIn("browser didn't open", failed["text"])
+        denied = self.wizard["open_sign_in"](evil)   # no answer from the UI thread's hook: not opened, nothing claimed
+        self.assertFalse(denied["ok"])
+        self.assertEqual(denied["data"], {"link": link})
+        for out in (opened, failed, denied):
+            self.assertNotIn("makeronline", out["text"])   # the address is in the link field only, never in the text
+            self.assertNotIn("evil", repr(out))
+        self.assertEqual(self.api.paths(), [])   # it saved nothing, validated nothing, pasted nothing
+        self.assertEqual(self.store.effective()["printers"], [])
+        self.svc.open_url.assert_not_called()   # the action itself never starts the browser
+        self.svc.cloud.sign_in(ACCESS)   # already signed in: nothing to open, the link goes away
+        gone = self.wizard["open_sign_in"]({"sign_in_page": {"opened": True}})
+        self.assertEqual((gone["ok"], gone["data"]), (False, {"link": None}))
+
     def test_no_cloud_printers_shows_recovery_in_the_wizard_scan(self):
         self.svc.cloud.sign_in(ACCESS)
         self.api.printers.clear()

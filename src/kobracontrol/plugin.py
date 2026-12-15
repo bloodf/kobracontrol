@@ -1976,8 +1976,21 @@ def guide_before():
         except Exception as e:   # the action still offers the address to open by hand
             args["sign_in_page"] = {"opened": False}
             log("guide: Anycubic's sign-in page not opened (%s)" % e)
-    return {"use_printer": lambda args: ask(guide.chosen_host(args)),
-            "check_printer": lambda args: ask(_guide_host()), "save_connection": cloud_on, "sign_in": sign_in_page}
+    def open_page(args):   # the Open button: one browser start per click, only from here, never an address from the page
+        args.pop("sign_in_page", None)
+        if not get_store().effective()["cloud_enabled"] or chosen.get("how") == guide.LAN:
+            return
+        try:
+            svc = service()
+            state = svc.cmd_cloud_state()
+            url = state.get("login_url")
+            if not state["signed_in"] and isinstance(url, str) and url.startswith(guide.SIGN_IN):
+                args["sign_in_page"] = {"opened": svc.cmd_cloud_open_sign_in().get("opened") is True}
+        except Exception as e:   # the action says so and keeps the link to copy; the address is never logged
+            args["sign_in_page"] = {"opened": False}
+            log("guide: Anycubic's sign-in page not opened (%s)" % e.__class__.__name__)
+    return {"use_printer": lambda args: ask(guide.chosen_host(args)), "check_printer": lambda args: ask(_guide_host()),
+            "save_connection": cloud_on, "sign_in": sign_in_page, "open_sign_in": open_page}
 
 
 def make_guide():

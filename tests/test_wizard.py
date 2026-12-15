@@ -295,6 +295,59 @@ class Guide(Base):
         self.assertNotIn("sign_in_page", args)
         svc.cmd_cloud_open_sign_in.assert_not_called()
 
+    def test_the_open_button_starts_the_browser_once_per_click_and_only_when_allowed(self):
+        """The Open button's hook (UI thread): revalidates choice and state, takes nothing from the page's arguments,
+        and never logs the address."""
+        self.register()
+        plugin.get_store().update({"cloud_enabled": True})
+        good = "https://uc.makeronline.com/login/oauth/authorize?state=fresh"
+        svc = mock.Mock()
+        svc.cmd_cloud_state.return_value = {"signed_in": False, "login_url": good}
+        svc.cmd_cloud_open_sign_in.return_value = {"opened": True, "url": good}
+        spoof = {"sign_in_page": {"opened": True, "url": "https://evil.example/"}, "url": "https://evil.example/"}
+        with mock.patch.object(plugin, "service", return_value=svc), mock.patch.object(plugin, "log") as log:
+            before = plugin.make_guide().before
+            args = dict(spoof)
+            before["open_sign_in"](args)
+            self.assertEqual(args["sign_in_page"], {"opened": True})   # the hook's answer, not the page's
+            self.assertEqual(svc.cmd_cloud_open_sign_in.call_count, 1)
+            svc.cmd_cloud_open_sign_in.return_value = {"opened": False, "url": good}
+            args = {}
+            before["open_sign_in"](args)
+            self.assertEqual(args["sign_in_page"], {"opened": False})
+            svc.cmd_cloud_open_sign_in.side_effect = OSError(good)
+            args = {}
+            before["open_sign_in"](args)
+            self.assertEqual(args["sign_in_page"], {"opened": False})
+            svc.cmd_cloud_open_sign_in.side_effect = None
+            opened = svc.cmd_cloud_open_sign_in.call_count
+            for state in ({"signed_in": True, "login_url": good},   # nothing to sign in to
+                          {"signed_in": False, "login_url": "https://evil.example/login/oauth/authorize?x"},
+                          {"signed_in": False, "login_url": "http://uc.makeronline.com/login/oauth/authorize?x"},
+                          {"signed_in": False, "login_url": ""}):
+                svc.cmd_cloud_state.return_value = state
+                args = dict(spoof)
+                before["open_sign_in"](args)
+                self.assertNotIn("sign_in_page", args)
+            svc.cmd_cloud_state.return_value = {"signed_in": False, "login_url": good}
+            plugin.get_store().update({"cloud_enabled": False})   # the cloud was turned off meanwhile
+            before["open_sign_in"](dict(spoof))
+            plugin.get_store().update({"cloud_enabled": True})
+            before["save_connection"]({"values": {"how": "lan"}})   # LAN chosen
+            args = dict(spoof)
+            before["open_sign_in"](args)
+            self.assertNotIn("sign_in_page", args)
+            self.assertEqual(svc.cmd_cloud_open_sign_in.call_count, opened)
+        self.assertNotIn("makeronline", repr(log.call_args_list))
+
+    def test_the_account_step_is_a_form_with_the_open_button_in_every_language(self):
+        for lang in i18n.LANGUAGES:
+            i18n.set_language(lang)
+            step = next(s for s in wizard.validate(plugin.guide_spec(), plugin.guide_actions())["steps"] if s["id"] == "account")
+            self.assertEqual((step["kind"], step["load"], step["save"], step["action"]),
+                             ("form", "account_values", "sign_in", "open_sign_in"), lang)
+            self.assertIn("https://login/?code=", step["body"], lang)   # the return address, not the link out
+
     def test_nothing_found_says_so(self):
         self.register()
         with mock.patch.object(plugin.locate, "search", return_value=[]):
