@@ -39,6 +39,7 @@ import json
 import os
 import re
 import secrets
+import stat
 import threading
 import time
 import urllib.parse
@@ -97,13 +98,37 @@ def peer_file(root, plugin, name=PRESENCE_FILE):
     return os.path.join(root, plugin, name) if root else ""
 
 
+def _identified_print(record):
+    return isinstance(record, dict) and isinstance(record.get("id"), str) and bool(record["id"])
+
+
+def _unique_object(pairs):
+    obj = dict(pairs)
+    if len(obj) != len(pairs):
+        raise ValueError("duplicate JSON key")
+    return obj
+
+
+def _finite_float(text):
+    value = float(text)
+    if _num(value) is None:
+        raise ValueError("non-finite JSON number")
+    return value
+
+
 def read_json(path):
     """(object, problem): the parsed JSON object, or None and why ("missing", "unreadable", "not an object")."""
     if not path:
         return None, "missing"
     try:
+        history = os.path.basename(path) == PRINTS_FILE
+        if history and not stat.S_ISREG(os.lstat(path).st_mode):
+            return None, "unreadable"
         with open(path, encoding="utf-8") as f:
-            data = json.load(f)
+            if history:   # this document is written back: don't silently discard a key or write Infinity
+                data = json.load(f, object_pairs_hook=_unique_object, parse_float=_finite_float, parse_constant=_finite_float)
+            else:
+                data = json.load(f)
     except FileNotFoundError:
         return None, "missing"
     except (OSError, ValueError):
@@ -430,16 +455,23 @@ class SpoolerLink:
         in its print history. Spooler never books these: Kobra Control did. A print already listed (same id) is
         left as it is. Never raises."""
         path = peer_file(self.root, SELF, PRINTS_FILE)
-        record = {**record, "spoolman": normalize_origin(record.get("spoolman"))}
         try:
+            if not _identified_print(record):
+                raise ValueError("missing print id")
+            record = {**record, "spoolman": normalize_origin(record.get("spoolman"))}
             with self._prints_lock, filelock.locked(path):   # another OrcaSlicer window may add one at the same time
-                doc, _ = read_json(path)
-                prints = doc.get("prints") if isinstance((doc or {}).get("prints"), list) else []
-                if any(isinstance(p, dict) and p.get("id") == record["id"] for p in prints):
+                doc, problem = read_json(path)
+                if problem == "missing" and not os.path.lexists(path):
+                    doc = {"schema": PRINTS_SCHEMA, "version": PRINTS_VERSION, "prints": []}
+                elif (problem or doc.get("schema") != PRINTS_SCHEMA or type(doc.get("version")) is not int
+                      or doc["version"] != PRINTS_VERSION or not isinstance(doc.get("prints"), list)
+                      or not all(_identified_print(p) for p in doc["prints"])):
+                    raise ValueError(problem or "incompatible print history")
+                prints = doc["prints"]
+                if any(p["id"] == record["id"] for p in prints):
                     return
-                write_json(path, {"schema": PRINTS_SCHEMA, "version": PRINTS_VERSION,
-                                  "prints": (prints + [record])[-PRINTS_MAX:]})
-        except OSError as e:   # filelock.Busy too: another window held the file; never written unlocked
+                write_json(path, {**doc, "prints": (prints + [record])[-PRINTS_MAX:]})
+        except (OSError, ValueError, RecursionError) as e:   # includes filelock.Busy; never write unlocked
             self.presence.log("kobracontrol: can't write %s (%s); Spooler's history won't show this print" % (path, e))
 
     def spooler(self):
