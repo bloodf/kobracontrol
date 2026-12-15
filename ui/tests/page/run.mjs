@@ -1349,6 +1349,61 @@ test('filament use: a failed booking lists its identity and reason; marking it c
   assert(!byTest('usage-card')?.checkVisibility(), 'nothing left to show once checked: no empty card');
 `);
 
+test('filament use: Review shows 20 of 21 and checking one brings the older use into the list', `
+  await ready(VIEW());
+  await until(() => last('cmd', 'usage'));
+  const uses = Array.from({length: 21}, (_, i) => ({...ENTRY, id: 'u' + i, file: 'part-' + i + '.gcode'}));
+  const ids = () => qa('#usage-list [data-ack]').map(b => b.dataset.ack);
+  const banner = () => text(byTest('usage-banner'));
+  await reply(last('cmd', 'usage'), USAGE({unconfirmed: uses.slice(0, 20), unconfirmed_total: 21}));
+  assert(banner().includes('21 filament uses are not confirmed in Spoolman') && banner().includes('20 more'), 'includes the older use: ' + banner());
+  assert(!q('#usage-list'), 'Review starts closed');
+  const review = byTest('usage-review');
+  review.focus(); await press('Enter');
+  assert(document.activeElement === review && review.getAttribute('aria-expanded') === 'true', 'Review keeps focus');
+  eq(text(q('#usage-list .oui-chip')), '20/21 unconfirmed uses', 'visible and total');
+  eq(ids(), uses.slice(0, 20).map(e => e.id), 'only the entries supplied');
+  await click(q('[data-ack="u3"]'));
+  assert(dialogText().includes('part-3.gcode'), 'asks about the chosen print');
+  eq(cmds('usage_ack'), [], 'waits for confirmation');
+  await yes();
+  eq(cmds('usage_ack').map(m => m.args), [{id: 'u3'}], 'only the chosen print');
+  const left = uses.filter(e => e.id !== 'u3');
+  await reply(last('cmd', 'usage_ack'), USAGE({unconfirmed: left, unconfirmed_total: 20,
+    acknowledged: [{...uses[3], acknowledged_at: 1794300000}], acknowledged_total: 1}));
+  eq(ids(), left.map(e => e.id), 'Review stays open and now includes u20');
+  eq(text(q('#usage-list .oui-chip')), '20 unconfirmed uses', 'all are visible');
+  assert(banner().includes('20 filament uses are not confirmed') && banner().includes('19 more'), 'updated summary: ' + banner());
+  eq(cmds('usage_ack').length, 1, 'no automatic check');
+  eq(cmds('usage_retry'), [], 'no automatic retry');
+`);
+
+test('filament use: another print brings the banner back even when the list stays at 20', `
+  await ready(VIEW());
+  await until(() => last('cmd', 'usage'));
+  const rows = Array.from({length: 20}, (_, i) => ({...ENTRY, id: 'u' + i}));
+  await reply(last('cmd', 'usage'), USAGE({unconfirmed: rows}));
+  assert(text(byTest('usage-banner')).includes('19 more'), 'old reply without a total counts the visible uses');
+  await click(q('.oui-banner-close', byTest('usage-banner')));
+  assert(!byTest('usage-banner'), 'closed');
+  const n = cmds('usage').length;
+  await until(() => cmds('usage').length > n, 'the next usage poll', 15000);
+  await reply(last('cmd', 'usage'), USAGE({unconfirmed: [{...ENTRY, id: 'new', file: 'new.gcode'}, ...rows.slice(0, 19)], unconfirmed_total: 21}));
+  const banner = text(byTest('usage-banner'));
+  assert(banner.includes('21 filament uses') && banner.includes('new.gcode'), 'the new print is announced: ' + banner);
+  assert(!q('#usage-list'), 'Review still opens by hand');
+`);
+
+test('filament use: a stale total never counts fewer uses than are visible', `
+  await ready(VIEW());
+  await until(() => last('cmd', 'usage'));
+  await reply(last('cmd', 'usage'), USAGE({unconfirmed: [ENTRY, {...ENTRY, id: 'def'}], unconfirmed_total: 1}));
+  const banner = text(byTest('usage-banner'));
+  assert(banner.includes('2 filament uses') && banner.includes('1 more'), 'both are counted: ' + banner);
+  await click(byTest('usage-review'));
+  eq(text(q('#usage-list .oui-chip')), '2 unconfirmed uses', 'no misleading fraction');
+`);
+
 test('filament use: Try again only where the plugin offers it; it books through the plugin and says what happened', `
   await ready(VIEW());
   await until(() => last('cmd', 'usage'));

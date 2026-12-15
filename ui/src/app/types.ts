@@ -104,7 +104,7 @@ export interface UsageEntry { id: string; at: number | null; spool: number | nul
   job?: string; printer: string; printer_name?: string; spoolman?: string; acknowledged_at?: number;
   /** Try again is offered (usage.retryable); after it: found already in Spoolman, or booked then. */ retry?: boolean; found?: boolean; retried_at?: number;
   /** The send got no answer (a timeout): never sent again, only checked by hand (usage.no_answer). */ no_answer?: boolean }
-export interface UsageView { pending: UsagePending[]; unconfirmed: UsageEntry[]; acknowledged: UsageEntry[]; acknowledged_total: number;
+export interface UsageView { pending: UsagePending[]; unconfirmed: UsageEntry[]; unconfirmed_total?: number; acknowledged: UsageEntry[]; acknowledged_total: number;
   save_error: string; restore_notice: string }
 /** A slot's OrcaSlicer preset as the Device tab reports it (preset_matches): reasons are filmatch [code, value]. */
 export interface PresetMatch { slot: number; name: string; source: 'linked' | 'remembered' | 'spooler' | 'generic' | 'none'; score: number | null;

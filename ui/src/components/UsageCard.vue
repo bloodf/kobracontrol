@@ -17,6 +17,9 @@ import type { UsageEntry } from '../app/types';
 // for the entries it names: a new unconfirmed print brings it back.
 const u = computed(() => s.usage);
 const failed = computed(() => u.value?.unconfirmed ?? []);
+// The list can be capped. Older plugins omit the total.
+const total = computed(() => Math.max(failed.value.length, u.value?.unconfirmed_total ?? 0));
+const countText = computed(() => failed.value.length < total.value ? `${failed.value.length}/${total.value}` : total.value);
 const show = computed(() => !!(failed.value.length || u.value?.save_error || u.value?.restore_notice || s.usageError));
 const fileName = (file: string | undefined) => (file ? file.split('/').pop() : '') || t('common.unknown');
 const when = (e: UsageEntry) => (e.at ? fmt.dateTime(e.at) : t('usage.unknownTime'));
@@ -37,7 +40,7 @@ const first = computed(() => {
   const e = failed.value[0];
   if (!e) return '';
   return [printers.value.length > 1 ? e.printer_name : '', fileName(e.file), `${fmt.number(e.grams ?? 0, 1)} g`, spoolName(e), e.error,
-    failed.value.length > 1 ? t('usage.more', { n: failed.value.length - 1 }) : ''].filter(Boolean).join(' · ');
+    total.value > 1 ? t('usage.more', { n: total.value - 1 }) : ''].filter(Boolean).join(' · ');
 });
 
 // Try again (usage.cmd_usage_retry): the plugin checks Spoolman first, so a use that did land is never booked twice.
@@ -72,7 +75,7 @@ async function ack(e: UsageEntry) {
       <KcAlert :show="!!u?.restore_notice" tone="warn" :title="t('usage.notice', { text: u?.restore_notice })" :dismiss-key="`usage-restore:${u?.restore_notice}`" />
     </div>
 
-    <KcAlert :show="failed.length > 0" tone="warn" :title="tn('usage.banner', failed.length)" data-test="usage-banner"
+    <KcAlert :show="failed.length > 0" tone="warn" :title="tn('usage.banner', total)" data-test="usage-banner"
              :dismiss-key="`unconfirmed:${failed.map(e => e.id).join(',')}`">
       {{ first }}
       <template #actions>
@@ -83,7 +86,7 @@ async function ack(e: UsageEntry) {
 
     <OuiPanel v-if="open && failed.length" id="usage-list" :icon="warning" tone="warn" flush aria-labelledby="usage-h" :hint="t('usage.intro')" :hint-label="t('usage.title')">
       <template #title><span id="usage-h">{{ t('usage.title') }}</span></template>
-      <template #meta><span class="oui-chip" data-tone="warn">{{ tn('usage.count', failed.length) }}</span></template>
+      <template #meta><span class="oui-chip" data-tone="warn">{{ tn('usage.count', total, { n: countText }) }}</span></template>
       <div class="oui-table-wrap">
         <table class="oui-table kc-table uc-table" data-dense>
           <thead><tr><th scope="col">{{ t('usage.col.file') }}</th><th scope="col">{{ t('usage.col.slot') }}</th><th scope="col" class="oui-num">{{ t('usage.col.grams') }}</th>
