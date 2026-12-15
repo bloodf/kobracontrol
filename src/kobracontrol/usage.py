@@ -281,12 +281,13 @@ class Ledger:
         self.restore_notice = ""
         self._lost = set()
         # Other windows share the file: a save merges with it. `_base` is what the file held at this Ledger's last
-        # read or write (job id -> claim; entry ids), `_held` every id this Ledger ever had, so an entry it dropped
-        # stays dropped and one only another window knows is kept.
+        # read or write (job id -> claim and retry time; entry ids), `_held` the ids this Ledger manages, so an entry
+        # it dropped stays dropped and one only another window knows is kept.
         self.owner = uuid.uuid4().hex
         self._close_owner = None
         self._base = {"jobs": {}, "unconfirmed": set(), "acknowledged": set()}
         self._held = {"jobs": set(), "unconfirmed": set(), "acknowledged": set()}
+        self._recovering = set()   # provisional review ids until the interrupted slots are saved
         if store is not None:
             # Held while this window lives: another window sees its claims as live, never as left by a crash.
             store.prune_owners()
@@ -301,8 +302,13 @@ class Ledger:
             self._held["jobs"] -= {j.id for j in live}   # another live window is booking these: left to it, kept on disk
             for job in (j for j in jobs if j not in live):
                 for slot, grams in sorted(job.sending.items()):   # closed or crashed during this call
-                    self.unconfirmed.append(_unconfirmed(job, slot, job.per_slot.pop(slot, grams),
-                                                         tr("OrcaSlicer closed while this was being recorded")))
+                    grams = job.per_slot.pop(slot, grams)
+                    if any(u.get("job") == job.id and u.get("slot") == slot
+                           for u in self.unconfirmed + self.acknowledged):
+                        continue   # older ledgers could retain the claim after review
+                    entry = _unconfirmed(job, slot, grams, tr("OrcaSlicer closed while this was being recorded"))
+                    self._recovering.add(entry["id"])
+                    self.unconfirmed.append(entry)
                 job.sending = {}
                 job.claimed_by = None
                 key = ("retry", job.id) if job.retry_at is not None else ("restored", job.id) if job.booking else job.key
@@ -341,12 +347,14 @@ class Ledger:
             self._written = self._ids(self.jobs.values(), self.unconfirmed, self.acknowledged)
         self._landings = []
         self._base = self._written
+        self._recovering.clear()
         self.save_error = notice
         return True
 
     @staticmethod
     def _ids(jobs, unconfirmed, acknowledged):
-        return {"jobs": {j.id: j.claimed_by for j in jobs}, "unconfirmed": {u.get("id") for u in unconfirmed},
+        return {"jobs": {j.id: (j.claimed_by, j.retry_at) for j in jobs},
+                "unconfirmed": {u.get("id") for u in unconfirmed},
                 "acknowledged": {u.get("id") for u in acknowledged}}
 
     def _merge(self, disk_jobs, disk_unconfirmed, disk_acknowledged):   # caller holds self.lock and the file lock
@@ -354,30 +362,41 @@ class Ledger:
         file (and jobs another window claimed for booking), plus the entries only another window has."""
         old = self._base
         self._base = self._ids(disk_jobs, disk_unconfirmed, disk_acknowledged)   # if the write fails
-        theirs, base = {j.id: j for j in disk_jobs}, old["jobs"]
-        self._lost = {i for i in base if i not in theirs} | \
-            {i for i, j in theirs.items() if j.claimed_by not in (None, self.owner, base.get(i))}
+        theirs, base = self._base["jobs"], old["jobs"]
+        # A peer may have both claimed the job and put it back for retry since our last read.
+        taken = {i for i, (owner, retry) in theirs.items()
+                 if (owner not in (None, self.owner) or retry is not None)
+                 and (i not in self._held["jobs"] or theirs[i] != base.get(i))}
+        self._lost = (base.keys() - theirs.keys()) | taken
         self.jobs = {k: j for k, j in self.jobs.items() if j.id not in self._lost}
+        # Leave those jobs to the peer. A dead claim recovered at startup is still ours to remove.
+        self._held["jobs"] -= taken
         self._held["jobs"] |= {j.id for j in self.jobs.values()}
-        # another window's jobs, and every job another window has claimed (being booked there): kept as they are
-        ours = {j.id for j in self.jobs.values()}
-        foreign = sorted((j for j in disk_jobs if j.id not in ours and (j.id not in self._held["jobs"]
-                                                                        or j.claimed_by not in (None, self.owner))),
-                         key=lambda j: j.created)
-        # One printer prints one file once: a send of the same file from another window replaces the older job (as a
-        # second send does in one window), so the print is booked once. A job being booked is never replaced.
+        foreign = sorted((j for j in disk_jobs if j.id not in self._held["jobs"]), key=lambda j: j.created)
+        # Only unfinished sends compete for a printer and path. Each finished print keeps its own booking or retry.
         newest = {}
         for j in foreign + list(self.jobs.values()):
-            if j.key not in newest or (not newest[j.key].booking and (j.booking or j.created > newest[j.key].created)):
-                newest[j.key] = j
-        keep = {id(j) for j in newest.values()} | {id(j) for j in foreign + list(self.jobs.values())
-                                                     if j.booking or j.retry_at is not None}
+            key = j.id if j.booking or j.retry_at is not None else j.key
+            if key not in newest or j.created > newest[key].created:
+                newest[key] = j
+        keep = {id(j) for j in newest.values()}
         dropped = {j.id for j in self.jobs.values() if id(j) not in keep}
         self._lost |= dropped
         self.jobs = {k: j for k, j in self.jobs.items() if j.id not in dropped}
         foreign = [j for j in foreign if id(j) in keep]
         mine = list(self.jobs.values())
         jobs = foreign[max(0, len(foreign) + len(mine) - MAX_JOBS):] + mine
+        if self._recovering:
+            # Another window may have recovered (and even acknowledged) this slot between load and the file lock.
+            sending = {(j.id, slot) for j in disk_jobs if j.id not in taken for slot in j.sending}
+            reviews = []
+            for u in self.unconfirmed:
+                if u["id"] not in self._recovering or (u["job"], u["slot"]) in sending:
+                    reviews.append(u)
+                else:
+                    reviews.extend(v for v in disk_unconfirmed
+                                   if v.get("job") == u["job"] and v.get("slot") == u["slot"])
+            self.unconfirmed = reviews
         self.unconfirmed, unconfirmed = (self._stamped(e, disk_unconfirmed) for e in self._merged(
             old, "unconfirmed", self.unconfirmed, disk_unconfirmed, MAX_UNCONFIRMED))
         self.acknowledged, acknowledged = self._merged(old, "acknowledged", self.acknowledged, disk_acknowledged,
@@ -426,7 +445,7 @@ class Ledger:
                 oldest = min(self.jobs, key=lambda k: self.jobs[k].created)
                 self.jobs.pop(oldest)
             self._save()
-        return replaced
+            return replaced if replaced and replaced.id not in self._lost else None
 
     def pending(self):
         with self.lock:
