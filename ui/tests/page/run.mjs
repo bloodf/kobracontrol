@@ -2336,6 +2336,17 @@ test('files: flow calibration and time-lapse follow the printer features and the
 `);
 
 // ------------------------------------------------------------------ the printer's details and Print Assist
+test('printer panel: idle cloud and Rinkhals printers do not trigger LAN details', `
+  await ready(VIEW({transport: 'cloud'}));
+  await settle();
+  eq(cmds('device'), [], 'no LAN details request through Anycubic Cloud');
+  await post({type: 'status', data: VIEW({transport: 'rinkhals'})});
+  await settle();
+  eq(cmds('device'), [], 'no LAN details request through Rinkhals');
+  await post({type: 'status', data: VIEW()});
+  await until(() => last('cmd', 'device'), 'LAN details are requested on returning to LAN');
+  eq(cmds('device').length, 1, 'one request');
+`);
 test('printer panel: details are asked once the printer is idle, never during a print', `
   await ready(PRINTING());
   await sleep(300);
