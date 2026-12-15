@@ -156,16 +156,53 @@ class Spoolman:
         """Write a slot's tag into the spool's `field` extra. Spoolman refuses an extra field that is not registered,
         so a missing one is registered first as a Text field; the spool's other extras go along unchanged (older
         Spoolman releases replace the whole extra dict on a PATCH), each value JSON-encoded as Spoolman keeps them."""
-        fields = self.call("GET", "/v1/field/spool") or []
-        found = next((f for f in fields if isinstance(f, dict) and f.get("key") == field), None)
-        if found and found.get("field_type", "text") != "text":
-            raise SpoolmanError(tr("the Spoolman spool field %s is of type %s, not Text") % (field, found.get("field_type")),
-                                "field_type")
-        if not found:
-            self.call("POST", "/v1/field/spool/" + field, body={"name": TAG_FIELD_NAME, "field_type": "text"})
-        extra = (self.call("GET", "/v1/spool/%d" % int(spool_id)) or {}).get("extra")
-        extra = {k: v for k, v in extra.items() if isinstance(v, str)} if isinstance(extra, dict) else {}
-        return self.call("PATCH", "/v1/spool/%d" % int(spool_id), body={"extra": {**extra, field: json.dumps(tag)}})
+        def field_types(fields, written=False):
+            if not isinstance(fields, list) or any(not isinstance(f, dict) or not isinstance(f.get("key"), str)
+                                                   or not f["key"].strip() for f in fields):
+                raise SpoolmanError(tr(REASONS["answer"]), "answer", written)
+            return [f.get("field_type", "text") for f in fields if f["key"] == field]
+
+        types = field_types(self.call("GET", "/v1/field/spool"))
+        for kind in types:
+            if kind != "text":
+                raise SpoolmanError(tr("the Spoolman spool field %s is of type %s, not Text") % (field, kind),
+                                    "field_type")
+        if not types:
+            registered = self.call("POST", "/v1/field/spool/" + field,
+                                   body={"name": TAG_FIELD_NAME, "field_type": "text"})
+            # The field key is in the URL, so an echo of the POST body can omit it.
+            if isinstance(registered, dict) and ("key" in registered or "field_type" in registered):
+                registered = [{"key": field, **registered}]
+            if registered not in (None, {}, []):
+                types = field_types(registered, written=True)
+                if not types or any(kind != "text" for kind in types):
+                    raise SpoolmanError(tr(REASONS["answer"]), "answer", True)
+
+        sid = int(spool_id)
+        path = "/v1/spool/%d" % sid
+
+        def valid_spool(spool):
+            if not isinstance(spool, dict):
+                return False
+            returned_id = spool.get("id", sid)
+            if isinstance(returned_id, bool) or not isinstance(returned_id, int) or returned_id != sid:
+                return False
+            extra = spool.get("extra")
+            return extra is None or (isinstance(extra, dict)
+                                     and all(isinstance(v, str) for k, v in extra.items() if k != field))
+
+        # An explicit null means no extras. A missing or partially readable map is unsafe to replace.
+        spool = self.call("GET", path)
+        if not valid_spool(spool) or "extra" not in spool:
+            raise SpoolmanError(tr(REASONS["answer"]), "answer")
+        extra = spool["extra"] or {}
+
+        # A successful PATCH need not echo the tag. If it does, it must identify the same tag.
+        updated = self.call("PATCH", path, body={"extra": {**extra, field: json.dumps(tag)}})
+        if (not valid_spool(updated) or (updated and "id" not in updated and "extra" not in updated)
+                or (field in (updated.get("extra") or {}) and tag_key(_extra_text(updated, field)) != tag_key(tag))):
+            raise SpoolmanError(tr(REASONS["answer"]), "answer", True)
+        return updated
 
 
 # ---------------------------------------------------------------------- colours and materials
