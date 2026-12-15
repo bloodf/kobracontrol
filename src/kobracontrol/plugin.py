@@ -2728,6 +2728,7 @@ class KobraAgent(pa.PrinterAgentBase):
         self._pusher = None
         self._camera_key = None
         self._camera_refused = set()
+        self._job_checks = {}
 
     def get_name(self):
         return AGENT_NAME
@@ -3093,6 +3094,18 @@ class KobraAgent(pa.PrinterAgentBase):
         connected printer for a job that names another."""
         return selected_host() or host_of(getattr(params, "dev_ip", "")) or self.host
 
+    def _job_check(self, params, verified=None):
+        """PrintJob and SendJob call twice on the same native worker with different filenames.
+        Consume its check once, without applying a check-only request to another machine."""
+        worker = threading.get_ident()
+        address = getattr(params, "dev_id", ""), getattr(params, "dev_ip", "")
+        with self._lock:
+            if verified is not None:
+                self._job_checks[worker] = address, verified
+                return None
+            prior = self._job_checks.pop(worker, None)
+        return prior[1] if prior and prior[0] == address else None
+
     @staticmethod
     def _progress(update_fn):
         last = [-1]
@@ -3114,13 +3127,17 @@ class KobraAgent(pa.PrinterAgentBase):
     def start_send_gcode_to_sdcard(self, params, update_fn, cancel_fn, wait_fn):
         sync_language()
         host = self._job_host(params)
+        checked = self._job_check(params)
         if getattr(params, "project_name", "") == "verify_job":   # PrintJob.cpp: a connectivity check only
             try:
                 service().ready(host)
+                self._job_check(params, host)
                 return OK
             except Exception as e:
                 log("verify: %s" % e)
                 return ERR_CONNECT
+        if checked is not None and checked != host:
+            return self._fail(update_fn, ERR_SG_UPLOAD, tr("the selected printer changed; nothing was sent to it"))
         if update_fn:
             update_fn(STAGE_CREATE, 0, tr("Preparing..."))
         # A .3mf member is deflated: reaching its tail decompresses all of it once (about 0.1 s for 72 MB on a laptop).
@@ -3141,17 +3158,21 @@ class KobraAgent(pa.PrinterAgentBase):
 
     def start_local_print(self, params, update_fn, cancel_fn):
         sync_language()
+        checked = self._job_check(params)
         if update_fn:
             update_fn(STAGE_CREATE, 0, tr("Preparing..."))
         if cancel_fn and cancel_fn():
             return ERR_CANCELED
         host = self._job_host(params)
+        options = get_store().effective()
+        if checked is not None and checked != host and not options["print_dialog"]:
+            return self._fail(update_fn, ERR_LP_PUBLISH, tr("the selected printer changed; nothing was sent to it"))
         path = params.dst_file if getattr(params, "dst_file", "") and os.path.exists(params.dst_file) else params.filename
         trays, filaments = job_filaments(params)
         trays = self._external_trays(host, trays)
         name = clean(params.project_name) or clean(params.task_name)
-        task = job_task(params, get_store().effective())
-        if get_store().effective()["print_dialog"]:
+        task = job_task(params, options)
+        if options["print_dialog"]:
             try:
                 if update_fn:
                     update_fn(STAGE_CREATE, 0, tr("Choose the slots and options in the Kobra Control window..."))
@@ -3201,7 +3222,7 @@ class KobraAgent(pa.PrinterAgentBase):
         return self.start_local_print(params, update_fn, cancel_fn)
 
     def start_print(self, params, update_fn, cancel_fn, wait_fn):
-        return bambu.UNSUPPORTED   # cloud printing: Kobra Control drives the printer over the LAN only
+        return bambu.UNSUPPORTED   # Both LAN and Anycubic Cloud use OrcaSlicer's local-print callback.
 
     def start_sdcard_print(self, params, update_fn, cancel_fn):
         """A file already on the printer (OrcaSlicer's file manager). With "Show print setup before sending" on, Kobra

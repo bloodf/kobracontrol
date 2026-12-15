@@ -76,6 +76,10 @@ setup. The whole tab, OrcaSlicer's Device tab, Print and Send follow it, and the
 a saved printer is in use, the name and address under Connection are that printer's. Remove every saved
 printer and Kobra Control is back to one printer, found as below.
 
+If you switch printers after OrcaSlicer checks the connection, **Send** and printing without setup
+stop before uploading. Check the selected printer and try again. With print setup open, you can
+still select the destination explicitly before starting the print.
+
 If a found address stops answering (a new DHCP address, say), it searches again by itself, at most once
 a minute. Settings shows the address in use and how it was found, with **Search again**. When the
 preset's address is not an Anycubic printer in LAN mode (a Moonraker bridge such as Kobralink at port 7125, say), the tab says
