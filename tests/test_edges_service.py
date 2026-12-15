@@ -1691,7 +1691,7 @@ class GcodeSummary(unittest.TestCase):
 
     def test_missing_file_gives_empty_values(self):
         self.assertEqual(printsetup.gcode_summary(os.path.join(_tmpdir(self), "none.gcode")),
-                         {"thumbnail": "", "seconds": 0, "grams": 0.0, "metres": 0.0, "filaments": {}})
+                         {"thumbnail": "", "seconds": 0, "grams": 0.0, "metres": 0.0, "filaments": {}, "virtual": []})
 
     def test_oversized_preview_is_left_out(self):
         pic = "; thumbnail begin 9x9 1\n" + ("; " + "A" * 76 + "\n") * (printsetup.THUMB_MAX // 57 + 10) + "; thumbnail end\n"
@@ -1757,6 +1757,10 @@ class PlateSummary(unittest.TestCase):
 
     def test_damaged_xml_is_ignored(self):
         self.assertEqual(printsetup.plate_summary(self.make_3mf("<config><plate>"), 2)["filaments"], {})
+
+    def test_missing_file_gives_empty_values(self):
+        self.assertEqual(printsetup.plate_summary(os.path.join(_tmpdir(self), "none.3mf")),
+                         {"thumbnail": "", "seconds": 0, "grams": 0.0, "metres": 0.0, "filaments": {}, "virtual": []})
 
 
 # ---------------------------------------------------------------------------------------------- peers.py
