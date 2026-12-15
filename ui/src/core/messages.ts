@@ -1933,7 +1933,7 @@ export const ptBR: Record<MessageKey, string> = {
   'files.selected_one': '1 selecionado',
   'files.selected_other': '{n} selecionados',
   'common.clear': 'Limpar',
-  'files.deleteText': 'Não é possível desfazer a exclusão destes itens em “{storage}”.',
+  'files.deleteText': 'A exclusão em “{storage}” não pode ser desfeita.',
   'files.noneSelected': 'Nenhum arquivo selecionado',
   'ok.deleteMany': '{n} arquivos excluídos.',
 
