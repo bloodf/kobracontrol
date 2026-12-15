@@ -41,3 +41,10 @@ for (const name of ['filmatch', 'projectsync', 'pagehost', 'mesh', 'wizard']) {
 const sdk = await readFile(new URL('../node_modules/agora-rtc-sdk-ng/AgoraRTC_N-production.min.js', import.meta.url), 'utf8');
 if (!sdk.includes('Copyright AgoraInc.')) throw new Error('agora-rtc-sdk-ng: copyright header missing');
 await writeFile(new URL('../../src/kobracontrol/ui/agora-rtc.min.js', import.meta.url), sdk.replace(/\r\n/g, '\n'));
+// plugin.py names the foundation version mesh.py and wizard.py come from (published in the mesh entry): the installed one.
+const { version: foundation } = JSON.parse(await readFile(new URL('../node_modules/@orca-plugins/ui-foundation/package.json', import.meta.url), 'utf8'));
+const pluginPy = new URL('../../src/kobracontrol/plugin.py', import.meta.url);
+const pluginText = await readFile(pluginPy, 'utf8');
+if (!/^FOUNDATION = "/m.test(pluginText)) throw new Error('plugin.py has no FOUNDATION line');
+const pinned = pluginText.replace(/^FOUNDATION = "[^"]*"/m, `FOUNDATION = "${foundation}"`);
+if (pinned !== pluginText) await writeFile(pluginPy, pinned);
