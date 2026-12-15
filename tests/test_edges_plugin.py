@@ -8,6 +8,7 @@ import json
 import os
 import posixpath
 import shutil
+import socket
 import stat
 import sys
 import tempfile
@@ -1397,7 +1398,7 @@ class SyncCloud(PluginCase):
         plugin.get_store().update({"cloud_enabled": True})
         made, asked = [], []
         self.patch(cloud, "Account", lambda path, log: made.append(path) or "account")
-        self.patch(plugin.socket, "getaddrinfo", mock.Mock(side_effect=AssertionError("a DNS lookup on the UI thread")))
+        self.patch(socket, "getaddrinfo", mock.Mock(side_effect=AssertionError("a DNS lookup on the UI thread")))
 
         def audit(event, *args):
             if event == "urllib.Request":
@@ -1431,7 +1432,7 @@ class SyncCloud(PluginCase):
     def test_at_load_nothing_is_looked_up(self):
         plugin.get_store().update({"cloud_enabled": True})
         self.patch(cloud, "Account", lambda path, log: "account")
-        self.patch(plugin.socket, "getaddrinfo", _Raises(AssertionError("looked up")))
+        self.patch(socket, "getaddrinfo", _Raises(AssertionError("looked up")))
         svc = types.SimpleNamespace(cloud=None)
         plugin.sync_cloud(svc)
         self.assertEqual(svc.cloud, "account")

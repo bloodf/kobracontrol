@@ -6,7 +6,6 @@ import json
 import os
 import pkgutil
 import re
-import socket
 import secrets
 import sys
 import threading
