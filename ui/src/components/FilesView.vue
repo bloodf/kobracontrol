@@ -12,6 +12,7 @@ import { ask } from '../core/dialog';
 import { t, tn, fmt } from '../core/i18n';
 import { message } from '../core/tracker';
 import { clipLength, thumbSrc } from '../core/logic';
+import { cloudRows, fileRevision, type FileRow } from '../core/fileRows';
 import type { FileDetails, FileEntry, FileMaterial, FilesResult, VideoEntry, VideosResult } from '../app/types';
 import { checkChoice, trayList } from '../core/printsetup';
 import SlotPicker from '../print/SlotPicker.vue';
@@ -40,7 +41,9 @@ const placeOk = (p: Place) => p === 'local' || (p === 'videos' ? hasVideos.value
 /** The place argument of the file commands: only the cloud's printer and USB lists name one. */
 const where = () => (onCloud.value && place.value !== 'local' && place.value !== 'videos' ? { place: place.value } : {});
 // What the printer last listed. The rows are drawn from these (below), so they follow the page's language and clock.
-const local = ref<FileEntry[]>([]);
+const local = ref<FileRow[]>([]);
+const ambiguous = computed(() => new Set(local.value.filter(f => f.ambiguous).map(f => f.id)));
+const hasAmbiguous = (ids: string[]) => ids.some(id => ambiguous.value.has(id));
 const videos = ref<VideoEntry[]>([]);
 const target = computed(() => JSON.stringify([s.epoch, s.info?.generation, s.info?.address, s.status?.transport, place.value]));
 const thumbs = ref<Record<string, string>>({});
@@ -52,6 +55,7 @@ class Said extends Error {}
 const failed = (r: { reason: string; error?: string }) => (r.reason === 'error' ? new Error(r.error || t('common.unknown')) : new Said());
 let deleting: Place = 'local';
 function deletionReason(ids: string[]): string {
+  if (hasAmbiguous(ids)) return t('files.changed');
   const st = s.status;
   if (!st || !['printing', 'paused'].includes(st.state) || place.value === 'videos') return '';
   // Cloud printer/USB delete orders require an idle printer, even for an unrelated file.
@@ -87,8 +91,12 @@ const backend: OuiFileBackend = {
     if (!current()) return [];
     // The plugin caches thumbnails against the listed size and timestamp. Never overlay a stale local copy.
     thumbs.value = {};
-    local.value = result.files ?? [];
-    return local.value.map(f => ({ id: f.name, name: f.name }));
+    const entries = result.files ?? [];
+    const listed: FileRow[] = onCloud.value ? cloudRows(entries, local.value, mine) : entries.map(f => ({ ...f, id: f.name }));
+    // Never turn a selection involving namesakes into an armed selection of a different file or a smaller batch.
+    if (hasAmbiguous(files.selected) || listed.some(f => f.ambiguous && files.selected.includes(f.name))) files.selected = [];
+    local.value = listed;
+    return listed;
   },
   // The browser has already asked. A delete that removed only some rejects with how many are left.
   async remove(ids) {
@@ -128,6 +136,44 @@ const files = useFileBackend(backend, {
   onError: (_action, e) => { if (!(e instanceof Said)) tracker.notify('error', t('msg.failed', { action: t(deleting === 'videos' ? 'act.videoDelete' : 'act.delete'), error: message(e) })); },
 });
 const cannotDelete = computed(() => deletionReason(files.selected));
+// Until there is a current selection, a menu from before a name collision must not reopen its question.
+const needsSelection = computed(() => !!ambiguous.value.size && !files.selected.length);
+// A refresh is the safe way out when the service lists several files with the same name.
+// It also gives keyboard users an enabled action when Delete is unavailable.
+function fileMenu(ids: string[]) {
+  return hasAmbiguous(ids) ? [{ id: 'refresh', label: t('common.refresh'), icon: refresh, run: () => void files.reload() }] : [];
+}
+// The browser snapshots Delete's disabled state as it opens the menu, before a change of row
+// can update readonly. When switching to or from a namesake, look at the new row first.
+function prepareAction(event: MouseEvent | KeyboardEvent) {
+  if (!ambiguous.value.size || event.defaultPrevented || !(event.target instanceof Element)) return;
+  const direct = event instanceof KeyboardEvent && (event.key === 'Delete' || event.key === 'Backspace');
+  if (event instanceof KeyboardEvent && (event.altKey || event.ctrlKey || event.metaKey ||
+      !(direct || event.key === 'ContextMenu' || (event.shiftKey && event.key === 'F10')))) return;
+  const row = event.target.closest<HTMLElement>('[data-file]'), id = row?.dataset.file;
+  if (!row || !id) return;
+  const same = files.selected.includes(id);
+  const changed = !same && ambiguous.value.has(id) !== (needsSelection.value || hasAmbiguous(files.selected));
+  if (!changed && !(event instanceof KeyboardEvent && !direct)) return;
+  // Delete always acts on checked files. Only a plain preview follows the newly focused row.
+  if (direct) {
+    if (event.target !== row || (files.selected.length && !row.closest('[role="grid"]')?.querySelector('[data-file][aria-current="true"]'))) return;
+    event.preventDefault(); event.stopPropagation();
+    row.click();
+    nextTick(() => {
+      if (document.activeElement === row && files.selected.length === 1 && files.selected[0] === id && row.dataset.file === id && !ambiguous.value.has(id))
+        row.dispatchEvent(new KeyboardEvent('keydown', { key: event.key, bubbles: true, cancelable: true }));
+    });
+    return;
+  }
+  event.preventDefault(); event.stopPropagation();
+  const point = event instanceof MouseEvent ? { clientX: event.clientX, clientY: event.clientY } : {};
+  if (!same) row.click();
+  nextTick(() => {
+    if (row.isConnected && files.selected.includes(id) && row.dataset.file === id)
+      row.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, ...point }));
+  });
+}
 // No selection, open menu or preview belongs to another printer or storage.
 watch([target, () => s.phase], () => {
   files.selected = []; local.value = []; videos.value = []; thumbs.value = {};
@@ -142,15 +188,13 @@ const disk = computed(() => { const st = s.status?.storage; return st?.total ? t
 const seconds = (ts: number) => (ts > 1e12 ? ts / 1000 : ts);
 
 // ---------------------------------------------------------------- one file selected: its details and the print options
-const one = computed(() => (place.value !== 'videos' && files.selected.length === 1 ? files.selected[0] : null));
+const selectedFile = computed(() => place.value !== 'videos' && files.selected.length === 1
+  ? local.value.find(f => f.id === files.selected[0] && !f.ambiguous) : undefined);
+const one = computed(() => selectedFile.value?.name ?? null);
 const details = ref<FileDetails | null>(null);
 const detailsError = ref('');
 const detailRefresh = ref(0);
-const selectedFile = computed(() => local.value.find(f => f.name === one.value));
-const revision = computed(() => {
-  const f = selectedFile.value;
-  return f && (f.cloud_ref === undefined ? [f.size, f.timestamp] : [f.size, f.timestamp, f.cloud_ref]);
-});
+const revision = computed(() => selectedFile.value && fileRevision(selectedFile.value));
 const fileKey = computed(() => JSON.stringify([target.value, one.value, revision.value]));
 const slotKey = computed(() => JSON.stringify([s.status?.mode, s.status?.loaded_slot,
   s.status?.slots.map(sl => [sl.tray, sl.type, sl.color, sl.status, sl.usable])]));
@@ -225,7 +269,7 @@ const facts = computed(() => {
   ];
 });
 const pending = computed(() => !details.value && !detailsError.value);
-const printOff = computed(() => !selectedFile.value || pending.value || files.loading || !!controlsOff.value
+const printOff = computed(() => !selectedFile.value || pending.value || files.loading || cloudListPending.value || !!controlsOff.value
   || busy.value.print || tracker.isBusy('print') || pickBlocked.value || (picked.value && !pick.value));
 const printKey = computed(() => JSON.stringify([fileKey.value, slotKey.value, options.value, chosen(), issues.value,
   mismatch.value, info.value?.model_ok, info.value?.printer_model, detailsError.value, canFlow.value, canTimelapse.value]));
@@ -252,14 +296,18 @@ function focusStart() {
   const intent = focusAfterCheck;
   if (!intent || pending.value) return;
   focusAfterCheck = null;
-  if (intent.key !== fileKey.value || intent.from !== document.activeElement) return;
+  if (disposed || printOff.value || intent.key !== fileKey.value || intent.from !== document.activeElement) return;
   document.querySelector<HTMLElement>('[data-focus-key="print-start"]')?.focus();
 }
-watch(pending, focusStart, { flush: 'post' });
+// The browser restores list focus in its updated hook. Hand off only after that update has finished.
+watch([fileKey, pending], ([key]) => {
+  if (focusAfterCheck?.key !== key) focusAfterCheck = null;
+  else void nextTick(focusStart);
+});
 async function onOpen(id: string) {
   if (place.value === 'videos') return;
   files.selected = [id];
-  focusAfterCheck = { key: fileKey.value, from: document.activeElement };
+  focusAfterCheck = selectedFile.value ? { key: fileKey.value, from: document.activeElement } : null;
   await nextTick();
   focusStart();
 }
@@ -285,8 +333,8 @@ const rows = computed(() => (place.value === 'videos'
     facts: [{ label: t('videos.col.length'), value: v.empty ? t('videos.abortedHint') : clipLength(v.duration) || '—' },
       ...(v.created ? [{ label: t('videos.col.recorded'), value: fmt.dateTime(v.created) }] : [])] }))
   : found(local.value, f => f.name).map(({ item: f, match }) => ({ match: match?.hits,
-    id: f.name, name: f.name, size: f.size, sizeText: fmt.bytes(f.size), modified: f.timestamp ? seconds(f.timestamp) : null, modifiedText: f.timestamp ? fmt.when(seconds(f.timestamp), s.now / 1000) : undefined,
-    kind: kind(f.name), thumb: thumbs.value[f.name] || thumbSrc(f.thumbnail) || null, facts: one.value === f.name ? facts.value : undefined }))));
+    id: f.id, name: f.name, size: f.size, sizeText: fmt.bytes(f.size), modified: f.timestamp ? seconds(f.timestamp) : null, modifiedText: f.timestamp ? fmt.when(seconds(f.timestamp), s.now / 1000) : undefined,
+    kind: kind(f.name), thumb: thumbs.value[f.id] || thumbSrc(f.thumbnail) || null, facts: one.value === f.id ? facts.value : undefined }))));
 // The browser normally keeps a question on reload and drops missing names from a batch. For cloud files
 // the same name can be a different object. Read-only withdraws the whole question before replacing any rows.
 const cloudListPending = computed(() => {
@@ -333,8 +381,9 @@ const labels = computed<OuiFileBrowserLabels>(() => {
 
   <!-- The rows are this page's (search, language, the opened file's picture and facts); the rest is the storage's. -->
   <OuiFileBrowser v-else :key="target" fill v-bind="files.props" :files="rows" :ranked="!!needle" :labels="labels" :sort="NEWEST"
-                  :readonly="!!controlsOff || !!cannotDelete || cloudListPending" :describedby="cannotDelete ? 'fv-delete-why' : whyId(false)" :data-place="place" view-key="kobracontrol"
-                  v-on="files.on" @open="onOpen">
+                  :readonly="!!controlsOff || !!cannotDelete || needsSelection || cloudListPending" :describedby="cannotDelete ? 'fv-delete-why' : whyId(false)" :data-place="place" view-key="kobracontrol"
+                  :file-menu="fileMenu" v-on="files.on" @open="onOpen" @focusout="focusAfterCheck = null"
+                  @contextmenu.capture="prepareAction" @keydown.capture="prepareAction">
     <template #toolbar>
       <span v-if="hasVideos || onCloud" class="kc-seg" role="group" :aria-label="t('files.places')" data-test="files-lists">
         <Button v-for="p in places" :key="p.id" size="small" :severity="place === p.id ? undefined : 'secondary'" :text="place !== p.id" :aria-pressed="place === p.id"
@@ -344,7 +393,7 @@ const labels = computed<OuiFileBrowserLabels>(() => {
       <InputText v-model="query" type="search" size="small" :placeholder="t('files.searchPh')" :aria-label="t('files.search')" class="fv-q" data-test="files-q" autocomplete="off" autocorrect="off" autocapitalize="off" :spellcheck="false" />
     </template>
     <template v-if="place !== 'videos'" #actions="{ file }">
-      <div class="fv-print" role="region" :aria-label="t('files.panel', { name: file.name })" data-test="print-panel">
+      <div v-if="selectedFile" class="fv-print" role="region" :aria-label="t('files.panel', { name: file.name })" data-test="print-panel">
         <p v-if="detailsError" class="kc-err" role="alert">{{ t('files.detailsError', { error: detailsError }) }}</p>
         <Button v-if="detailsError" :label="t('common.retry')" outlined data-test="retry-details" @click="detailRefresh++" />
         <OuiEmpty v-else-if="pending" compact state="loading" :title="t('files.detailsLoading')" role="status" />
