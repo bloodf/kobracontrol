@@ -8,7 +8,7 @@ const built = await readFile(new URL('../dist/index.html', import.meta.url), 'ut
 for (const marker of ['__BOOT__']) {
   if (built.split(marker).length !== 2) throw new Error(`built page must contain ${marker} exactly once`);
 }
-// "@import" alone also matches PrimeVue 5's CSS sanitizer regex; only a real @import url(...)/"..." counts.
+// A bare "@import" is not enough (the word can appear in text); only a real @import url(...)/"..." counts.
 if (/<script[^>]+src=|<link[^>]+href="http|@import\s*(?:url\(|['"])|url\(http/i.test(built)) throw new Error('built page references an external resource');
 if (/\bnew Function\b|\beval\(/.test(built)) throw new Error('built page uses eval / new Function');
 // The page's one module script ships deflated and base64-encoded in #kobra-js, run by scripts/page-loader.js: Cyrillic

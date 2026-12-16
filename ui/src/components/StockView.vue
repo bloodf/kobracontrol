@@ -1,9 +1,9 @@
 <script setup lang="ts">
 import { computed, ref } from 'vue';
-import Button from 'primevue/button';
-import Checkbox from 'primevue/checkbox';
-import InputText from 'primevue/inputtext';
-import Select from 'primevue/select';
+import Button from '@orca-plugins/ui-foundation/src/ui/Button.vue';
+import Checkbox from '@orca-plugins/ui-foundation/src/ui/Checkbox.vue';
+import InputText from '@orca-plugins/ui-foundation/src/ui/InputText.vue';
+import Select from '@orca-plugins/ui-foundation/src/ui/Select.vue';
 import { OuiBanner, OuiEmpty, OuiHint, OuiIcon, OuiLevel, OuiPageHeader, OuiPanel, OuiSpool, OuiStatus, OuiToolbar } from '@orca-plugins/ui-foundation/src/components';
 import { boxes, chevronDown, chevronRight, external, link as linkIcon, refresh, settings } from '@orca-plugins/ui-foundation/src/icons';
 import { levelTone, spoolFraction } from '../core/spool-level';
@@ -245,7 +245,7 @@ async function link(r: Spool) {
 /* Fixed layout: a long spool name is cut, never widens the table. */
 .sc-table { table-layout: fixed; min-width: 640px; }
 .sc-mat { width: 96px; } .sc-in { width: 168px; } .sc-left { width: 132px; } .sc-act { width: 104px; }
-.sc-act .p-button { max-width: 100%; }
+.sc-act .oui-btn { max-width: 100%; }
 .sc-nm { display: flex; align-items: center; gap: var(--oui-s3); min-width: 0; }
 .sc-id { display: grid; gap: 1px; min-width: 0; }
 .sc-meta { display: flex; align-items: center; gap: var(--oui-s1); min-width: 0; }

@@ -73,15 +73,15 @@ async function connect(gen) {
 async function ready(view, gen) { await connect(gen); await post(CONFIG()); await post({type: 'status', data: view || VIEW()}); }
 async function tab(name) { await click(q('[data-tab="' + name + '"]')); }
 async function pick(root, label) {
-  assert(root, 'select to open'); await reveal(root); root.click(); await until(() => q('.p-select-overlay') && !q('.p-select-overlay[class*="enter-active"]'), 'select overlay open');
+  assert(root, 'select to open'); await reveal(root); root.click(); await until(() => q('[data-oui-overlay=select]') && settled(q('[data-oui-overlay=select]')), 'select overlay open');
   // the overlay is positioned when the option stops moving (a filtered list shifts while it focuses its search field)
-  const first = qa('.p-select-overlay [role=option]')[0];
+  const first = qa('[data-oui-overlay=select] [role=option]')[0];
   let at = '', steady = 0;
   await until(() => { const r = first.getBoundingClientRect(), now = r.top + ':' + r.left; steady = now === at ? steady + 1 : 0; at = now; return steady >= 5; }, 'overlay in place');
   // a printer option has its address on a second line (foundation 5.16 OuiPrinterChoice address)
-  const opt = qa('.p-select-overlay [role=option]').find(o => text(o) === label || text(o.querySelector('.oui-printer-option > .oui-truncate') ?? o) === label);
-  assert(opt, 'option ' + label + ' in ' + qa('.p-select-overlay [role=option]').map(text).join('|'));
-  opt.click(); await settle(); await until(() => !q('.p-select-overlay'), 'overlay closed'); await settle();
+  const opt = qa('[data-oui-overlay=select] [role=option]').find(o => text(o) === label || text(o.querySelector('.oui-printer-option > .oui-truncate') ?? o) === label);
+  assert(opt, 'option ' + label + ' in ' + qa('[data-oui-overlay=select] [role=option]').map(text).join('|'));
+  opt.click(); await settle(); await until(() => !q('[data-oui-overlay=select]'), 'overlay closed'); await settle();
 }
 // A slot card's colour-first spool picker: open it, set the material chip ('' is All), then choose a colour ('#rrggbb') that
 // one spool has (several open a dialog); colour null is "No spool".
@@ -240,7 +240,7 @@ test('only the print actions that apply are shown: none when idle, Pause while p
   assert(!q('[data-test="job-card"] [role=progressbar]').offsetParent, 'no progress bar without a print');
   await post({type: 'status', data: PRINTING()});
   assert(!q('[data-test="pause"]').disabled && !byTest('resume') && !q('[data-test="stop"]').disabled, 'printing: Pause and Stop, no Resume');
-  assert(q('[data-test="stop"]').classList.contains('p-button-outlined') && q('[data-test="stop"]').classList.contains('p-button-danger'), 'Stop is outlined red, not solid');
+  assert(q('[data-test="stop"]').classList.contains('oui-btn-outlined') && q('[data-test="stop"]').classList.contains('oui-btn-danger'), 'Stop is outlined red, not solid');
   await post({type: 'status', data: PRINTING({state: 'paused', can: {pause: false, resume: true, stop: true, move: true, heat: true, feed: true, print: false}})});
   assert(!byTest('pause') && !q('[data-test="resume"]').disabled, 'paused: Resume takes its place');
   await click(q('[data-test="resume"]'));
@@ -251,7 +251,7 @@ test('a command under way spins its button and moves nothing; errors persist wit
   await ready(PRINTING());
   const top = q('[data-test="job-card"]').getBoundingClientRect().top;
   await click(q('[data-test="pause"]'));
-  assert(q('[data-test="pause"]').classList.contains('p-button-loading'), 'the button shows it is waiting');
+  assert(q('[data-test="pause"]').classList.contains('oui-btn-loading'), 'the button shows it is waiting');
   assert(!qa('[data-view="dash"] .oui-banner').length, 'no banner for a command under way');
   eq(q('[data-test="job-card"]').getBoundingClientRect().top, top, 'the page did not jump');
   assert(q('[data-test="pause"]').disabled, 'no double send');
@@ -1293,7 +1293,7 @@ test('sync to project: the filament card asks the plugin, a note is info and a f
   assert(btn().title.includes('print order'), 'what it does: ' + btn().title);
   await click(btn());
   await until(() => last('sync_project'), 'asked');
-  assert(btn().disabled || btn().getAttribute('aria-busy') === 'true' || btn().classList.contains('p-button-loading'), 'busy while it runs');
+  assert(btn().disabled || btn().getAttribute('aria-busy') === 'true' || btn().classList.contains('oui-btn-loading'), 'busy while it runs');
   await reply(last('sync_project'), {severity: 'warn', text: 'Project filaments updated. Set the colours by hand.'});
   await until(() => toasts().includes('Set the colours by hand'), 'the summary: ' + toasts());
   assert(!alerts().includes('Set the colours by hand'), 'a note is not an error: ' + alerts());
@@ -1817,7 +1817,7 @@ test('first run: no certificate is one clear task, and Find certificate recovers
   assert(text(byTest('link')) === 'No certificate', 'pill');
   await click(byTest('find-cert'));
   eq(cmds('find_certificate').map(m => m.args), [{}], 'looks in the usual places');
-  assert(byTest('find-cert').classList.contains('p-button-loading'), 'the button shows it is looking');
+  assert(byTest('find-cert').classList.contains('oui-btn-loading'), 'the button shows it is looking');
   await reply(last('cmd', 'find_certificate'), {found: true, source: 'AnycubicSlicerNext.app'});
   await until(() => sent().filter(m => m.type === 'hello').length === 2, 'reconnects after finding it');
   assert(toasts().includes('Certificate found'), 'success shown');
@@ -1967,10 +1967,10 @@ test('offline: badge, banner, Status card, camera and every control agree, and t
   assert(byTest('job-card') && byTest('ace-card') && byTest('temps') && byTest('move'), 'the printer widgets are on it');
   // (the (i) buttons explain; they are not printer controls)
   // (the console, Maximise and Edit layout are the page's own, not the printer's)
-  const live = roots.flatMap(root => qa('button:not(.oui-hint-btn), input, [role="checkbox"]', root)).filter(el => !el.closest('[data-widget="console"]') && !['widget-max', 'dash-edit'].includes(el.dataset.test) && !el.disabled && !el.closest('[data-p-disabled="true"]') && el.getAttribute('aria-disabled') !== 'true'
-    && !el.closest('.p-disabled') && !el.closest('details:not([open])'));
+  const live = roots.flatMap(root => qa('button:not(.oui-hint-btn), input, [role="checkbox"]', root)).filter(el => !el.closest('[data-widget="console"]') && !['widget-max', 'dash-edit'].includes(el.dataset.test) && !el.disabled && !el.closest('[data-disabled]') && el.getAttribute('aria-disabled') !== 'true'
+    && !el.closest('.oui-disabled') && !el.closest('details:not([open])'));
   eq(live.map(el => (el.textContent || el.getAttribute('aria-label') || el.outerHTML).trim().slice(0, 60)), [], 'every printer control is off');
-  for (const b of roots.flatMap(root => qa('button.p-button', root)).filter(el => !el.closest('[data-widget="console"]') && !['widget-max', 'dash-edit'].includes(el.dataset.test))) {
+  for (const b of roots.flatMap(root => qa('button.oui-btn', root)).filter(el => !el.closest('[data-widget="console"]') && !['widget-max', 'dash-edit'].includes(el.dataset.test))) {
     const st = getComputedStyle(b);
     assert(parseFloat(st.opacity) <= 0.7 || st.cursor === 'not-allowed', 'looks disabled: ' + text(b) + ' opacity ' + st.opacity);
   }
@@ -2021,7 +2021,7 @@ test('a different Kobra X is offered as a choice, and one OrcaSlicer must allow 
       {ip: '10.0.0.4', name: '', model: '', needs_allow: true, different: true}], pending: []});
   const box = byTest('first-run-target');
   assert(text(box).includes('A different Kobra X answered') && text(box).includes('does not switch to another printer by itself'), 'says so: ' + text(box));
-  assert(!q('[data-pick-ip="10.0.0.3"]').classList.contains('p-button-secondary') && !q('.oui-mono', box), 'the answer to “Use it?” is the main button, and nothing is set in monospace');
+  assert(!q('[data-pick-ip="10.0.0.3"]').classList.contains('oui-btn-secondary') && !q('.oui-mono', box), 'the answer to “Use it?” is the main button, and nothing is set in monospace');
   const order = [q('[data-pick-ip="10.0.0.3"]'), byTest('search-again')].map(e => e.getBoundingClientRect().top);
   assert(order[0] < order[1], 'the printers come before the other ways out');
   eq(sent().filter(m => m.type === 'allow_hosts').length, 0, 'no OrcaSlicer dialog by itself for a choice');
@@ -2529,10 +2529,10 @@ test('files: list, select a file for its details, the print options, print and c
   await reply(last('cmd', 'file_details'), {name: 'benchy.gcode', thumbnail: PNG, objects: []});
   await until(() => q('.oui-files-preview img'), 'thumbnail');
   assert(q('img', fileRow('benchy.gcode')), 'and in its row');
-  assert(q('#opt-level input, input#opt-level').checked !== false, 'auto-leveling starts on from the setting');
-  await click(q('input#opt-vib'));
-  assert(q('input#opt-flow') && !q('input#opt-flow').checked && q('input#opt-tl') && !q('input#opt-tl').checked, 'flow calibration and time-lapse start off');
-  await click(q('input#opt-tl'));
+  assert(isOn(q('#opt-level')) !== false, 'auto-leveling starts on from the setting');
+  await click(q('#opt-vib'));
+  assert(q('#opt-flow') && !isOn(q('#opt-flow')) && q('#opt-tl') && !isOn(q('#opt-tl')), 'flow calibration and time-lapse start off');
+  await click(q('#opt-tl'));
   await click(byTest('print-start'));
   assert(dialogOpen() && dialogText().includes('benchy.gcode') && dialogText().includes('Bench Kobra'), 'asks: ' + dialogText());
   assert(text(dialogEl()).includes('Start this print?') && !/leveling|Time-lapse|calibration/i.test(dialogText()), 'the question does not read the switches back: ' + dialogText());
@@ -2554,8 +2554,8 @@ test('files: flow calibration and time-lapse follow the printer features and the
   await click(fileRow('benchy.gcode'));
   await reply(last('cmd', 'file_details'), {name: 'benchy.gcode', thumbnail: PNG, objects: []});
   await until(() => q('.oui-files-preview img'), 'panel');
-  assert(q('input#opt-flow').checked, 'flow calibration on from the setting');
-  assert(!q('input#opt-tl'), 'no time-lapse switch on a printer without it');
+  assert(isOn(q('#opt-flow')), 'flow calibration on from the setting');
+  assert(!q('#opt-tl'), 'no time-lapse switch on a printer without it');
   await click(byTest('print-start')); await yes();
   eq(cmds('file_print').map(m => [m.args.flow_calibration, m.args.timelapse]), [[true, false]], 'time-lapse never sent where unsupported');
 `);
@@ -2618,13 +2618,13 @@ test('printer panel: details are asked on connect; only reported counters show',
 test('printer panel: Print Assist switches flip at once, with what each does under its name; only reported ones show', `
   await ready(VIEW({assist: ASSIST}));
   eq(qa('[data-assist]').map(e => e.getAttribute('data-assist')), ['breakAlert', 'jamAlert', 'autoFeed', 'remain', 'belt'], 'reported switches, Anycubic’s order');
-  assert(!q('#assist-breakAlert').checked && q('#assist-jamAlert').checked, 'values from the printer');
+  assert(!isOn(q('#assist-breakAlert')) && isOn(q('#assist-jamAlert')), 'values from the printer');
   assert(text(q('[data-assist="breakAlert"]').closest('.kc-assist-row')).includes('Pauses the print when the filament breaks'), 'what a switch does is under its name');
   assert(q('#assist-breakAlert').getAttribute('aria-describedby').includes('assist-breakAlert-help'), 'and is its description');
   await click(q('#assist-breakAlert'));
   assert(!dialogOpen(), 'a switch is flipped back the same way: it asks nothing');
   eq(cmds('assist').map(m => m.args), [{option: 'breakAlert', on: true}], 'assist sent');
-  assert(!q('#assist-breakAlert').checked, 'the switch shows the printer’s value, not the click, until the printer reports it');
+  assert(!isOn(q('#assist-breakAlert')), 'the switch shows the printer’s value, not the click, until the printer reports it');
   await reply(last('cmd', 'assist'), {confirmed: true});
   await until(() => toasts().includes('Filament break alert is on'), 'result shown');
   await click(q('#assist-autoFeed'));
@@ -2647,17 +2647,17 @@ test('printer panel: rename asks for the name and checks it', `
   await no();
   eq(cmds('rename'), [], 'cancel renames nothing');
   await click(byTest('rename'));
-  const input = q('.p-dialog input');
+  const input = q('.oui-dialog input');
   eq(input.value, 'Bench Kobra', 'starts from the current name');
   await type(input, 'Shop <X>'); await yes();
   eq(cmds('rename'), [], 'an invalid name is not sent');
   await until(() => toasts().includes('without quotes'), 'says why');
   await click(byTest('rename'));
-  await type(q('.p-dialog input'), 'é'.repeat(17)); await yes();
+  await type(q('.oui-dialog input'), 'é'.repeat(17)); await yes();
   eq(cmds('rename'), [], '34 bytes is too long, as the plugin counts it');
   await until(() => toasts().includes('without quotes'), 'says why');
   await click(byTest('rename'));
-  await type(q('.p-dialog input'), '  Shop   Kobra '); await yes();
+  await type(q('.oui-dialog input'), '  Shop   Kobra '); await yes();
   eq(cmds('rename').map(m => m.args), [{name: 'Shop Kobra'}], 'rename sent, spaces tidied');
 `);
 
@@ -2694,10 +2694,10 @@ test('files: select several, delete asks once with the count and the names, and 
   eq(qa('[data-view="files"] [data-file][aria-selected="true"]').length, 2, 'both rows marked');
   assert(text(q('[data-view="files"] .oui-files-detail')).includes('2 selected') && !byTest('print-panel'), 'the detail lists them; nothing to print');
   eq(cmds('file_details').map(m => m.args.name), ['a.gcode'], 'details were asked for the first while it was alone, not for the pair');
-  assert(btn('Delete', filesBar()).classList.contains('p-button-outlined'), 'Delete is outlined red in the page');
+  assert(btn('Delete', filesBar()).classList.contains('oui-btn-outlined'), 'Delete is outlined red in the page');
   await click(btn('Delete', filesBar()));
   assert(dialogOpen() && dialogText().includes('Delete 2 files?') && dialogText().includes('a.gcode') && dialogText().includes('c.gcode'), 'asks, with the count and the names: ' + dialogText());
-  assert(q('[data-dlg="confirm"]').classList.contains('p-button-danger') && !q('[data-dlg="confirm"]').classList.contains('p-button-outlined'), 'the confirm button is the solid red');
+  assert(q('[data-dlg="confirm"]').classList.contains('oui-btn-danger') && !q('[data-dlg="confirm"]').classList.contains('oui-btn-outlined'), 'the confirm button is the solid red');
   await answer('cancel');
   eq(cmds('file_delete'), [], 'going back deletes nothing');
   eq(filesCount(), '2 selected', 'and keeps the selection');
@@ -2853,7 +2853,7 @@ test('time-lapses: delete asks first, sends each file name, refreshes the list a
   await click(btn('Delete', filesBar()));
   assert(dialogOpen() && dialogText().includes('Delete 1 time-lapse?') && dialogText().includes('cube') && !dialogText().includes('.mp4'), 'asks, naming the video by its print: ' + dialogText());
   eq(text(q('[data-dlg="confirm"]')), 'Delete', 'the action is named');
-  assert(q('[data-dlg="confirm"]').classList.contains('p-button-danger'), 'destructive action is red');
+  assert(q('[data-dlg="confirm"]').classList.contains('oui-btn-danger'), 'destructive action is red');
   await until(() => document.activeElement === q('[data-dlg="cancel"]'), 'focus starts on the way back');
   await answer('cancel');
   eq(cmds('video_delete'), [], 'going back deletes nothing');
@@ -3011,8 +3011,8 @@ test('files: the print panel shows what the file needs and which slot prints eac
 
 test('files: the slot picker maps each filament to a slot and Start printing sends the choice', `
   const chip = f => q('[data-test="slot-pick"] [data-test="slot-' + f + '"]');
-  async function choose(f, tray) { chip(f).click(); await until(() => q('.p-popover [role=radio]') && !q('.p-popover[class*="enter-active"]'), 'picker open'); await settle();
-    q('.p-popover [data-tray="' + tray + '"]').click(); await until(() => !q('.p-popover'), 'picker closed'); await settle(); }
+  async function choose(f, tray) { chip(f).click(); await until(() => q('[data-oui-overlay=popover] [role=radio]') && settled(q('[data-oui-overlay=popover]')), 'picker open'); await settle();
+    q('[data-oui-overlay=popover] [data-tray="' + tray + '"]').click(); await until(() => !q('[data-oui-overlay=popover]'), 'picker closed'); await settle(); }
   await openDetails(DETAILS({pick: PICK()}));
   eq(qa('[data-test="slot-pick"] [data-mat]').length, 2, 'one picker row per filament');
   assert(!byTest('mat-warn'), 'the pickers replace the read-only rows');
@@ -3024,10 +3024,10 @@ test('files: the slot picker maps each filament to a slot and Start printing sen
   await no();
   await choose(0, 0);   // a choice: every filament's slot is now sent, so the ABS slot blocks
   assert(byTest('print-start').disabled && byTest('pick-blocked'), 'another material blocks once slots are chosen');
-  chip(4).click(); await until(() => q('.p-popover [role=radio]'), 'picker open');
-  eq(q('.p-popover [data-tray="1"]').getAttribute('aria-disabled'), 'true', 'a slot of another material cannot be picked');
-  eq(q('.p-popover [data-tray="3"]').getAttribute('aria-disabled'), 'true', 'nor an empty slot');
-  q('.p-popover [data-tray="2"]').click(); await until(() => !q('.p-popover'), 'picker closed'); await settle();
+  chip(4).click(); await until(() => q('[data-oui-overlay=popover] [role=radio]'), 'picker open');
+  eq(q('[data-oui-overlay=popover] [data-tray="1"]').getAttribute('aria-disabled'), 'true', 'a slot of another material cannot be picked');
+  eq(q('[data-oui-overlay=popover] [data-tray="3"]').getAttribute('aria-disabled'), 'true', 'nor an empty slot');
+  q('[data-oui-overlay=popover] [data-tray="2"]').click(); await until(() => !q('[data-oui-overlay=popover]'), 'picker closed'); await settle();
   assert(!byTest('pick-issues') && !byTest('pick-blocked') && !byTest('print-start').disabled, 'a clean choice: no issue, printable');
   await click(byTest('print-start'));
   assert(!dialogText().includes('ABS'), 'no mismatch left: ' + dialogText());
@@ -3066,7 +3066,7 @@ test('files: through Rinkhals the slot picker says why it is not offered', `
   assert(text(byTest('pick-rinkhals')).includes('Rinkhals') && !byTest('slot-pick'), 'no picker: ' + text(byTest('pick-rinkhals')));
   assert(!q('[data-list="videos"]'), 'no unsupported time-lapses');
   assert(byTest('print-options').disabled && text(byTest('print-options')).includes('Rinkhals'), 'options disabled with reason');
-  assert(!qa('[data-test="print-options"] input').some(i => i.checked), 'unsupported options off');
+  assert(!qa('[data-test="print-options"] [role=switch]').some(isOn), 'unsupported options off');
   await click(byTest('print-start')); await yes();
   const args = last('cmd', 'file_print').args;
   assert(!args.auto_leveling && !args.vibration_compensation && !args.flow_calibration && !args.timelapse, 'no unsupported options sent');
@@ -3571,7 +3571,7 @@ test('settings: what is typed waits for Save, a switch saves at once; unsaved is
   await type(q('#c-ffmpeg'), '/opt/ffmpeg');
   assert(text(q('.sv')).includes('Unsaved changes') && !byTest('save').disabled, 'flagged, and Save is live');
   assert(text(q('.oui-settings-foot')).includes('Printer address') && text(q('.oui-settings-foot')).includes('ffmpeg path'), 'naming what is not saved: ' + text(q('.oui-settings-foot')));
-  await click(q('input#c-vib'));
+  await click(q('#c-vib'));
   const flip = last('save_settings');
   eq(flip.settings, {vibration_compensation: false}, 'a switch saves at once, alone: what is typed and not saved yet does not go with it');
   await post(CONFIG({settings: {...SETTINGS, vibration_compensation: false}}));
@@ -3641,7 +3641,7 @@ test('settings: a refused setting is named by its label in the page language and
   assert(alerts().includes('weren’t saved: check Camera stream URL'), 'the field by its label, never the key: ' + alerts());
   assert(!alerts().includes('camera_url'), 'no internal name');
   eq(q('#c-cam-url').getAttribute('aria-invalid'), 'true', 'the field is marked');
-  assert(q('#c-cam-url').classList.contains('p-invalid'), 'visibly');
+  assert(q('#c-cam-url').classList.contains('oui-invalid'), 'visibly');
   eq(q('#c-host').getAttribute('aria-invalid'), null, 'only that one');
   await type(q('#c-cam-url'), 'http://cam/s');
   await click(byTest('save'));
@@ -3686,11 +3686,11 @@ test('settings: certificate status and Find certificate', `
 test('settings: switches save at once under the plugin names, one save at a time; a refused one goes back', `
   await ready(VIEW());
   await tab('settings');
-  await click(byTest('cam-default').querySelector('input'));
+  await click(byTest('cam-default'));
   const first = last('save_settings');
   eq(first.settings, {camera_enabled: true}, 'the switch alone, under its plugin name');
-  await click(byTest('def-leveling').querySelector('input'));
-  await click(q('input#c-sm-usage'));
+  await click(byTest('def-leveling'));
+  await click(q('#c-sm-usage'));
   eq(sent().filter(m => m.type === 'save_settings').length, 1, 'one save at a time');
   await post(CONFIG({settings: {...SETTINGS, camera_enabled: true}}));
   await reply(first, {});
@@ -3699,7 +3699,7 @@ test('settings: switches save at once under the plugin names, one save at a time
   assert(byTest('save').disabled && !text(q('.sv')).includes('Unsaved'), 'a switch leaves nothing for the save bar');
   await fail(last('save_settings'), 'disk full');
   assert(alerts().includes('weren’t saved: disk full'), 'a refused save says why: ' + alerts());
-  assert(q('input#c-level').checked && q('input#c-sm-usage').checked && q('input#c-cam').checked, 'and the switches show what is saved');
+  assert(isOn(q('#c-level')) && isOn(q('#c-sm-usage')) && isOn(q('#c-cam')), 'and the switches show what is saved');
   eq(sent().filter(m => m.type === 'save_settings').length, 2, 'without trying again by itself');
 `);
 
@@ -3709,10 +3709,10 @@ test('settings: upload bridge is off by default; on, it shows its address, key, 
   await post(CONFIG({bridge: BRIDGE({enabled: false, running: false})}));
   await tab('settings');
   await click(q('.oui-settings-link[data-section="bridge-h"]'));
-  eq(q('input#c-bridge').checked, false, 'off by default');
+  eq(isOn(q('#c-bridge')), false, 'off by default');
   eq(text(byTest('bridge-chip')), 'Off', 'chip');
   assert(!byTest('bridge-key') && !byTest('bridge-address') && !byTest('bridge-steps'), 'off: no empty key to copy, no steps to follow');
-  await click(q('input#c-bridge'));
+  await click(q('#c-bridge'));
   const m = last('save_settings');
   eq(m.settings, {bridge_enabled: true}, 'the switch saves at once');
   await post(CONFIG({settings: {...SETTINGS, bridge_enabled: true}, bridge: BRIDGE()}));
@@ -3735,7 +3735,7 @@ test('settings: web access is off and on 127.0.0.1 by default; another address w
   await post(CONFIG({web: WEB()}));
   await tab('settings');
   await click(q('.oui-settings-link[data-section="web-h"]'));
-  eq(q('input#c-web').checked, false, 'off by default');
+  eq(isOn(q('#c-web')), false, 'off by default');
   eq(text(byTest('web-chip')), 'Off', 'chip');
   assert(!byTest('web-warning'), 'no warning while only this computer can reach it');
   assert(!byTest('web-token'), 'no token shown before one is made');
@@ -3949,12 +3949,12 @@ test('anycubic cloud: off by default; turning it on and saving shows the sign-in
   await ready(VIEW());
   await tab('settings');
   assert(visible(q('#cloud-h')) && !q('.oui-settings-link[data-section="cloud-h"]'), 'Anycubic Cloud is part of the Connection page, not a page of one switch');
-  eq(q('input#c-cloud').checked, false, 'off by default');
+  eq(isOn(q('#c-cloud')), false, 'off by default');
   eq(text(byTest('cloud-chip')), 'Off', 'chip');
   assert(text(q('#cloud-h')).includes('Kobra 2') && text(q('[data-test="cloud-more"]')).includes('cloud-universe.anycubic.com'), 'says who gets what');
   eq(byTest('cloud-sign-in'), null, 'no sign-in while off');
   eq(cmds('cloud_state'), [], 'nothing asked while off');
-  await click(q('input#c-cloud'));
+  await click(q('#c-cloud'));
   const m = last('save_settings');
   eq(m.settings, {cloud_enabled: true}, 'the switch saves at once');
   await post(CLOUD_ON());
@@ -4365,9 +4365,9 @@ test('printers: edit name and address (errors inline), a cloud printer keeps its
   await post(CONFIG({settings: {...SETTINGS, printers: c3.settings.printers, active_printer: 'aa1'}}));
   await until(() => !byTest('printer-edit-form'), 'closed');
   await click(qa('[data-test="printer-remove"]')[0]);
-  await until(() => q('.p-dialog'), 'remove asks first');
-  assert(text(q('.p-dialog')).includes('Remove Bench Kobra?'), 'confirm: ' + text(q('.p-dialog')));
-  await click(q('.p-dialog [data-dlg="confirm"]'));
+  await until(() => q('.oui-dialog'), 'remove asks first');
+  assert(text(q('.oui-dialog')).includes('Remove Bench Kobra?'), 'confirm: ' + text(q('.oui-dialog')));
+  await click(q('.oui-dialog [data-dlg="confirm"]'));
   const d = last('save_settings');
   eq([d.settings.printers.map(p => p.id), d.settings.active_printer], [['bb2', 'cc3'], 'bb2'], 'removed; the next one is in use now');
   await reply(d, {saved: true});
@@ -4391,7 +4391,7 @@ test('anycubic cloud: the dashboard says what the cloud gives; controls during a
     'one banner says what the cloud gives and how to get the rest: ' + banner);
   const model = text(byTest('model-banner'));
   assert(model.includes('Anycubic Kobra S1 looks wrong') && model.includes('Save diagnostics') && !model.includes('LAN protocol'), 'experimental text fits the cloud: ' + model);
-  eq(q('input#light'), null, 'no light switch claiming a state');
+  eq(q('#light'), null, 'no light switch claiming a state');
   // the same dashboard as a LAN printer: what the cloud has no order for stays, off, saying why
   assert(q('[data-move="x+"]').disabled && q('[data-move="x+"]').title === 'Not available over Anycubic Cloud', 'moves shown, off: ' + q('[data-move="x+"]').title);
   assert(byTest('rename').disabled && byTest('rename').title === 'Not available over Anycubic Cloud', 'Rename shown, off');
@@ -4405,7 +4405,7 @@ test('anycubic cloud: the dashboard says what the cloud gives; controls during a
   await click(q('[data-light="off"]'));
   await until(() => cmds('set_light').length === 2, 'light off sent');
   eq(cmds('set_light').map(m => m.args), [{on: true}, {on: false}], 'two buttons, one order each');
-  assert(q('input#auto-0') && q('[data-dry-start="0"]') && !q('[data-dry-start="0"]').disabled, 'auto-feed and drying go through the cloud, drying while it prints too');
+  assert(q('#auto-0') && q('[data-dry-start="0"]') && !q('[data-dry-start="0"]').disabled, 'auto-feed and drying go through the cloud, drying while it prints too');
   assert(byTest('camera') && text(q('.cam-card')).includes('through Anycubic Cloud'), 'the cloud camera can be turned on: ' + text(q('.cam-card')));
   eq(cmds('cloud_camera'), [], 'nothing asked before Turn on');
   eq(last('lease').camera, false, 'no plugin camera lease for the cloud');
@@ -4605,7 +4605,7 @@ test('anycubic cloud: the ACE loads, unloads, edits slots, auto-feeds and dries;
   await click(q('[data-feed="4"]')); await yes();
   await until(() => cmds('slot_feed').length, 'feed sent');
   eq(cmds('slot_feed').map(m => m.args), [{slot: 4}], 'Feed goes to the plugin');
-  await click(q('input#auto-0'));
+  await click(q('#auto-0'));
   await until(() => cmds('auto_feed').length, 'auto feed sent');
   eq(cmds('auto_feed').map(m => m.args), [{ace: 0, on: true}], 'auto-feed over the cloud');
   assert(!q('[data-dry-start="0"]').disabled, 'drying can start');
@@ -4714,7 +4714,7 @@ test('rinkhals: heating and drying off until confirmed, saying why once; moves, 
   eq([q('[data-set="nozzle"]').disabled, q('[data-set="nozzle"]').title, q('[data-set="bed"]').title], [true, off, off], 'heaters off, saying why');
   eq([q('[data-dry-start="0"]').disabled, q('[data-dry-start="0"]').title], [true, off], 'drying off, saying why');
   eq(text(byTest('busy-why')).split(off).length, 2, 'said once on the page: ' + text(byTest('busy-why')));
-  assert(!q('[data-move="x+"]').disabled && !q('input#fan').disabled && !q('input#light').disabled && !byTest('light-experimental'), 'moves, the fan and the light stay; no cloud note');
+  assert(!q('[data-move="x+"]').disabled && !q('input#fan').disabled && !q('#light').disabled && !byTest('light-experimental'), 'moves, the fan and the light stay; no cloud note');
 `);
 
 test('anycubic cloud: Files lists the cloud storage, prints without options, no time-lapses', `
@@ -4729,7 +4729,7 @@ test('anycubic cloud: Files lists the cloud storage, prints without options, no 
   await reply(last('cmd', 'file_details'), {name: 'cover.gcode', thumbnail: null});
   await until(() => byTest('print-start'), 'print button');
   assert(byTest('print-options').disabled && text(byTest('options-cloud')) === 'Not available over Anycubic Cloud', 'print options off: the cloud order takes none');
-  eq(qa('[data-test="print-options"] [data-opt] input').filter(i => i.checked).map(i => i.closest('[data-opt]').dataset.opt), [], 'the switches show off: none applies');
+  eq(qa('[data-test="print-options"] [data-opt]').filter(isOn).map(i => i.dataset.opt), [], 'the switches show off: none applies');
   await click(byTest('print-start')); await yes();
   eq(cmds('file_print').map(m => m.args.name), ['cover.gcode'], 'printed by name');
   const opts = ${JSON.stringify(CLOUD_OPTIONS)};
@@ -4986,7 +4986,7 @@ assert(pic.bottom <= name.top + 0.5, 'the picture ends before the name: ' + pic.
 assert(document.documentElement.scrollWidth <= innerWidth, 'no sideways scroll');
 `, { lang });
 }
-// PrimeVue 5.0.5's InputNumber reads only the locale's decimal sign: in de/es/pt-BR a typed or pasted "100.4" became
+// The foundation's InputNumber reads only the locale's decimal sign: in de/es/pt-BR a typed or pasted "100.4" became
 // 1004 (over the limit, or a different temperature). Typed and pasted, it must read as 100.4 and heat to 100 °C.
 for (const lang of ['en', 'pt_BR', 'es_ES', 'de_DE', 'zh_CN', 'pl_PL', 'ru_RU']) {
   test(`decimal input (${lang}): "100.4" typed or pasted into a target heats to 100 °C, never 1004`, `
@@ -5029,13 +5029,13 @@ const PD = {mode: 'print', data: PRINT_DATA};
 const PD_HELP = `
 const chip = f => q('[data-test="slot-' + f + '"]');
 const submits = () => __t.submits;
-async function openPicker(f) { chip(f).click(); await until(() => q('.p-popover [role=radio]') && !q('.p-popover[class*="enter-active"]'), 'picker open'); await settle(); }
-async function choose(f, tray) { await openPicker(f); q('.p-popover [data-tray="' + tray + '"]').click(); await until(() => !q('.p-popover'), 'picker closed'); await settle(); }
+async function openPicker(f) { chip(f).click(); await until(() => q('[data-oui-overlay=popover] [role=radio]') && settled(q('[data-oui-overlay=popover]')), 'picker open'); await settle(); }
+async function choose(f, tray) { await openPicker(f); q('[data-oui-overlay=popover] [data-tray="' + tray + '"]').click(); await until(() => !q('[data-oui-overlay=popover]'), 'picker closed'); await settle(); }
 `;
 test('print setup: Rinkhals explains why options and slot choices are unavailable', PD_HELP + `
   await until(() => sent().some(m => m.ready), 'ready posted');
   assert(text(q('.pd')).includes('Rinkhals'), 'transport named');
-  assert(qa('[data-option] input').length === 4 && qa('[data-option] input').every(el => el.disabled && !el.checked), 'options off and locked');
+  assert(qa('[data-option] [role=switch]').length === 4 && qa('[data-option] [role=switch]').every(el => el.disabled && !isOn(el)), 'options off and locked');
   assert(!byTest('remember') && !q('[data-option="auto_feed"]'), 'no unsupported choices');
   assert(chip(0).disabled, 'cannot pick a slot the printer will ignore');
 `, { boot: { mode: 'print', data: {...PRINT_DATA, printer: {...PRINT_DATA.printer, rinkhals: true},
@@ -5053,7 +5053,7 @@ test('print setup: task, plate, chips, printer slots and options; Start print se
   assert(chip(0).getAttribute('aria-label').includes('ACE 1 · Slot 1: PLA · Elegoo Red PLA'), 'chip label: ' + chip(0).getAttribute('aria-label'));
   eq(text(chip(2)), 'PETG→ACE 1 · Slot 2', 'the second filament reads which slot prints it, by name');
   eq(qa('.pd-opts [data-option]').map(e => e.dataset.option), ['auto_leveling', 'vibration_compensation', 'timelapse', 'flow_calibration', 'auto_feed'], 'the options, in order');
-  assert(qa('.pd-opts .p-toggleswitch').length === 5 && !q('.pd-opts .p-checkbox'), 'as switches, like the same options in Files and Settings');
+  assert(qa('.pd-opts .oui-switch').length === 5 && !q('.pd-opts .oui-checkbox'), 'as switches, like the same options in Files and Settings');
   const foot = q('.pd-bar').getBoundingClientRect();
   assert(qa('.pd-opts [data-option]').every(o => o.getBoundingClientRect().bottom <= foot.top + 1), 'none of them under the buttons');
   assert(q('#pd-o-flow_calibration').disabled && text(q('[data-option="flow_calibration"]')).includes('Settings'), 'flow locked by the setting');
@@ -5074,23 +5074,23 @@ test('print setup: task, plate, chips, printer slots and options; Start print se
 test('print setup: the slot picker allows only the same material, by keyboard too', PD_HELP + `
   await until(() => sent().some(m => m.ready), 'ready posted');
   await openPicker(2);
-  const discs = qa('.p-popover [role=radio]');
+  const discs = qa('[data-oui-overlay=popover] [role=radio]');
   eq(discs.map(d => d.getAttribute('aria-disabled')), ['true', null, 'true', 'true'], 'PETG: only the PETG slot');
   eq(discs[1].getAttribute('aria-checked'), 'true', 'current one checked');
-  assert(text(q('.p-popover')).includes('Only the same material can be selected'), 'rule said');
+  assert(text(q('[data-oui-overlay=popover]')).includes('Only the same material can be selected'), 'rule said');
   eq(document.activeElement, discs[1], 'focus on the chosen disc');
-  await press('Escape'); await until(() => !q('.p-popover'), 'closed'); await settle();
+  await press('Escape'); await until(() => !q('[data-oui-overlay=popover]'), 'closed'); await settle();
   eq(document.activeElement, chip(2), 'focus back on the chip');
   eq(submits().length, 0, 'Escape on the picker only closes it');
   await openPicker(0);
-  const pla = qa('.p-popover [role=radio]');
+  const pla = qa('[data-oui-overlay=popover] [role=radio]');
   eq(pla.map(d => d.getAttribute('aria-disabled')), [null, 'true', 'true', null], 'PLA: PLA and PLA Silk');
   eq(pla.map(d => d.querySelector('.oui-spool').dataset.level), ['4', '6', '8', '1'], 'each spool drawn as full as the filament left; a slot that cannot be chosen is the bare reel, an unknown amount the full reel');
   eq(pla.map(d => d.querySelector('.oui-spool-unknown')?.textContent ?? ''), ['', '', '', '?'], 'only the unknown amount has the unknown badge');
   assert(pla[0].getAttribute('aria-label').includes('62'), 'the amount left is said: ' + pla[0].getAttribute('aria-label'));
   await press('ArrowRight'); await settle();
   eq(document.activeElement, pla[3], 'arrow skips the slots that cannot be chosen');
-  await press('Enter'); await until(() => !q('.p-popover'), 'chosen'); await settle();
+  await press('Enter'); await until(() => !q('[data-oui-overlay=popover]'), 'chosen'); await settle();
   eq(text(chip(0)), 'PLA→ACE 1 · Slot 4', 'slot 4 chosen');
 `, { boot: PD });
 
@@ -5145,7 +5145,7 @@ test('print setup: the printer card\'s select switches the job to another saved 
     options: B.options.map(o => ({...o, on: false, lock: o.lock}))}});
   await until(() => !byTest('print').disabled, 'Start print on again');
   assert(text(q('.pd-printer')).includes('Desk') && text(q('.pd-printer')).includes('192.168.1.60'), 'printer: ' + text(q('.pd-printer')));
-  eq(q('#pd-o-auto_leveling').checked, false, 'the new printer\\'s options');
+  eq(isOn(q('#pd-o-auto_leveling')), false, 'the new printer\\'s options');
   await click(byTest('print'));
   eq(submits()[0].options.auto_leveling, false, 'sent with them');
 `, { boot: {mode: 'print', data: {...PRINT_DATA, printer: {...PRINT_DATA.printer, id: 'a', choices: [{id: 'a', name: 'Bench Kobra'}, {id: 'b', name: 'Desk'}]}}} });
@@ -5153,12 +5153,12 @@ test('print setup: Refresh, then another printer: the new printer\'s page stops 
   await until(() => sent().some(m => m.ready), 'ready posted');
   await click(byTest('refresh'));
   assert(sent().some(m => m.refresh), 'Refresh asked');
-  await until(() => byTest('refresh').querySelector('.p-button-loading-icon, [class*="spin"]') || byTest('refresh').classList.contains('p-button-loading'), 'spinning');
+  await until(() => byTest('refresh').querySelector('.oui-glyph[data-glyph=spinner], [class*="spin"]') || byTest('refresh').classList.contains('oui-btn-loading'), 'spinning');
   await pick(byTest('printer-pick'), 'Desk');
   await post({slots: [], state: 'idle'});   // the old printer's slots answer while switching: not this page's
   const B = JSON.parse(q('#kobra-boot').textContent).data;
   await post({page: {...B, printer: {...B.printer, name: 'Desk', host: '192.168.1.60', id: 'b'}}});
-  assert(!byTest('refresh').classList.contains('p-button-loading') && !byTest('refresh').disabled, 'no spinner left on: ' + byTest('refresh').className);
+  assert(!byTest('refresh').classList.contains('oui-btn-loading') && !byTest('refresh').disabled, 'no spinner left on: ' + byTest('refresh').className);
 `, { boot: {mode: 'print', data: {...PRINT_DATA, printer: {...PRINT_DATA.printer, id: 'a', choices: [{id: 'a', name: 'Bench Kobra'}, {id: 'b', name: 'Desk'}]}}} });
 test('print setup: no printer select with one printer', PD_HELP + `
   await until(() => sent().some(m => m.ready), 'ready posted');
@@ -5266,7 +5266,7 @@ const MINE_CAMERA = '9 / span 4 | 20 / span 8';
 const TEMPS_COMPACT = () => { const subs = qa('.oui-readout-sub', cell('temps')); return subs.length > 0 && subs.every(e => getComputedStyle(e).display === 'none'); };
 `;
 const CONSOLE_CHECK = `
-  await click(q('input#light'));
+  await click(q('#light'));
   await until(() => text(byTest('console-log')).includes('> Light'), 'what was asked is in the log, by its name: ' + text(byTest('console-log')));
   assert(!/set_light|on=true|spools|stock|usage|device|preset/.test(text(byTest('console-log'))), 'no command names, arguments or background reads: ' + text(byTest('console-log')));
   await fail(last('cmd', 'set_light'), 'printer said no');
@@ -5497,7 +5497,7 @@ test('dashboard: named layouts are created, switched, renamed, reset and deleted
   return { carry: saved() };
 `, { after: DASH_JS + `
   await READY(CARRY);
-  eq(q('.oui-dash-pick .p-select-label') && text(q('.oui-dash-pick .p-select-label')), 'Night', 'the open layout is the one saved');
+  eq(q('.oui-dash-pick .oui-select-label') && text(q('.oui-dash-pick .oui-select-label')), 'Night', 'the open layout is the one saved');
   assert(!cell('camera') && cell('motion'), 'its widgets as saved');
   await pick(byTest('dash-layout'), 'Default');
   assert(cell('camera'), 'the other layout is there too');
@@ -5708,7 +5708,7 @@ test('web access: what stays in OrcaSlicer is hidden, or off with one reason', `
   assert(!q('[data-tab="settings"]'), 'no Settings tab');
   assert(!byTest('rename'), 'no Rename');
   const sw = qa('[data-assist]');
-  assert(sw.length && sw.every(e => q('input', e).disabled && e.title === WHY), 'Print Assist shows the printer’s values, off, saying why: ' + sw.map(e => e.title).join('|'));
+  assert(sw.length && sw.every(e => e.disabled && e.title === WHY), 'Print Assist shows the printer’s values, off, saying why: ' + sw.map(e => e.title).join('|'));
   assert(!visible(byTest('dash-edit')) && !qa('.oui-dash-bar').some(visible), 'no Edit layout: the layout is OrcaSlicer’s');
   eq(byTest('sync-project').title, WHY, 'Sync to project says why it is off');
   assert(byTest('sync-project').disabled, 'and is off');

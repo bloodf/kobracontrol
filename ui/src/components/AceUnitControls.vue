@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, ref } from 'vue';
-import Button from 'primevue/button';
-import InputNumber from 'primevue/inputnumber';
+import Button from '@orca-plugins/ui-foundation/src/ui/Button.vue';
+import InputNumber from '@orca-plugins/ui-foundation/src/ui/InputNumber.vue';
 import { OuiIcon, OuiStatus } from '@orca-plugins/ui-foundation/src/components';
 import { drop, flame } from '@orca-plugins/ui-foundation/src/icons';
 import { run, tracker, busy, controlsOff, printerName, stale, whyId, whyText } from '../app/store';
@@ -11,7 +11,7 @@ import { acceptDot } from '../core/decimal-input';
 import { parseWhole } from '../core/logic';
 import type { AceUnit } from '../app/types';
 
-// '.' and the locale's own sign both type a decimal (PrimeVue alone reads only the locale's; '100.4' became 1004).
+// '.' and the locale's own sign both type a decimal (InputNumber alone reads only the locale's; '100.4' became 1004).
 const dot = computed(() => acceptDot(locale.value));
 
 // One ACE's drying strip (running: what it does and Stop drying; idle: temperature, time, Start). The fields start at a

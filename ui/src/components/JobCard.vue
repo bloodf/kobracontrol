@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, reactive, ref, watch } from 'vue';
-import Button from 'primevue/button';
-import Checkbox from 'primevue/checkbox';
+import Button from '@orca-plugins/ui-foundation/src/ui/Button.vue';
+import Checkbox from '@orca-plugins/ui-foundation/src/ui/Checkbox.vue';
 import { OuiEmpty, OuiHint, OuiIcon, OuiJob, OuiPanel, OuiReadout, OuiStatus, type OuiState } from '@orca-plugins/ui-foundation/src/components';
 import { layers, pause as pauseIcon, play, stop as stopIcon, x } from '@orca-plugins/ui-foundation/src/icons';
 import PrinterFigure from './PrinterFigure.vue';

@@ -4,7 +4,7 @@
 // row of spools, one per printer slot, each drawn as full as the filament left on it; slots of another material family (and empty ones) can't be chosen.
 // Keyboard: the discs are one radio group (arrows move, Enter/Space choose, Escape closes and returns to the chip).
 import { computed, nextTick, ref } from 'vue';
-import Popover from 'primevue/popover';
+import Popover from '@orca-plugins/ui-foundation/src/ui/Popover.vue';
 import { OuiIcon, OuiSpool } from '@orca-plugins/ui-foundation/src/components';
 import { check, chevronDown } from '@orca-plugins/ui-foundation/src/icons';
 import { fmt, t } from '../core/i18n';

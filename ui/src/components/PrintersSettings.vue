@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, ref } from 'vue';
-import Button from 'primevue/button';
+import Button from '@orca-plugins/ui-foundation/src/ui/Button.vue';
 import { OuiFormRow, OuiFormSection, OuiIcon, OuiPrinterList, ouiText, type OuiPrinterEdit } from '@orca-plugins/ui-foundation/src/components';
 import { plus, printer, search } from '@orca-plugins/ui-foundation/src/icons';
 import { activeId, current, printerChoices, printers, savePrinters, usePrinter } from '../app/printers';

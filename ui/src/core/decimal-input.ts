@@ -1,12 +1,12 @@
-// PrimeVue's InputNumber reads only its locale's decimal sign: in de, es and pt-BR a typed or pasted "2.5" became 25.
-// Spread on an InputNumber (v-bind), these capture listeners turn a '.' into the locale's sign before PrimeVue sees it,
+// The foundation's InputNumber reads only its locale's decimal sign: in de, es and pt-BR a typed or pasted "2.5" became 25.
+// Spread on an InputNumber (v-bind), these capture listeners turn a '.' into the locale's sign before the field sees it,
 // so both '.' and the locale's own sign work while the field keeps showing the locale's format.
 
 /** The decimal sign Intl uses for `locale` (',' in de/es/pt-BR, '.' in en and zh-CN). */
 export const decimalSign = (locale?: string): string =>
   new Intl.NumberFormat(locale).formatToParts(1.1).find(p => p.type === 'decimal')?.value ?? '.';
 
-/** Type `text` into an InputNumber's field the way a keyboard does, through PrimeVue's own keypress handling. */
+/** Type `text` into an InputNumber's field the way a keyboard does, through the field's own keypress handling. */
 function retype(input: HTMLInputElement, text: string) {
   for (const key of text) input.dispatchEvent(new KeyboardEvent('keypress', { key, bubbles: true, cancelable: true }));
 }

@@ -1,8 +1,8 @@
 <script setup lang="ts">
 import { computed, ref, watch } from 'vue';
-import Button from 'primevue/button';
-import InputText from 'primevue/inputtext';
-import ToggleSwitch from 'primevue/toggleswitch';
+import Button from '@orca-plugins/ui-foundation/src/ui/Button.vue';
+import InputText from '@orca-plugins/ui-foundation/src/ui/InputText.vue';
+import ToggleSwitch from '@orca-plugins/ui-foundation/src/ui/ToggleSwitch.vue';
 import { OuiDetails, OuiDisclosure, OuiFormRow, OuiFormSection, OuiIcon, OuiStatus } from '@orca-plugins/ui-foundation/src/components';
 import { external, plus, refresh, user } from '@orca-plugins/ui-foundation/src/icons';
 import { s, run, tracker } from '../app/store';
@@ -259,7 +259,7 @@ async function selectPrinter(p: CloudPrinter): Promise<void> {
 <style>
 /* Keep long account addresses, printer names and translated actions inside a narrow dock. */
 #cloud-h { overflow-wrap: anywhere; }
-#cloud-h .p-button { max-width: 100%; white-space: normal; }
+#cloud-h .oui-btn { max-width: 100%; white-space: normal; }
 .cs-more { padding: var(--oui-s2) var(--oui-s4) var(--oui-s3); }
 .cs-grow { flex: 1 1 12rem; min-width: 0; }
 .cs-row { display: flex; flex-wrap: wrap; gap: var(--oui-s2); align-items: center; }

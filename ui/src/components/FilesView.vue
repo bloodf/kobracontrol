@@ -1,8 +1,8 @@
 <script setup lang="ts">
 import { computed, nextTick, onBeforeUnmount, ref, watch } from 'vue';
-import Button from 'primevue/button';
-import InputText from 'primevue/inputtext';
-import ToggleSwitch from 'primevue/toggleswitch';
+import Button from '@orca-plugins/ui-foundation/src/ui/Button.vue';
+import InputText from '@orca-plugins/ui-foundation/src/ui/InputText.vue';
+import ToggleSwitch from '@orca-plugins/ui-foundation/src/ui/ToggleSwitch.vue';
 import { fuzzyFilter, OuiEmpty, OuiFileBrowser, OuiHint, OuiIcon, OuiPageHeader, OuiPanel, OuiSwatch, useFileBackend, type OuiFileBackend, type OuiFileBrowserLabels } from '@orca-plugins/ui-foundation/src/components';
 import { printer, refresh } from '@orca-plugins/ui-foundation/src/icons';
 import * as bridge from '../core/bridge';
@@ -188,7 +188,9 @@ watch(target, async source => {
   // The switch and the dialog both disappear with the old browser, including on a host change.
   // Replace lost focus only. Another action may already have moved it elsewhere.
   await nextTick();
-  if (disposed || source !== target.value || !previous || previous.isConnected || document.activeElement !== document.body) return;
+  // Focus is lost when it is on <body> or, when the modal Dialog it was in went away, on that dialog itself (foundation 6.0).
+  const at = document.activeElement;
+  if (disposed || source !== target.value || !previous || previous.isConnected || (at !== document.body && !at?.matches('[role="dialog"], [role="alertdialog"]'))) return;
   const active = storageButtons.value?.querySelector<HTMLElement>('[aria-pressed="true"]');
   (active ?? document.querySelector<HTMLElement>('[data-tab="files"]'))?.focus();
 });
@@ -482,7 +484,7 @@ const labels = computed<OuiFileBrowserLabels>(() => {
 <style>
 .fv-q { width: 220px; max-width: 100%; }
 .fv-print { flex: 1 1 100%; display: grid; gap: var(--oui-s3); min-width: 0; }
-.fv-print > .p-button { justify-self: start; }
+.fv-print > .oui-btn { justify-self: start; }
 .fv-warn { font-size: var(--oui-text-sm); font-weight: 600; color: var(--oui-warning); }
 .fv-mats ul { list-style: none; margin: var(--oui-s1) 0 0; padding: 0; display: grid; gap: var(--oui-s1); }
 .fv-issues { display: grid; gap: 2px; margin: 0; padding: 0; list-style: none; }

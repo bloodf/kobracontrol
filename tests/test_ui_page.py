@@ -1,4 +1,4 @@
-"""Behaviour of the compiled Kobra Control page (Vue 3 + PrimeVue, ui/ -> src/kobracontrol/ui/app.html): its real
+"""Behaviour of the compiled Kobra Control page (Vue 3 + Tailwind CSS 4 + Reka UI, ui/ -> src/kobracontrol/ui/app.html): its real
 production build runs in an owned headless Chrome under a host-like CSP, with a scripted OrcaSlicer bridge
 (ui/tests/page/run.mjs). Needs Node.js (`node` on PATH or NODE=...) and Chrome/Chromium (found automatically or CHROME=...)."""
 

@@ -1,9 +1,9 @@
 <script setup lang="ts">
 import { computed, ref } from 'vue';
-import Button from 'primevue/button';
-import InputNumber from 'primevue/inputnumber';
-import Select from 'primevue/select';
-import ToggleSwitch from 'primevue/toggleswitch';
+import Button from '@orca-plugins/ui-foundation/src/ui/Button.vue';
+import InputNumber from '@orca-plugins/ui-foundation/src/ui/InputNumber.vue';
+import Select from '@orca-plugins/ui-foundation/src/ui/Select.vue';
+import ToggleSwitch from '@orca-plugins/ui-foundation/src/ui/ToggleSwitch.vue';
 import { OuiControlRow, OuiEmpty, OuiPanel } from '@orca-plugins/ui-foundation/src/components';
 import { fan, light, speed, thermometer } from '@orca-plugins/ui-foundation/src/icons';
 import HeaterControl from './HeaterControl.vue';
@@ -12,7 +12,7 @@ import { t, tMaybe, fmt, locale } from '../core/i18n';
 import { acceptDot } from '../core/decimal-input';
 import { parseWhole } from '../core/logic';
 
-// '.' and the locale's own sign both type a decimal (PrimeVue alone reads only the locale's; '100.4' became 1004).
+// '.' and the locale's own sign both type a decimal (InputNumber alone reads only the locale's; '100.4' became 1004).
 const dot = computed(() => acceptDot(locale.value));
 
 // One Controls module, grouped by task: Temperature (the two heaters) and Machine (fan, speed mode, light), every row

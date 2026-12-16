@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, ref } from 'vue';
-import Button from 'primevue/button';
-import InputText from 'primevue/inputtext';
+import Button from '@orca-plugins/ui-foundation/src/ui/Button.vue';
+import InputText from '@orca-plugins/ui-foundation/src/ui/InputText.vue';
 import { OuiDisclosure, OuiEmpty, OuiIcon, OuiPanel } from '@orca-plugins/ui-foundation/src/components';
 import { link as linkIcon, printer, refresh, settings } from '@orca-plugins/ui-foundation/src/icons';
 import CertFinder from './CertFinder.vue';
@@ -71,7 +71,7 @@ async function connect() {
 <style>
 .kc-first-form { padding: 0 var(--oui-s5) var(--oui-s5); }
 .kc-first-address { display: flex; flex-wrap: wrap; justify-content: center; gap: var(--oui-s2); }
-.kc-first-address > .p-inputtext { flex: 0 1 220px; min-width: 0; }
+.kc-first-address > .oui-input { flex: 0 1 220px; min-width: 0; }
 .kc-first-why { padding: 0 var(--oui-s5) var(--oui-s4); overflow-wrap: anywhere; }
 .kc-first-more { justify-content: center; padding: 0 var(--oui-s4) var(--oui-s4); }
 .kc-pick { list-style: none; margin: 0; padding: 0 var(--oui-s4) var(--oui-s4); display: grid; gap: var(--oui-s2); }

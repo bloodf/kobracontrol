@@ -63,7 +63,7 @@ jobs:
             exit 1
           fi
           echo "VERSION=$version" >> "$GITHUB_ENV"
-      # Vue 3 + PrimeVue from ui/ (exact versions, lockfile); the committed page must be exactly what this builds.
+      # Vue 3 + Tailwind CSS 4 and Reka UI from ui/ (exact versions, lockfile); the committed page must be exactly what this builds.
       - name: Build the page from ui/
         working-directory: ui
         run: npm ci --ignore-scripts && npm run build

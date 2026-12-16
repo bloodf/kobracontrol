@@ -5,10 +5,10 @@
 // Cancel / Start print. The plugin checks the answer again; this page only shows the
 // choice and keeps Start print off while it can't be printed.
 import { computed, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue';
-import Button from 'primevue/button';
-import Checkbox from 'primevue/checkbox';
-import InputText from 'primevue/inputtext';
-import ToggleSwitch from 'primevue/toggleswitch';
+import Button from '@orca-plugins/ui-foundation/src/ui/Button.vue';
+import Checkbox from '@orca-plugins/ui-foundation/src/ui/Checkbox.vue';
+import InputText from '@orca-plugins/ui-foundation/src/ui/InputText.vue';
+import ToggleSwitch from '@orca-plugins/ui-foundation/src/ui/ToggleSwitch.vue';
 import { OuiAppBar, OuiBanner, OuiHint, OuiIcon, OuiPrinterSelect, OuiStatus } from '@orca-plugins/ui-foundation/src/components';
 import { ace as aceIcon, clock, play, plate as plateIcon, refresh, settings as settingsIcon, spool } from '@orca-plugins/ui-foundation/src/icons';
 import * as bridge from '../core/bridge';
@@ -120,7 +120,7 @@ const cancel = () => { if (!sent.value) bridge.submit({ cancelled: true }); };
 
 // Capture phase: an open slot picker closes itself first; Escape on the page cancels.
 function onKey(e: KeyboardEvent) {
-  if (e.key === 'Escape' && !document.querySelector('.p-popover, .p-select-overlay')) cancel();
+  if (e.key === 'Escape' && !document.querySelector('[data-oui-overlay="popover"], [data-oui-overlay="select"]')) cancel();
 }
 onMounted(() => {
   bridge.attach();
@@ -242,7 +242,7 @@ onBeforeUnmount(() => document.removeEventListener('keydown', onKey, true));
 <style>
 .pd { max-width: 720px; margin: 0 auto; padding-bottom: 112px; }
 .pd-name { display: grid; gap: var(--oui-s1); }
-.pd-name .p-inputtext { font-weight: 600; }
+.pd-name .oui-input { font-weight: 600; }
 /* The plate's picture on a neutral well (5.0: no block is filled with the plugin's colour), 160 px at most, with the
    printer it was sliced for, its time and its filament beside it. */
 .pd-plate { display: flex; align-items: center; gap: var(--oui-s4); padding: var(--oui-s3) var(--oui-s4); border-radius: var(--oui-radius-lg);
@@ -280,7 +280,7 @@ onBeforeUnmount(() => document.removeEventListener('keydown', onKey, true));
 .pd-bar { position: fixed; inset: auto 0 0 0; z-index: 5; background: var(--oui-surface); border-top: 1px solid var(--oui-border); box-shadow: 0 -6px 16px rgb(0 0 0 / .12); }
 .pd-bar-in { display: flex; flex-wrap: wrap; gap: var(--oui-s2); align-items: center; max-width: 720px; margin: 0 auto; padding: var(--oui-s2) var(--oui-s4); }
 .pd-bar-in > .pd-note { flex: 1 1 100%; }
-.pd-settings.p-button { padding-inline: 0; color: var(--oui-primary-text); }   /* the link colour reads on the bar in both themes */
+.pd-settings.oui-btn { padding-inline: 0; color: var(--oui-primary-text); }   /* the link colour reads on the bar in both themes */
 .pd-actions { display: flex; gap: var(--oui-s2); margin-inline-start: auto; }
 @container oui-page (max-width: 460px) {
   .pd-opts { grid-template-columns: minmax(0, 1fr); }

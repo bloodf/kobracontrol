@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, ref } from 'vue';
-import Button from 'primevue/button';
+import Button from '@orca-plugins/ui-foundation/src/ui/Button.vue';
 import { OuiEmpty, OuiIcon, OuiPanel } from '@orca-plugins/ui-foundation/src/components';
 import { home as homeIcon, move as moveIcon, power } from '@orca-plugins/ui-foundation/src/icons';
 import { s, run, tracker, busy, controlsOff, link, printerName, whyId as pageWhy, whyText } from '../app/store';
@@ -83,7 +83,10 @@ const label = (axis: Axis, sign: 1 | -1) => t('motion.moveLabel', { axis: axis.t
 .kc-jog { display: flex; flex-wrap: wrap; align-items: center; gap: var(--oui-s3) var(--oui-s6); }
 .kc-jogpad { display: flex; align-items: center; gap: var(--oui-s3); }
 .kc-jogxy { display: grid; grid-template: repeat(3, 28px) / repeat(3, 40px); gap: 4px; }
-.kc-jogxy > .p-button, .kc-z > .p-button { width: 100%; height: 100%; min-width: 0; padding: 0; }
+/* The foundation's rules sit in a cascade layer, so these unlayered ones win everywhere: the icon-only Home button keeps its own
+   26px width (as in 5.x, where PrimeVue's icon-only width won) and only fills the row's height; the labelled ones fill the cell. */
+.kc-jogxy > .oui-btn, .kc-z > .oui-btn { height: 100%; min-width: 0; padding: 0; }
+.kc-jogxy > .oui-btn:not(.oui-btn-icon-only), .kc-z > .oui-btn:not(.oui-btn-icon-only) { width: 100%; }
 .kc-up { grid-area: 1 / 2; } .kc-left { grid-area: 2 / 1; } .kc-home { grid-area: 2 / 2; } .kc-right { grid-area: 2 / 3; } .kc-down { grid-area: 3 / 2; }
 .kc-z { display: grid; grid-template: 28px 28px 28px / 40px; gap: 4px; }
 .kc-z > :last-child { grid-row: 3; }
@@ -95,5 +98,5 @@ const label = (axis: Axis, sign: 1 | -1) => t('motion.moveLabel', { axis: axis.t
 .kc-jog-side { flex: 1 1 200px; display: grid; gap: var(--oui-s3); }
 .kc-step { display: flex; flex-wrap: wrap; align-items: center; gap: var(--oui-s2); }
 .kc-seg { display: inline-flex; gap: 2px; padding: 2px; border-radius: var(--oui-radius); background: var(--oui-inset); }
-.kc-seg > .p-button { min-width: 36px; }
+.kc-seg > .oui-btn { min-width: 36px; }
 </style>

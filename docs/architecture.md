@@ -126,7 +126,7 @@ once when it moved; Spooler does the same with Kobra Control's.
 | `pagehost.py` | From ui-foundation (copied by `ui/scripts/emit.mjs`): the bridge's `GET /` page and `/orca/message`, `/orca/poll` channel for OrcaSlicer's Device tab; same-origin and loopback only, API key from OrcaSlicer's fetch wrapper; replies routed per page | no |
 | `service.py` | The connections, shared by the printer agent and the tab; command worker; monitor | no |
 | `plugin.py` | OrcaSlicer glue: printer agent, tab, scripts | yes |
-| `ui/app.html` | The Kobra Control tab: one compiled Vue 3 + PrimeVue page, built from `ui/` | - |
+| `ui/app.html` | The Kobra Control tab: one compiled Vue 3 + Tailwind CSS 4 + Reka UI page, built from `ui/` | - |
 
 Only `plugin.py` imports `orca`, so everything else is tested without OrcaSlicer.
 

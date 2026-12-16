@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, ref, watch } from 'vue';
-import Button from 'primevue/button';
+import Button from '@orca-plugins/ui-foundation/src/ui/Button.vue';
 import { OuiDisclosure, OuiIcon, OuiPanel } from '@orca-plugins/ui-foundation/src/components';
 import KcAlert from './KcAlert.vue';
 import { check, eye, refresh, warning } from '@orca-plugins/ui-foundation/src/icons';
@@ -125,6 +125,6 @@ async function ack(e: UsageEntry) {
 .uc-alerts:empty { display: none; }   /* no stack gap for an empty live region; it comes back with its first message */
 .uc-history { padding-inline: var(--oui-s2); }
 .uc-actions { white-space: nowrap; }
-.uc-actions > .p-button + .p-button { margin-inline-start: var(--oui-s2); }
+.uc-actions > .oui-btn + .oui-btn { margin-inline-start: var(--oui-s2); }
 .uc-recent { margin: 0; padding-inline-start: var(--oui-s4); }
 </style>

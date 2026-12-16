@@ -38,7 +38,7 @@ src/kobracontrol/      plugin sources
 src/kobracontrol/ui/   the tab page and icons
 scripts/build.py       builds the single-file plugin
 tests/                 unit tests, a fake `orca` module and a fake Kobra X (HTTP and MQTT over TLS)
-ui/                    the Vue 3 + PrimeVue project for the tab
+ui/                    the Vue 3 + Tailwind CSS 4 + Reka UI project for the tab
 assets/                README, store and social images
 docs/                  reference documentation (setup, architecture, protocol, release)
 ```
@@ -55,7 +55,7 @@ docs/                  reference documentation (setup, architecture, protocol, r
 
 ## Tests
 
-Write the test first. Every change needs a test that fails without it. `tests/fakes.py` has a fake `orca` module and a fake Kobra X. The page is a Vue 3 + PrimeVue project in `ui/`: change it there, then `cd ui && npm ci --ignore-scripts && npm run build && npm test`. Run the whole suite before you open a pull request.
+Write the test first. Every change needs a test that fails without it. `tests/fakes.py` has a fake `orca` module and a fake Kobra X. The page is a Vue 3 + Tailwind CSS 4 + Reka UI project in `ui/`: change it there, then `cd ui && npm ci --ignore-scripts && npm run build && npm test`. Run the whole suite before you open a pull request.
 
 ## Commits and pull requests
 

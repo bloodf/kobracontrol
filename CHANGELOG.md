@@ -4,6 +4,10 @@ All notable changes are listed here, in the [Keep a Changelog](https://keepachan
 
 ## [Unreleased]
 
+### Changed
+
+- The tab is built on the shared UI foundation 6.0.0 (Tailwind CSS 4 and Reka UI) instead of PrimeVue: the same look and the same controls, in a page about 28 kB smaller and a wheel about 32 kB smaller. The wheel now ships the foundation 6 notices (Clsx, Lucide, Manrope, Reka UI, Tailwind CSS, tailwind-merge, Vue) and none of PrimeVue's.
+
 ### Fixed
 
 - Anycubic Cloud sign-in and renewal work from the browser with Anycubic Slicer Next closed. Switching accounts invalidates pending printer choices, camera requests and file confirmations.

@@ -1,10 +1,10 @@
 <script setup lang="ts">
 import { deviceTab } from '../core/host';
 import { computed, ref } from 'vue';
-import Button from 'primevue/button';
-import InputNumber from 'primevue/inputnumber';
-import InputText from 'primevue/inputtext';
-import ToggleSwitch from 'primevue/toggleswitch';
+import Button from '@orca-plugins/ui-foundation/src/ui/Button.vue';
+import InputNumber from '@orca-plugins/ui-foundation/src/ui/InputNumber.vue';
+import InputText from '@orca-plugins/ui-foundation/src/ui/InputText.vue';
+import ToggleSwitch from '@orca-plugins/ui-foundation/src/ui/ToggleSwitch.vue';
 import { OuiFormRow, OuiFormSection, OuiIcon, OuiStatus } from '@orca-plugins/ui-foundation/src/components';
 import { copy, refresh, upload } from '@orca-plugins/ui-foundation/src/icons';
 import * as bridge from '../core/bridge';
@@ -98,7 +98,7 @@ async function newKey(): Promise<void> {
 
 <style>
 .bs-key { display: flex; flex: 1 1 100%; flex-wrap: wrap; gap: var(--oui-s2); align-items: center; justify-content: flex-end; }
-.bs-key .p-inputtext { flex: 1 1 10rem; min-width: 0; }
+.bs-key .oui-input { flex: 1 1 10rem; min-width: 0; }
 .bs-steps { margin: var(--oui-s1) 0 0; padding-inline-start: 1.25rem; }
 .bs-steps li + li { margin-top: 2px; }
 </style>

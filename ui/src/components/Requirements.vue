@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { deviceTab } from '../core/host';
 import { computed, ref, watch } from 'vue';
-import Button from 'primevue/button';
+import Button from '@orca-plugins/ui-foundation/src/ui/Button.vue';
 import { OuiIcon, OuiRequirementList, OuiStatus, type OuiState } from '@orca-plugins/ui-foundation/src/components';
 import { link as linkIcon, shieldCheck } from '@orca-plugins/ui-foundation/src/icons';
 import { s, run, tracker, controlsOff, checkRequirements, loadSpools, openLink, openSettings, pagePlays, requirement } from '../app/store';

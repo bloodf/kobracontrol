@@ -6,7 +6,7 @@
 // needs a look first, smaller cards from five printers on, and Pause, Resume and Stop on each card with the Dashboard's
 // questions (Stop always, Pause and Resume over the cloud). Nothing here moves or heats.
 import { computed, onBeforeUnmount, ref, watch } from 'vue';
-import Button from 'primevue/button';
+import Button from '@orca-plugins/ui-foundation/src/ui/Button.vue';
 import { OuiEmpty, OuiFleet, OuiIcon, OuiPageHeader, OuiPanel, type OuiFleetPrinter, type OuiState } from '@orca-plugins/ui-foundation/src/components';
 import { camera, pause as pauseIcon, play, stop as stopIcon } from '@orca-plugins/ui-foundation/src/icons';
 import * as bridge from '../core/bridge';

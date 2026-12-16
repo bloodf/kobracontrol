@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, ref } from 'vue';
-import Button from 'primevue/button';
-import InputNumber from 'primevue/inputnumber';
+import Button from '@orca-plugins/ui-foundation/src/ui/Button.vue';
+import InputNumber from '@orca-plugins/ui-foundation/src/ui/InputNumber.vue';
 import { OuiIcon, OuiSpark, type OuiTone } from '@orca-plugins/ui-foundation/src/components';
 import { bed, nozzle, thermometer } from '@orca-plugins/ui-foundation/src/icons';
 import { s, run, tracker, printerName, reported, stale, whyText } from '../app/store';
@@ -10,7 +10,7 @@ import { t, fmt, locale } from '../core/i18n';
 import { acceptDot } from '../core/decimal-input';
 import { heaterPhase, parseTarget } from '../core/logic';
 
-// '.' and the locale's own sign both type a decimal (PrimeVue alone reads only the locale's; '100.4' became 1004).
+// '.' and the locale's own sign both type a decimal (InputNumber alone reads only the locale's; '100.4' became 1004).
 const dot = computed(() => acceptDot(locale.value));
 
 // One heater: what it reads, what it is set to, and the field to change it. Safety rules kept here: a blank field
