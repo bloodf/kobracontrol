@@ -4,6 +4,8 @@ All notable changes are listed here, in the [Keep a Changelog](https://keepachan
 
 ## [Unreleased]
 
+## [0.33.0] - 2026-12-16
+
 ### Changed
 
 - The tab is built on the shared UI foundation 6.0.0 (Tailwind CSS 4 and Reka UI) instead of PrimeVue: the same look and the same controls, in a page about 43 kB smaller and a wheel about 39 kB smaller. The wheel now ships the foundation 6 notices (aria-hidden, Clsx, Floating UI, Lucide, Manrope, ohash, Reka UI, Tailwind CSS, tailwind-merge, TanStack Virtual, Vue, VueUse) and none of PrimeVue's. Needs Chrome 111, Safari 16.4 or newer (Tailwind CSS 4's browser floor).
