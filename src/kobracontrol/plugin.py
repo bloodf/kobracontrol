@@ -707,6 +707,10 @@ def bridge_plan():
     if value("print_host") and not bridged:
         return None   # another print host (Kobralink's, say): not ours to change
     store, printer = get_store(), None
+    if bridged and not store.effective()["bridge_enabled"]:
+        _bridge_done.add(preset.name)
+        sync_bridge()
+        return None   # bridge turned off in Settings: stop it if needed and leave the preset and Printer Agent alone
     if preset.name not in _bridge_done:   # once per preset per session: a bridge turned off in Settings stays off
         _bridge_done.add(preset.name)
         if not store.effective()["bridge_enabled"] and not bridged:   # a preset already on the bridge: the user's

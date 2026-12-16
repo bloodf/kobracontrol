@@ -302,6 +302,19 @@ class Automagic(test_plugin.Base):
                 plugin.apply_bridge_plan(plans[0])
             self.assertEqual(orca.printer_calls, [{"printer_agent": ""}], agent)
 
+    def test_bridge_off_preserves_printer_agent_on_bridged_preset(self):
+        plugin.get_store().update({"bridge_enabled": False})
+        plugin._bridge_done.clear()
+        orca.printer_calls.clear()
+        self.preset = {"name": "My Kobra X", "printer_model": "Anycubic Kobra X", "host_type": "octoprint",
+                       "print_host": "127.0.0.1:%d" % self.port, "printhost_apikey": plugin.bridge_key(),
+                       "printer_agent": "kobracontrol"}
+        self.assertIsNone(plugin.bridge_plan())
+        self.assertIsNone(plugin.bridge_plan())
+        self.assertFalse(plugin.get_store().effective()["bridge_enabled"])
+        self.assertIsNone(plugin._bridge)
+        self.assertEqual(orca.printer_calls, [])
+
     def test_preset_on_the_bridge_already_only_adds_the_pipeline(self):
         plugin.get_store().update({"bridge_enabled": True})
         self.preset.update({"host_type": "octoprint", "print_host": "127.0.0.1:%d" % self.port,
