@@ -93,6 +93,26 @@ class BrowserSignIn(unittest.TestCase):
             self.account.sign_in(self.landed(state="somebody-elses-state"))
         self.assertEqual(self.api.calls, [])
 
+    def test_a_wrong_redirect_or_ambiguous_code_or_state_is_never_exchanged(self):
+        address = self.landed()
+        for text in (address.replace("https://login/", "https://other.example/"),
+                     address.replace("https://login/", "http://login/"),
+                     address + "&state=other", address + "&code=second"):
+            with self.subTest(address=text), self.assertRaises(cloud.CloudError):
+                self.account.sign_in(text)
+        self.assertEqual(self.api.calls, [])
+
+    def test_errors_redact_any_credentials_echoed_by_the_service(self):
+        self.api.answers[OAUTH] = {"code": 0, "msg": "invalid_grant " + CODE}
+        with self.assertRaises(cloud.CloudError) as err:
+            self.account.sign_in(self.landed())
+        self.assertIn("invalid_grant", str(err.exception))
+        self.assertNotIn(CODE, str(err.exception))
+        self.account.sign_in(ACCESS)
+        self.api.answers["/v3/public/loginWithAccessToken"] = {"code": 0, "msg": "expired " + ACCESS}
+        self.assertFalse(self.account.renew())
+        self.assertNotIn(ACCESS, repr(self.logs))
+
     def test_the_code_alone_or_an_address_without_state_is_taken(self):
         self.assertEqual(self.account.sign_in("  %s\n" % CODE), "someone@example.com")
         self.assertEqual(self.api.calls[0]["path"], OAUTH)
@@ -259,6 +279,21 @@ class ServiceAndGuide(unittest.TestCase):
         self.svc.cloud = None
         self.assertEqual(self.svc.cmd_cloud_state()["login_url"], "")
 
+    def test_browser_setup_never_checks_vendor_folders_or_imports_a_sign_in(self):
+        store = settings.Store()
+        store.update({"cloud_enabled": True})
+        sign_in = guide.actions(store, account=self.svc)["sign_in"]
+        with mock.patch.object(cloud, "slicer_dirs", return_value=[self.dir]) as dirs, \
+                mock.patch.object(cloud, "find_slicer_token", return_value=ACCESS) as search:
+            self.svc.cmd_cloud_state()
+            self.assertFalse(sign_in({"values": {"token": ""}})["ok"])
+            self.assertEqual(self.opened, [self.svc.cloud.login_url()])
+            self.assertEqual(self.api.calls, [])
+            dirs.assert_not_called()
+            search.assert_not_called()
+            self.svc.cmd_cloud_find()   # the explicit Settings action remains available
+            search.assert_called_once_with()
+
     def test_the_guide_without_anycubic_slicer_next_gives_the_sign_in_page(self):
         store = settings.Store()
         store.update({"cloud_enabled": True})
@@ -273,13 +308,15 @@ class ServiceAndGuide(unittest.TestCase):
         self.assertTrue(sign_in({"values": {"token": address}})["ok"])
         self.assertTrue(self.svc.cmd_cloud_state()["signed_in"])
 
-    def test_the_guide_with_anycubic_slicer_next_that_finds_nothing_gives_the_sign_in_page(self):
+    def test_the_guide_ignores_a_slicer_next_hint_and_gives_the_browser_sign_in_page(self):
         store = settings.Store()
         store.update({"cloud_enabled": True})
-        account = FakeAccount(token="")
+        account = FakeAccount(token="t")
+        account.cmd_cloud_find = mock.Mock()
         account.cmd_cloud_state = lambda: {"enabled": True, "signed_in": False, "email": "", "slicer_log": True,
                                            "login_url": "https://uc.makeronline.com/login/oauth/authorize?x=1"}
         out = guide.actions(store, account=account)["sign_in"]({"values": {"token": ""}})
+        account.cmd_cloud_find.assert_not_called()
         self.assertFalse(out["ok"])
         self.assertIn("https://uc.makeronline.com/login/oauth/authorize?x=1", out["text"])
 

@@ -5,10 +5,10 @@
 // Cancel / Start print. The plugin checks the answer again; this page only shows the
 // choice and keeps Start print off while it can't be printed.
 import { computed, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue';
-import Button from 'primevue/button';
-import Checkbox from 'primevue/checkbox';
-import InputText from 'primevue/inputtext';
-import ToggleSwitch from 'primevue/toggleswitch';
+import Button from '@orca-plugins/ui-foundation/src/ui/Button.vue';
+import Checkbox from '@orca-plugins/ui-foundation/src/ui/Checkbox.vue';
+import InputText from '@orca-plugins/ui-foundation/src/ui/InputText.vue';
+import ToggleSwitch from '@orca-plugins/ui-foundation/src/ui/ToggleSwitch.vue';
 import { OuiAppBar, OuiBanner, OuiHint, OuiIcon, OuiPrinterSelect, OuiStatus } from '@orca-plugins/ui-foundation/src/components';
 import { ace as aceIcon, clock, play, plate as plateIcon, refresh, settings as settingsIcon, spool } from '@orca-plugins/ui-foundation/src/icons';
 import * as bridge from '../core/bridge';
@@ -21,7 +21,7 @@ import { issueText as issueTextOf, issueTone, slotName } from './slots';
 
 interface Option { key: string; on: boolean; lock: '' | 'setting' | 'unsupported' }
 interface Data {
-  printer: { name: string; host: string; state: string; can_print: boolean; model?: string;
+  printer: { name: string; host: string; state: string; can_print: boolean; model?: string; rinkhals?: boolean;
     /** Kobra print setup before OrcaSlicer's upload, printer busy: the file may be stored without printing. */ upload_only?: boolean;
     /** The saved printer in use and the ones to pick from (Settings > Printers; none: no choice). */ id?: string; choices?: { id: string; name: string; address?: string }[] };
   job: { name?: string; plate?: number; seconds?: number; grams?: number; metres?: number; thumbnail?: string };
@@ -120,7 +120,7 @@ const cancel = () => { if (!sent.value) bridge.submit({ cancelled: true }); };
 
 // Capture phase: an open slot picker closes itself first; Escape on the page cancels.
 function onKey(e: KeyboardEvent) {
-  if (e.key === 'Escape' && !document.querySelector('.p-popover, .p-select-overlay')) cancel();
+  if (e.key === 'Escape' && !document.querySelector('[data-oui-overlay="popover"], [data-oui-overlay="select"]')) cancel();
 }
 onMounted(() => {
   bridge.attach();
@@ -166,9 +166,10 @@ onBeforeUnmount(() => document.removeEventListener('keydown', onKey, true));
 
     <section aria-labelledby="pd-fils" class="pd-section">
       <h2 id="pd-fils" class="oui-sr">{{ t('pd.filaments') }}</h2>
+      <p v-if="D.printer.rinkhals" class="pd-note">{{ t('files.pick.rinkhals') }}</p>
       <div class="pd-chips">
         <SlotPicker v-for="f in D.filaments" :key="f.index" :filament="f" :slots="slots" :tray="trays[String(f.index)] ?? -1"
-                    :disabled="locked" :invalid="invalid(f.index)" @pick="v => pick(f.index, v)" />
+                    :disabled="locked || D.printer.rinkhals" :invalid="invalid(f.index)" @pick="v => pick(f.index, v)" />
       </div>
       <ul v-if="issues.length" class="pd-issues" role="list" aria-live="polite">
         <li v-for="i in issues" :key="i.id" class="pd-note" :data-tone="tone(i)" :data-kind="i.kind">{{ issueText(i) }}</li>
@@ -202,6 +203,7 @@ onBeforeUnmount(() => document.removeEventListener('keydown', onKey, true));
 
     <section class="pd-section" aria-labelledby="pd-o">
       <h2 id="pd-o" class="pd-h">{{ t('pd.options') }}</h2>
+      <p v-if="D.printer.rinkhals" class="pd-note">{{ t('files.optionsRinkhals') }}</p>
       <div class="pd-opts">
         <div v-for="o in shownOptions" :key="o.key" class="pd-opt" :data-option="o.key" :data-locked="(o.lock || locked) || undefined">
           <label :for="`pd-o-${o.key}`">{{ t(OPTION_LABEL[o.key]) }}</label>
@@ -215,7 +217,7 @@ onBeforeUnmount(() => document.removeEventListener('keydown', onKey, true));
           <ToggleSwitch v-model="autoFeed" input-id="pd-o-feed" :disabled="locked" :pt="{ input: { 'aria-describedby': 'pd-o-feed-why' } }" />
         </div>
       </div>
-      <label class="pd-check" for="pd-remember"><Checkbox v-model="remember" input-id="pd-remember" binary :disabled="sent" data-test="remember" />{{ t('pd.remember') }}</label>
+      <label v-if="!D.printer.rinkhals" class="pd-check" for="pd-remember"><Checkbox v-model="remember" input-id="pd-remember" binary :disabled="sent" data-test="remember" />{{ t('pd.remember') }}</label>
     </section>
   </main>
 
@@ -240,7 +242,7 @@ onBeforeUnmount(() => document.removeEventListener('keydown', onKey, true));
 <style>
 .pd { max-width: 720px; margin: 0 auto; padding-bottom: 112px; }
 .pd-name { display: grid; gap: var(--oui-s1); }
-.pd-name .p-inputtext { font-weight: 600; }
+.pd-name .oui-input { font-weight: 600; }
 /* The plate's picture on a neutral well (5.0: no block is filled with the plugin's colour), 160 px at most, with the
    printer it was sliced for, its time and its filament beside it. */
 .pd-plate { display: flex; align-items: center; gap: var(--oui-s4); padding: var(--oui-s3) var(--oui-s4); border-radius: var(--oui-radius-lg);
@@ -278,7 +280,8 @@ onBeforeUnmount(() => document.removeEventListener('keydown', onKey, true));
 .pd-bar { position: fixed; inset: auto 0 0 0; z-index: 5; background: var(--oui-surface); border-top: 1px solid var(--oui-border); box-shadow: 0 -6px 16px rgb(0 0 0 / .12); }
 .pd-bar-in { display: flex; flex-wrap: wrap; gap: var(--oui-s2); align-items: center; max-width: 720px; margin: 0 auto; padding: var(--oui-s2) var(--oui-s4); }
 .pd-bar-in > .pd-note { flex: 1 1 100%; }
-.pd-settings.p-button { padding-inline: 0; color: var(--oui-primary-text); }   /* the link colour reads on the bar in both themes */
+.pd-settings.oui-btn { padding-inline: 0; color: var(--oui-primary-text); }   /* the link colour reads on the bar in both themes */
+.pd-settings.oui-btn:not(:disabled):is(:hover, :active) { color: var(--oui-primary); }   /* hover and press as 5.x drew them */
 .pd-actions { display: flex; gap: var(--oui-s2); margin-inline-start: auto; }
 @container oui-page (max-width: 460px) {
   .pd-opts { grid-template-columns: minmax(0, 1fr); }

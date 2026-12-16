@@ -20,6 +20,7 @@ import math
 import os
 import queue
 import re
+import secrets
 import subprocess
 import sys
 import threading
@@ -77,6 +78,7 @@ DEDICATED = URGENT + BOUNDED + ("spools_cache", "bind", "unbind", "remember_tag"
 OPENERS = ("open_link", "cloud_open_sign_in", "open_diagnostics")   # start a program: run_here on the UI thread
 BUSY = lazy("%s is already running; try again when it ends")
 STALE = lazy("the selected printer changed; nothing was sent to it")
+LINK_CHANGED = lazy("The spool link changed. Check the printer, slot and Spoolman server and try again.")
 NO_PRINTER = lazy("no printer selected: choose an Anycubic printer preset (Kobra X, Kobra 3 or Kobra S1 family) with its IP address")
 CONSOLE_OFF = lazy("the G-code console is off: turn it on under Settings > General > G-code console")
 CONSOLE_RINKHALS = lazy("the G-code console works only with a printer reached through Rinkhals on your network: "
@@ -209,7 +211,8 @@ def can_flags(view):
             "print": idle and not ro and not rinkhals.needs_lan(view),
             "console": idle and not ro and view.get("transport") == "rinkhals",   # gconsole.py: Rinkhals only
             # skip/start is Anycubic's LAN MQTT; neither the cloud orders nor Moonraker (Rinkhals) carry it here
-            "skip": (running or paused) and view.get("transport") not in ("cloud", "rinkhals")}
+            "skip": (running or paused) and bool(view.get("mode_id")) and not ro
+                    and view.get("transport") in (None, "", "lan")}
 
 
 def offline_message(conn, host):
@@ -327,6 +330,7 @@ class Service(LocatingMixin, FilesMixin, JobsMixin, StockMixin, UsageMixin, Clou
         self.spools_path = spools_path   # the last Spoolman list on disk (stale-while-revalidate across restarts)
         self._spool_cache, self._spool_cache_read = None, False   # {"url", "spools"}: the last list read, any printer
         self._smc, self._binds = {}, 0   # the connected Spoolman client by address; binds in flight
+        self._last_links = {}   # one opaque receipt per slot, for Undo and Remember
         self.lock = threading.RLock()
         self._op = threading.local()
         self.connections = {}
@@ -472,8 +476,9 @@ class Service(LocatingMixin, FilesMixin, JobsMixin, StockMixin, UsageMixin, Clou
                 continue
             creds = getattr(getattr(conn, "printer", None), "creds", None)
             connected = bool(conn.connected)
-            out.append({"host": host, "device": str(getattr(creds, "device_id", "") or ""), "connected": connected,
-                        "boxes": conn.view().get("multi_color_box") or [] if connected else []})
+            device = str(getattr(creds, "device_id", "") or "")
+            out.append({"host": host, "device": device if re.fullmatch(r"[A-Za-z0-9_.-]{1,64}", device) else "",
+                        "connected": connected, **peers.feeders(conn.view() if connected else {})})
         return out
 
     def _share_printers(self):
@@ -583,7 +588,8 @@ class Service(LocatingMixin, FilesMixin, JobsMixin, StockMixin, UsageMixin, Clou
         args = args if isinstance(args, dict) else {}
         with self.lock:
             current, target = self.generation, self.target
-        if gen is not None and gen != current:
+        targeted = ("video_delete", "file_delete", "file_print", "bind", "unbind", "stock_assign", "remember_tag")
+        if (gen is not None and gen != current) or (command in targeted and type(gen) is not int):
             self.publish({"type": "reply", "id": request_id, "error": tr(STALE)})
             return
         conn = self.connections.get(target.host) if target else None
@@ -921,6 +927,11 @@ class Service(LocatingMixin, FilesMixin, JobsMixin, StockMixin, UsageMixin, Clou
         self.publish({"type": "camera_error", "reason": reason, "error": connection.public_url(text)})   # ffmpeg names the URL
 
     def _track_loop(self):
+        # close() joins for a bounded time. Only this worker knows when an in-flight booking is settled.
+        with contextlib.closing(self.ledger):
+            self._track_until_closed()
+
+    def _track_until_closed(self):
         retry_at = time.monotonic() + 60
         while not self.closed:
             self._changed.wait(1.0)
@@ -1073,7 +1084,7 @@ class Service(LocatingMixin, FilesMixin, JobsMixin, StockMixin, UsageMixin, Clou
             name, others, prefix = opts["printer_name"], opts["others"], opts["printer_name"] + ": "
         try:
             if selected:   # the tab's own spools and links, so the page shows the new link at once
-                self.cmd_spools()
+                self._read_spools(strict=True)
                 with self.lock:
                     spools, bindings = list(self.spools), dict(self.bindings)
 
@@ -1081,7 +1092,7 @@ class Service(LocatingMixin, FilesMixin, JobsMixin, StockMixin, UsageMixin, Clou
                     self.cmd_bind(g, sid)
             else:
                 smc = self._spoolman(target)
-                spools = [sm.spool_view(s) for s in smc.spools()]
+                spools = [sm.spool_view(s) for s in sm.active_by_id(smc.spools(), strict=True).values()]
                 bindings = sm.bindings_from_locations(spools, name, others)
 
                 def bind(g, sid, old):
@@ -1165,8 +1176,12 @@ class Service(LocatingMixin, FilesMixin, JobsMixin, StockMixin, UsageMixin, Clou
         """Settings > Requirements > Check everything: every connection and permission, read-only (checkup.py)."""
         return checkup.run(self, log=self.log)
 
-    def _task_id(self):
-        return self._conn().view()["task_id"] or "-1"
+    def _job(self, flag, what, job_id):
+        """Use the checked snapshot's task id. A second lookup could name a replacement print."""
+        data = self._allowed(flag, what)
+        if job_id is not None and (not job_id or job_id != data.get("job_id")):
+            raise kobra.KobraError(tr(kobra.JOB_CHANGED))
+        return data
 
     def _answer(self, reply, what, in_progress_ok=False):
         """{"confirmed": True} when the printer reported success; KobraError with its code and msg when it
@@ -1181,17 +1196,20 @@ class Service(LocatingMixin, FilesMixin, JobsMixin, StockMixin, UsageMixin, Clou
             raise
         return {"confirmed": True}
 
-    def cmd_pause(self):
-        self._allowed("pause", tr("pausing"))
-        return self._answer(self._printer().pause_print(self._task_id()), tr("the pause"), True)
+    def cmd_pause(self, job_id=None):
+        printer = self._printer()
+        data = self._job("pause", tr("pausing"), job_id)
+        return self._answer(printer.pause_print(data["task_id"] or "-1"), tr("the pause"), True)
 
-    def cmd_resume(self):
-        self._allowed("resume", tr("resuming"))
-        return self._answer(self._printer().resume_print(self._task_id()), tr("the resume"), True)   # reply action not captured
+    def cmd_resume(self, job_id=None):
+        printer = self._printer()
+        data = self._job("resume", tr("resuming"), job_id)
+        return self._answer(printer.resume_print(data["task_id"] or "-1"), tr("the resume"), True)
 
-    def cmd_stop(self):
-        self._allowed("stop", tr("stopping"))
-        return self._answer(self._printer().stop_print(self._task_id()), tr("the stop"), True)
+    def cmd_stop(self, job_id=None):
+        printer = self._printer()
+        data = self._job("stop", tr("stopping"), job_id)
+        return self._answer(printer.stop_print(data["task_id"] or "-1"), tr("the stop"), True)
 
     def cmd_set_temp(self, nozzle=None, bed=None, chamber=None):
         data = self._allowed("heat", tr("heating"))
@@ -1252,7 +1270,7 @@ class Service(LocatingMixin, FilesMixin, JobsMixin, StockMixin, UsageMixin, Clou
         assist = printer.query_properties()
         return {"sent": all(sent), "assist": kobra.succeeded(assist) if assist and not kobra.is_ack_only(assist) else False}
 
-    def cmd_assist(self, option, on):
+    def cmd_assist(self, option, on, guard=None):
         """Turn one Print Assist switch on or off (idle printer only). option: "autoFeed" (every ACE's auto-feed,
         as Anycubic Slicer Next does) or one of ASSIST, which the printer must have reported as supported."""
         data = self._allowed("print", tr("changing Print Assist"))
@@ -1262,7 +1280,13 @@ class Service(LocatingMixin, FilesMixin, JobsMixin, StockMixin, UsageMixin, Clou
             if not ids:
                 raise kobra.KobraError(tr("no ACE is connected"))
             printer = self._printer()
-            return self._sent(all([printer.set_auto_feed(i, bool(on)) for i in ids]))
+            extra = {"idle": True, "guard": guard} if isinstance(printer, cloud.CloudPrinter) else {}
+            sent = []
+            for i in ids:
+                if guard:
+                    guard()
+                sent.append(printer.set_auto_feed(i, bool(on), **extra))
+            return self._sent(all(sent))
         number = ASSIST.get(option)
         if number is None:
             raise ValueError(tr("unknown Print Assist option %r") % (option,))
@@ -1345,32 +1369,39 @@ class Service(LocatingMixin, FilesMixin, JobsMixin, StockMixin, UsageMixin, Clou
         lines = gconsole.check(script)
         return self._printer().console("\n".join(lines))
 
-    def _running_objects(self):
+    def _running_objects(self, job_id=None):
         """(view, object names of the running file), asked of the printer now (file/fileDetails, read-only)."""
         data = self._data()
         if data["state"] not in ("printing", "paused") or not data["filename"]:
             raise kobra.KobraError(tr("no print is running"))
+        if not can_flags(data)["skip"]:
+            raise kobra.KobraError(tr("Skipping objects requires a supported printer in LAN mode."))
+        if job_id is not None and (not job_id or job_id != data.get("job_id")):
+            raise kobra.KobraError(tr(kobra.JOB_CHANGED))
         raw = self._printer().file_details(data["filename"]).get("objects_skip_parts")
+        # The object lookup may take seconds. Never use the previous file's names on a replacement run.
+        data = self._job("skip", tr("skipping objects"), data["job_id"])
         names = [o.get("name") if isinstance(o, dict) else o for o in raw] if isinstance(raw, list) else []
         return data, [str(n) for n in names if n not in (None, "")]   # None before str(): "None" may be a name (KBR-044)
 
-    def cmd_objects(self):
-        data, names = self._running_objects()
+    def cmd_objects(self, job_id=None):
+        data, names = self._running_objects(job_id)
         known = self.object_shapes.get((self._conn().host, data["filename"]), {})
         return {"filename": data["filename"], "objects": names, "skipped": list(data["skipped_objects"]),
                 "shapes": gcode_check.match_shapes(names, known.get("shapes", {})), "bed": known.get("bed", [])}
 
-    def cmd_skip_objects(self, names):
+    def cmd_skip_objects(self, names, job_id=None):
         if not isinstance(names, list) or not names or not all(isinstance(n, str) and n for n in names):
             raise ValueError(tr("no objects chosen"))
-        data, objects = self._running_objects()
+        printer = self._printer()
+        data, objects = self._running_objects(job_id)
         unknown = [n for n in names if n not in objects]
         if unknown:
             raise ValueError(tr("not in %s: %s; nothing was skipped") % (data["filename"], ", ".join(unknown)))
         names = [n for n in names if n not in data["skipped_objects"]]   # already skipped: not sent again (KBR-044)
         if not names:
             return {"confirmed": True}
-        return self._answer(self._printer().skip_objects(names), tr("the skip"))
+        return self._answer(printer.skip_objects(names), tr("the skip"))
 
     # slots and ACE -----------------------------------------------------------------------------------
 
@@ -1453,13 +1484,25 @@ class Service(LocatingMixin, FilesMixin, JobsMixin, StockMixin, UsageMixin, Clou
     # videos' cmd_videos and cmd_video_delete) -------------------------------------------------------------
 
     def cmd_file_print(self, name, auto_leveling=False, vibration_compensation=False, flow_calibration=False,
-                       timelapse=False, place="", pending=False, trays=None, filaments=None):
-        conn = self._conn()
+                       timelapse=False, place="", pending=False, trays=None, filaments=None, revision=None, cancelled=None):
+        generation, conn, _ = self._ctx()
+
+        def check():
+            self._check_cancelled(cancelled)
+            if (generation is not None and not self._current(generation)) or self._conn() is not conn:
+                raise kobra.KobraError(tr(STALE))
+            if pending is not False:
+                self._check_pending(conn.host, pending)
+
         task = supported_task(conn.view(), {"auto_leveling": auto_leveling, "vibration_compensation": vibration_compensation,
                                             "flow_calibration": flow_calibration, "timelapse": timelapse})
         with conn.start_lock:   # the idle check and print/start of one job at a time (agent jobs too)
-            return super().cmd_file_print(name, *(bool(task[k]) for k in PRINT_OPTIONS), place=place, pending=bool(pending),
-                                          trays=trays, filaments=filaments)
+            check()
+            result = super().cmd_file_print(name, *(bool(task[k]) for k in PRINT_OPTIONS), place=place, pending=pending,
+                                            trays=trays, filaments=filaments, revision=revision, guard=check)
+            if pending:
+                self._finish_pending(conn.host, pending)   # another Start may already be waiting for this lock
+            return result
 
     def _view(self):
         """status.data of the printer this thread works for (FilesMixin reads its slots and mode)."""
@@ -1586,12 +1629,25 @@ class Service(LocatingMixin, FilesMixin, JobsMixin, StockMixin, UsageMixin, Clou
             raise kobra.KobraError(tr("Anycubic Cloud is off: turn it on under Settings > Anycubic Cloud"))
         return self.cloud
 
-    def cmd_cloud_state(self):
+    def _cloud_revision(self, account, owner):
+        """A page can compare sign-ins without seeing the account's credentials or local identity."""
+        if self.cloud is not account or account.identity is not owner:
+            raise kobra.KobraError(tr("The Anycubic account or printer list changed. Refresh the list and choose again."))
+        with self.lock:
+            if getattr(self, "_cloud_ui_owner", None) is not owner:
+                self._cloud_ui_owner, self._cloud_ui_revision = owner, secrets.token_hex(16)
+            return self._cloud_ui_revision
+
+    def cmd_cloud_state(self, with_revision=False):
         account = self.cloud
+        owner = account.identity if with_revision and account else None
         expired = bool(account and getattr(account, "expired", False))   # signed in, but the cloud ended the session for good
-        return {"enabled": account is not None, "signed_in": bool(account and account.signed_in) and not expired, "expired": expired,
-                "email": account.email if account else "", "slicer_log": any(os.path.isdir(d) for d in cloud.slicer_dirs()),
-                "login_url": account.login_url() if account else "", "expires": account.expires if account else 0}
+        state = {"enabled": account is not None, "signed_in": bool(account and account.signed_in) and not expired, "expired": expired,
+                 "email": account.email if account else "", "can_import": account is not None,
+                 "login_url": account.login_url() if account else "", "expires": account.expires if account else 0}
+        if owner is not None:
+            state["account_revision"] = self._cloud_revision(account, owner)
+        return state
 
     def cmd_cloud_find(self):
         """Sign in with the account Anycubic Slicer Next is signed in to, from its logs (read only)."""
@@ -1614,7 +1670,7 @@ class Service(LocatingMixin, FilesMixin, JobsMixin, StockMixin, UsageMixin, Clou
             self.open_url(url)
             return {"opened": True, "url": url}
         except (OSError, ValueError) as e:
-            self.log("kobracontrol: browser not opened for the Anycubic sign-in (%s)" % e)
+            self.log("kobracontrol: browser not opened for the Anycubic sign-in (%s)" % e.__class__.__name__)   # the address carries the login state: never logged
             return {"opened": False, "url": url}
 
     def cmd_open_link(self, url=""):
@@ -1667,18 +1723,28 @@ class Service(LocatingMixin, FilesMixin, JobsMixin, StockMixin, UsageMixin, Clou
         for conn in gone:
             _background(conn.stop, "cloud-stop")
 
-    def cmd_cloud_printers(self):
+    def cmd_cloud_printers(self, with_state=False):
+        account = self._account()
+        owner = getattr(account, "identity", None)
         out = []
-        for p in self._account().printers():
+        for p in account.printers():
             profile = profiles.get(p.get("machine_type"))
             out.append({"id": str(p.get("id") or ""), "name": str(p.get("name") or ""),
                         "model": profile["name"] if profile else str(p.get("machine_type") or ""),
                         "online": str(p.get("device_status")) == "1", "printing": str(p.get("is_printing")) == "2"})
+        # A peer may have signed in during the request. Never adopt that reply into a different account.
+        if self.cloud is not account or getattr(account, "identity", None) is not owner:
+            raise kobra.KobraError(tr("The Anycubic account or printer list changed. Refresh the list and choose again."))
         if self.on_cloud_printers is not None:
             try:
                 self.on_cloud_printers(out)
             except Exception as e:   # the list still answers; the printers are offered again next time
                 self.log("kobracontrol: cloud printers not saved (%s)" % e)
+        if with_state:
+            state = self.cmd_cloud_state(with_revision=True)
+            if not state["signed_in"] or state["account_revision"] != self._cloud_revision(account, owner):
+                raise kobra.KobraError(tr("The Anycubic account or printer list changed. Refresh the list and choose again."))
+            return {"state": state, "printers": out}
         return out
 
     def cmd_printers_found(self):
@@ -1748,7 +1814,7 @@ class Service(LocatingMixin, FilesMixin, JobsMixin, StockMixin, UsageMixin, Clou
             self._spool_cache_read = True
             doc, _ = peers.read_json(self.spools_path)
             if doc and doc.get("v") == 1 and isinstance(doc.get("url"), str) and isinstance(doc.get("spools"), list):
-                self._spool_cache = {"url": doc["url"], "spools": [s for s in doc["spools"] if isinstance(s, dict) and isinstance(s.get("id"), int)]}
+                self._spool_cache = {"url": doc["url"], "spools": sm.active_rows(doc["spools"])}
         c = self._spool_cache
         return c["spools"] if c and c["url"] == url else None
 
@@ -1761,7 +1827,7 @@ class Service(LocatingMixin, FilesMixin, JobsMixin, StockMixin, UsageMixin, Clou
         try:
             smc = self._spoolman(types.SimpleNamespace(spoolman_url=spoolman_url))
             moved = {}
-            for sp in smc.spools():
+            for sp in sm.active_by_id(smc.spools(), strict=True).values():
                 found = sm._split(sp.get("location"))
                 if found and found[0] in renames and 1 <= found[1] <= sm.MAX_SLOTS:
                     moved[sp["id"]] = sm.location_for(renames[found[0]], found[1] - 1)
@@ -1795,9 +1861,17 @@ class Service(LocatingMixin, FilesMixin, JobsMixin, StockMixin, UsageMixin, Clou
         return data, names
 
     def cmd_spools(self):
+        return self._read_spools(strict=False)
+
+    def _read_spools(self, *, strict):
         gen, _, target = self._ctx()
         for _ in range(2):
-            spools = [sm.spool_view(s) for s in self._spoolman(target).spools()]
+            url = target.spoolman_url
+            client = self._spoolman(types.SimpleNamespace(spoolman_url=url))
+            rows = [sm.spool_view(s) for s in sm.active_rows(client.spools())]
+            spools = list(sm.active_by_id(rows, strict=strict).values())
+            if target.spoolman_url != url:   # Spooler's inherited address changed during the read
+                continue
             with self.lock:
                 if gen is not None and gen != self.generation:
                     raise kobra.KobraError(tr(STALE))
@@ -1807,12 +1881,12 @@ class Service(LocatingMixin, FilesMixin, JobsMixin, StockMixin, UsageMixin, Clou
                     continue
                 self.spools = spools
                 if not self._binds:   # a bind in flight has already set its links here; this read may predate its writes
-                    self.bindings = sm.bindings_from_locations(spools, target.name, target.others)
+                    self.bindings = sm.bindings_from_locations(rows, target.name, target.others)
                 out = {"spools": spools, "bindings": {str(k): v for k, v in self.bindings.items()}}
                 break
         else:
             raise kobra.KobraError(tr(STALE))
-        self._remember_spools(target.spoolman_url, spools)
+        self._remember_spools(url, rows)   # retain evidence of conflicting locations across a restart
         self.tell_printer(target)
         return out
 
@@ -1825,7 +1899,8 @@ class Service(LocatingMixin, FilesMixin, JobsMixin, StockMixin, UsageMixin, Clou
             if cached is None:
                 return {"spools": [], "bindings": {}, "cached": False}
             if not self.spools:   # a fresh start or another printer: its links come from the list's locations
-                self.spools, self.bindings = list(cached), sm.bindings_from_locations(cached, target.name, target.others)
+                self.spools = list(sm.active_by_id(cached).values())
+                self.bindings = sm.bindings_from_locations(cached, target.name, target.others)
             return {"spools": list(self.spools), "bindings": {str(k): v for k, v in self.bindings.items()}, "cached": True}
 
     def links_for(self, target):
@@ -1834,10 +1909,62 @@ class Service(LocatingMixin, FilesMixin, JobsMixin, StockMixin, UsageMixin, Clou
         target.spooler_origin = self._spooler_origin
         if not target.spoolman_url:
             return [], {}
-        spools = [sm.spool_view(s) for s in self._spoolman(target).spools()]
-        return spools, sm.bindings_from_locations(spools, target.name, target.others)
+        rows = self._spoolman(target).spools()
+        spools = [sm.spool_view(s) for s in sm.active_by_id(rows).values()]
+        return spools, sm.bindings_from_locations(rows, target.name, target.others)
 
-    def cmd_remember_tag(self, spool_id, tag):
+    @staticmethod
+    def _link_scope(gen, target, url):
+        return gen, target.host, target.name, url, target.spoolman_tag_field
+
+    def _link_result(self, scope, slot, previous, linked):
+        """Keep the server address inside this process. A later change to this slot supersedes the receipt."""
+        with self.lock:
+            out = {"bindings": {str(k): v for k, v in self.bindings.items()}}
+            if previous is not None or linked is not None:
+                out["link_token"] = secrets.token_hex(16)
+                self._last_links[slot] = (out["link_token"], scope, previous, linked)
+            return out
+
+    def _check_link(self, gen, target, slot, token, restore=None, remember=None, tag=""):
+        """A delayed action must still match both the original link and Spoolman's current locations."""
+        if type(slot) is not int or not isinstance(token, str):
+            raise ValueError(tr(LINK_CHANGED))
+        url = target.spoolman_url
+        with self.lock:
+            receipt = self._last_links.get(slot)
+            if not receipt or receipt[:2] != (token, self._link_scope(gen, target, url)):
+                raise ValueError(tr(LINK_CHANGED))
+            previous, linked = receipt[2:]
+            if (remember is not None and remember != linked) or (remember is None and previous != restore):
+                raise ValueError(tr(LINK_CHANGED))
+        client = self._spoolman(types.SimpleNamespace(spoolman_url=url))
+        current = [sm.spool_view(s) for s in sm.active_by_id(client.spools(), strict=True).values()]
+        here = [s["id"] for s in current if not s["archived"] and
+                sm.location_score(s["location"], target.name, slot, target.others)]
+        if here != ([] if linked is None else [linked]):
+            raise ValueError(tr(LINK_CHANGED))
+        if restore is not None and not any(s["id"] == restore and not s["archived"] and not s["location"] for s in current):
+            raise ValueError(tr(LINK_CHANGED))   # do not move a spool someone else has since put away
+        if remember is not None:
+            field = target.spoolman_tag_field
+            live = next((s for s in self._view()["slots"] if s["global_index"] == slot), {})
+            if sm.tag_key(live.get("tag")) != sm.tag_key(tag) or any(
+                    sm.tag_key(s["extra"].get(field)) == sm.tag_key(tag) or
+                    (s["id"] == linked and sm.tag_key(s["extra"].get(field))) for s in current):
+                raise ValueError(tr(LINK_CHANGED))
+        url = target.spoolman_url
+        with self.lock:
+            if not self._link_matches(gen, target, slot, url, receipt):
+                raise ValueError(tr(LINK_CHANGED))
+        return client, current, receipt
+
+    def _link_matches(self, gen, target, slot, url, receipt):
+        # Caller holds the lock and has resolved the Spooler address outside it.
+        return (self._same_list(gen, target) and not self._binds and self.bindings.get(slot) == receipt[3]
+                and self._last_links.get(slot) == receipt and self._link_scope(gen, self.target, url) == receipt[1])
+
+    def cmd_remember_tag(self, spool_id, tag, slot=None, link_token=None):
         """Write a slot's RFID tag (the SKU the printer reports for it) into the spool's tag field in Spoolman, so the
         next time that tag is read the slot links to this spool by itself. Only when a tag field is set in Settings."""
         if not isinstance(spool_id, int) or isinstance(spool_id, bool) or spool_id <= 0:
@@ -1845,12 +1972,31 @@ class Service(LocatingMixin, FilesMixin, JobsMixin, StockMixin, UsageMixin, Clou
         tag = " ".join(tag.split()) if isinstance(tag, str) else ""
         if not tag or len(tag) > sm.TAG_MAX:
             raise ValueError(tr("the slot has no tag to remember"))
-        _, _, target = self._ctx()
+        gen, _, target = self._ctx()
         field = target.spoolman_tag_field if target else ""
         if not field:
             raise ValueError(tr("set a Spoolman tag field under Settings first"))
-        self._spoolman(target).remember_tag(spool_id, field, tag)
+        client, _, receipt = self._check_link(gen, target, slot, link_token, remember=spool_id, tag=tag)
+
+        def before_write(spool):
+            # Field discovery and reading the spool can each outlive the offer shown to the user.
+            if spool is not None:
+                current = (spool["extra"] or {}).get(field)
+                if (spool.get("id") != spool_id or spool.get("archived") or current not in (None, "", '""')
+                        or not sm.location_score(spool.get("location"), target.name, slot, target.others)):
+                    raise ValueError(tr(LINK_CHANGED))
+            live = next((s for s in self._view()["slots"] if s["global_index"] == slot), {})
+            url = target.spoolman_url
+            with self.lock:
+                if (field != target.spoolman_tag_field or sm.tag_key(live.get("tag")) != sm.tag_key(tag)
+                        or not self._link_matches(gen, target, slot, url, receipt)):
+                    raise ValueError(tr(LINK_CHANGED))
+
+        client.remember_tag(spool_id, field, tag, before_write=before_write)
+        url = target.spoolman_url
         with self.lock:   # the page's list knows the tag at once; the next read brings Spoolman's own
+            if not self._link_matches(gen, target, slot, url, receipt):
+                return {}
             self.spools = [{**sp, "extra": {**(sp.get("extra") or {}), field: tag}} if sp["id"] == spool_id else sp
                            for sp in self.spools]
         return {}
@@ -1861,9 +2007,9 @@ class Service(LocatingMixin, FilesMixin, JobsMixin, StockMixin, UsageMixin, Clou
         self.lock."""
         return (gen is None or gen == self.generation) and self.target is not None and _own_url(self.target) == _own_url(target)
 
-    def cmd_bind(self, slot, spool_id):
+    def cmd_bind(self, slot, spool_id, link_token=None):
         """Link a spool to a slot: its Spoolman location becomes "<printer name> S<n>" (the printer is not written)."""
-        if not isinstance(slot, int) or isinstance(slot, bool) or slot < 0:
+        if type(slot) is not int or not 0 <= slot < sm.MAX_SLOTS:
             raise ValueError(tr("no slot chosen"))
         if not isinstance(spool_id, int) or isinstance(spool_id, bool) or spool_id <= 0:
             raise ValueError(tr("no spool chosen"))
@@ -1876,12 +2022,23 @@ class Service(LocatingMixin, FilesMixin, JobsMixin, StockMixin, UsageMixin, Clou
                 known = any(s["id"] == spool_id for s in self.spools)
         if not known:
             raise ValueError(tr("the spool was not found in Spoolman"))
-        smc = self._spoolman(target)
+        url = target.spoolman_url
+        scope = self._link_scope(gen, target, url)
+        if link_token is None:
+            smc, fresh = self._spoolman(types.SimpleNamespace(spoolman_url=url)), None
+        else:
+            smc, fresh, _ = self._check_link(gen, target, slot, link_token, restore=spool_id)
+        if target.spoolman_url != url:
+            raise ValueError(tr(LINK_CHANGED))
         with self.lock:   # every other spool on this slot, the model-name form Spooler may have written included
+            if link_token is not None and (self._binds or self._last_links.get(slot) != (
+                    link_token, scope, spool_id, self.bindings.get(slot))):
+                raise ValueError(tr(LINK_CHANGED))
             if not self._same_list(gen, target):   # review r6: another server's list and links since; nothing is sent
                 raise kobra.KobraError(tr(STALE))
-            previous = {s["id"] for s in self.spools if not s.get("archived") and sm.location_score(s.get("location"), target.name, slot,
-                                                                                                   target.others)}
+            inventory = self.spools if fresh is None else fresh
+            previous = {s["id"] for s in inventory if not s.get("archived") and
+                        sm.location_score(s.get("location"), target.name, slot, target.others)}
             previous.add(self.bindings.get(slot))
             was = dict(self.bindings)   # optimistic: the page's next status already shows the link; undone when refused
             self.bindings = {**{g: s for g, s in self.bindings.items() if s != spool_id and g != slot}, slot: spool_id}
@@ -1899,22 +2056,29 @@ class Service(LocatingMixin, FilesMixin, JobsMixin, StockMixin, UsageMixin, Clou
         finally:
             with self.lock:
                 self._binds -= 1
-        url = target.spoolman_url   # may read Spooler's presence file: not under the lock
+        same_server = target.spoolman_url == url
         with self.lock:
-            here = self._same_list(gen, target)
+            here = same_server and self._same_list(gen, target)
             self._set_locations({spool_id: sm.location_for(target.name, slot), **{o: "" for o in others}}, url, here)
             spools = self.spools if here else None
         if spools:   # empty: the list was dropped meanwhile (Settings), never kept as this server's
             self._remember_spools(url, spools)
         self.links_changed()
-        with self.lock:
-            return {"bindings": {str(k): v for k, v in self.bindings.items()}}
+        return self._link_result(scope, slot, was.get(slot), spool_id)
 
     cmd_bind_spool = cmd_bind   # the name stockview.StockMixin calls
 
-    def cmd_unbind(self, slot):
+    def cmd_unbind(self, slot, link_token=None):
+        if type(slot) is not int or not 0 <= slot < sm.MAX_SLOTS:
+            raise ValueError(tr("no slot chosen"))
         gen, _, target = self._ctx()
+        url = target.spoolman_url
+        scope = self._link_scope(gen, target, url)
+        client = None if link_token is None else self._check_link(gen, target, slot, link_token)[0]
         with self.lock:
+            if link_token is not None and (self._binds or self._last_links.get(slot) != (
+                    link_token, scope, None, self.bindings.get(slot))):
+                raise ValueError(tr(LINK_CHANGED))
             if not self._same_list(gen, target):   # as in cmd_bind: never another server's spool id
                 raise kobra.KobraError(tr(STALE))
             sid = self.bindings.get(slot)
@@ -1923,7 +2087,10 @@ class Service(LocatingMixin, FilesMixin, JobsMixin, StockMixin, UsageMixin, Clou
             self._binds += 1
         try:
             if sid:
-                self._spoolman(target).set_location(sid, "")
+                smc = client or self._spoolman(types.SimpleNamespace(spoolman_url=url))
+                if target.spoolman_url != url:
+                    raise ValueError(tr(LINK_CHANGED))
+                smc.set_location(sid, "")
         except BaseException:
             with self.lock:
                 if sid and self._same_list(gen, target):
@@ -1933,13 +2100,12 @@ class Service(LocatingMixin, FilesMixin, JobsMixin, StockMixin, UsageMixin, Clou
             with self.lock:
                 self._binds -= 1
         if sid:
-            url = target.spoolman_url
+            same_server = target.spoolman_url == url
             with self.lock:
-                here = self._same_list(gen, target)
+                here = same_server and self._same_list(gen, target)
                 self._set_locations({sid: ""}, url, here)
                 spools = self.spools if here else None
             if spools:
                 self._remember_spools(url, spools)
             self.links_changed()
-        with self.lock:
-            return {"bindings": {str(k): v for k, v in self.bindings.items()}}
+        return self._link_result(scope, slot, sid, None)

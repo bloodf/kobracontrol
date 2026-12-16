@@ -8,6 +8,7 @@ import json
 import os
 import posixpath
 import shutil
+import socket
 import stat
 import sys
 import tempfile
@@ -1397,7 +1398,7 @@ class SyncCloud(PluginCase):
         plugin.get_store().update({"cloud_enabled": True})
         made, asked = [], []
         self.patch(cloud, "Account", lambda path, log: made.append(path) or "account")
-        self.patch(plugin.socket, "getaddrinfo", mock.Mock(side_effect=AssertionError("a DNS lookup on the UI thread")))
+        self.patch(socket, "getaddrinfo", mock.Mock(side_effect=AssertionError("a DNS lookup on the UI thread")))
 
         def audit(event, *args):
             if event == "urllib.Request":
@@ -1431,7 +1432,7 @@ class SyncCloud(PluginCase):
     def test_at_load_nothing_is_looked_up(self):
         plugin.get_store().update({"cloud_enabled": True})
         self.patch(cloud, "Account", lambda path, log: "account")
-        self.patch(plugin.socket, "getaddrinfo", _Raises(AssertionError("looked up")))
+        self.patch(socket, "getaddrinfo", _Raises(AssertionError("looked up")))
         svc = types.SimpleNamespace(cloud=None)
         plugin.sync_cloud(svc)
         self.assertEqual(svc.cloud, "account")
@@ -1631,11 +1632,19 @@ class PageBasics(PageCase):
             getattr(self.svc, method).assert_called_once_with()
 
     def test_cmd_generation_must_be_an_int(self):
-        self.page.handle({"type": "cmd", "id": 1, "cmd": "pause", "gen": True})
-        self.page.handle({"type": "cmd", "id": 2, "cmd": "pause", "gen": 3, "args": {"x": 1}})
-        self.page.handle({"type": "cmd", "id": 3, "cmd": "pause", "gen": "3", "args": None})
+        self.page.handle({"type": "cmd", "id": 1, "cmd": "spools", "gen": True})
+        self.page.handle({"type": "cmd", "id": 2, "cmd": "spools", "gen": 3, "args": {"x": 1}})
+        self.page.handle({"type": "cmd", "id": 3, "cmd": "spools", "gen": "3", "args": None})
         self.assertEqual([c.args for c in self.svc.submit.call_args_list],
-                         [(1, "pause", {}, None), (2, "pause", {"x": 1}, 3), (3, "pause", {}, None)])
+                         [(1, "spools", {}, None), (2, "spools", {"x": 1}, 3), (3, "spools", {}, None)])
+
+    def test_print_controls_need_both_a_run_and_a_generation(self):
+        for cmd in ("pause", "resume", "stop", "objects", "skip_objects"):
+            self.page.handle({"type": "cmd", "id": 1, "cmd": cmd, "gen": 3})
+            self.page.handle({"type": "cmd", "id": 2, "cmd": cmd, "args": {"job_id": "abc"}})
+        self.svc.submit.assert_not_called()
+        self.page.handle({"type": "cmd", "id": 3, "cmd": "stop", "gen": 3, "args": {"job_id": "abc"}})
+        self.svc.submit.assert_called_once_with(3, "stop", {"job_id": "abc"}, 3)
 
     def test_cloud_print_setup_offers_no_option_it_would_drop(self):
         """Review r2 (GPT): over Anycubic Cloud the print setup offered levelling and vibration compensation, which the
@@ -1645,6 +1654,8 @@ class PageBasics(PageCase):
         self.assertEqual({(o["key"], o["on"], o["lock"]) for o in options},
                          {(k, False, "unsupported") for k in plugin.printsetup.OPTIONS})
         self.assertEqual(plugin.print_features("192.0.2.5", {"features": {"x": 1}}), {"x": 1})
+        features = plugin.print_features("192.0.2.5", {"transport": "rinkhals", "features": {}})
+        self.assertEqual(features, {key: False for key in plugin.printsetup.FEATURES.values()})
 
     def test_openers_run_on_the_ui_thread(self):
         """Review r2 (Gemini): a link, the Anycubic sign-in or the diagnostics folder opened from a worker thread, where
@@ -1722,6 +1733,24 @@ class PageBrowser(PageCase):
 
 
 class PageTab(PageCase):
+    def test_invalid_combined_record_and_expired_form_never_report_success(self):
+        store = plugin.get_store()
+        store.update({"printers": PRINTERS, "active_printer": "a"})
+        original = store.raw()
+        guard = self.page._config_message()["printer_guard"]
+        changes = {"host": "", "printer_name": "Study", "camera_url": "https://camera.invalid/live"}
+        self.page.handle({"type": "save_settings", "settings": changes, "id": 10, "printer_guard": guard})
+        self.assertEqual(self.replies(10)[0]["invalid"], ["host"])
+        self.assertNotIn("result", self.replies(10)[0])
+        self.assertEqual(store.raw(), original)
+        store.update({"active_printer": "b"})
+        for stale in (guard, None):
+            self.page.handle({"type": "save_settings", "settings": {"camera_url": "https://camera.invalid/live"},
+                              "id": 11, "printer_guard": stale})
+            self.assertIn("error", self.replies(11)[-1])
+            self.assertEqual(store.effective()["camera_url"], "")
+        self.svc.set_target.assert_not_called()
+
     def test_hello_fills_the_presets_address(self):
         plans = []
         self.patch(plugin, "automagic", lambda: None)
@@ -2617,6 +2646,27 @@ class Dialog(PluginCase):
         self.assertEqual(out["value"], ({"trays": {}}, DATA))
         self.assertEqual(plugin._open_dialogs, set())
 
+    def test_print_dialog_refreshes_a_link_even_with_unchanged_printer_slots(self):
+        slot = {"global_index": 0, "box_id": 0, "box_pos": 1, "index": 0, "type": "PLA", "color": [255, 0, 0],
+                "usable": True, "percent": 37}
+        data = {**DATA, "slots": [slot]}
+        link = {0: {"name": "Ruby", "fraction": 0.8}}
+        self.svc.print_snapshot.return_value = (data, link)
+        window, thread, out = self.show()
+        window.on_message({"ready": True})
+        try:
+            wait(lambda: window.posted and window.posted[-1]["slots"][0]["spool"] == "Ruby")
+            self.svc.print_snapshot.return_value = (data, {})
+            wait(lambda: window.posted[-1]["slots"][0]["spool"] == "")
+            self.assertEqual(window.posted[-1]["slots"][0]["fraction"], 0.37)
+            self.svc.print_snapshot.return_value = (data, link)
+            wait(lambda: window.posted[-1]["slots"][0]["fraction"] == 0.8)
+            self.assertEqual(window.posted[-1]["slots"][0]["spool"], "Ruby")
+        finally:
+            window.on_submit({"ok": 1})
+            thread.join(5)
+        self.assertEqual(out["value"], ({"ok": 1}, data))
+
     def test_a_refresh_posts_the_colour_hints_of_the_new_slots(self):
         """Review r5 (Gemini): a spool swapped while the window was open kept the colour hint from when it opened."""
         def slot(rgb):
@@ -2720,6 +2770,19 @@ class Dialog(PluginCase):
 
 
 class AskPrint(PluginCase):
+    def test_unavailable_rinkhals_options_do_not_overwrite_saved_lan_choices(self):
+        svc = FakeSvc()
+        svc.print_snapshot.return_value = ({**DATA, "transport": "rinkhals"}, {})
+        self.patch(plugin, "service", lambda publish=None: svc)
+        plugin.get_store().update({"remember_print_options": True})
+        self.patch(plugin, "_show_print_dialog", lambda page, host, cancel, data, build:
+                   ({"remember": False, "trays": {}, "options": {}}, data))
+        plate = printsetup.plate_summary(os.path.join(self.storage, "missing.3mf"))
+        setup = plugin.ask_print("cube", 1, plate, "10.0.0.2", [], [], {}, None)
+        setup["remember"]()
+        self.assertTrue(plugin.get_store().effective()["remember_print_options"])
+        self.assertIsNone(setup["remember_args"])
+
     def test_the_printer_changed_while_open(self):
         svc = FakeSvc()
         svc.print_snapshot.return_value = (DATA, {})

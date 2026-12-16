@@ -173,9 +173,12 @@ class Server(unittest.TestCase):
             status, data, _ = self.c.request("POST", "/orca/poll", {}, headers={"X-Orca-Session": "%032x" % (n + 1)})
             results.append(status)
         threads = [threading.Thread(target=poll, args=(n,)) for n in range(min(tabs, webaccess.POLLS))]
-        for t in threads:
-            t.start()
-        wait(lambda: len(self.web.channel._sessions) == len(threads))   # every poll is waiting
+        # A burst of unverified connections is deliberately capped. Admit each tab first, then keep
+        # all its polls open at once while the same signed-in client sends further messages.
+        for count, thread in enumerate(threads, 1):
+            thread.start()
+            wait(lambda: len(self.web.channel._sessions) == count)
+        self.assertEqual(len(self.web.channel._sessions), len(threads))
         for n in range(tabs):   # messages from the tabs while their polls wait
             self.assertEqual(self.c.request("POST", "/orca/message", {"type": "lease"},
                                             headers={"X-Orca-Session": "%032x" % (n + 1)})[0], 204)
@@ -323,9 +326,11 @@ class Server(unittest.TestCase):
 
     def test_responses_carry_no_cors_and_strict_headers(self):
         self.c.login(self.token)
+        poll = self.web.channel.poll
         for method, path, body in (("GET", "/", None), ("POST", "/orca/poll", {})):
-            with mock.patch.object(pagehost, "POLL_WAIT", 0.1):
-                _, _, resp = self.c.request(method, path, body)
+            with mock.patch.object(self.web.channel, "poll", lambda sid: poll(sid, wait=0.1)):
+                status, _, resp = self.c.request(method, path, body)
+            self.assertEqual(status, 200)
             headers = {k.lower(): v for k, v in resp.getheaders()}
             self.assertNotIn("access-control-allow-origin", headers)
             self.assertEqual(headers["x-frame-options"], "DENY")

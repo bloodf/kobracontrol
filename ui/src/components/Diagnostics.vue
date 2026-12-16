@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, ref } from 'vue';
-import Button from 'primevue/button';
-import ToggleSwitch from 'primevue/toggleswitch';
+import Button from '@orca-plugins/ui-foundation/src/ui/Button.vue';
+import ToggleSwitch from '@orca-plugins/ui-foundation/src/ui/ToggleSwitch.vue';
 import { OuiFormRow, OuiFormSection, OuiIcon } from '@orca-plugins/ui-foundation/src/components';
 import { clipboard, folder, save } from '@orca-plugins/ui-foundation/src/icons';
 import { run, tracker } from '../app/store';

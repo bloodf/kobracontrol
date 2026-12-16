@@ -28,6 +28,7 @@ import certs  # noqa: E402
 import checkup  # noqa: E402
 import cloud  # noqa: E402
 import connection  # noqa: E402
+import filelock  # noqa: E402
 import files  # noqa: E402
 import kobra  # noqa: E402
 import locate  # noqa: E402
@@ -678,6 +679,52 @@ class Locating(unittest.TestCase):
 # ---------------------------------------------------------------------------------------------- service.py
 
 class ServiceLifecycle(unittest.TestCase):
+    def test_close_releases_the_usage_owner_while_the_service_is_still_referenced(self):
+        path = os.path.join(_tmpdir(self), "ledger.json")
+        svc, _, _ = bare_service(self, ledger_path=path)
+        owner = svc.ledger.store.owner_path(svc.ledger.owner)
+        self.assertTrue(filelock.alive(owner))
+        svc.close()
+        svc.close()
+        self.assertFalse(svc.tracker.is_alive())
+        self.assertFalse(filelock.alive(owner))
+
+    def test_slow_booking_keeps_its_owner_until_the_tracker_exits(self):
+        entered, release = threading.Event(), threading.Event()
+        calls = []
+
+        class SlowSpoolman(FakeSm):
+            def use_weight(self, sid, grams):
+                calls.append((sid, grams))
+                entered.set()
+                if not release.wait(10):
+                    raise AssertionError("booking was not released")
+
+        path = os.path.join(_tmpdir(self), "ledger.json")
+        svc, _, _ = bare_service(self, ledger_path=path, spoolman_factory=SlowSpoolman)
+        owner = svc.ledger.store.owner_path(svc.ledger.owner)
+        self.addCleanup(release.set)
+        job = usage.Job(HOST, "part.gcode", {0: 2.0}, {0: 7}, spoolman_url="http://example.invalid")
+        svc.ledger.add(job)
+        svc.ledger.observe(HOST, "printing", job.path)
+        attach(svc, FakeConn(view=base_view(state="finished", filename=job.path)))
+        svc._changed.set()
+        self.assertTrue(entered.wait(3))
+        try:
+            svc.close()   # its bounded join returns before the in-flight use finishes
+            self.assertTrue(svc.tracker.is_alive())
+            self.assertTrue(filelock.alive(owner))
+            peer, _, _ = bare_service(self, ledger_path=path)
+            self.assertEqual(peer.ledger.unconfirmed, [])
+            self.assertEqual(peer.ledger.pending(), [])
+        finally:
+            release.set()
+            svc.tracker.join(3)
+        self.assertFalse(svc.tracker.is_alive())
+        self.assertEqual(calls, [(7, 2.0)])
+        self.assertEqual(svc.ledger.unconfirmed, [])
+        self.assertFalse(filelock.alive(owner))
+
     def test_unreadable_ledger_is_set_aside_and_logged_at_start(self):
         d = _tmpdir(self)
         path = os.path.join(d, "ledger.json")
@@ -925,7 +972,7 @@ class ServiceCommands(unittest.TestCase):
     def test_an_object_named_none_can_be_skipped_and_skipped_ones_are_not_sent_again(self):
         """KBR-044: None (no name) is dropped before str(); an object really named "None" stays; names already
         skipped are left out of the request."""
-        self.conn._view = {**ace_view(), "state": "printing", "filename": "a.gcode", "skipped_objects": ["A"]}
+        self.conn._view = ace_view(state="printing", filename="a.gcode", job_id="run-1", skipped_objects=["A"])
         self.printer.file_details.return_value = {"objects_skip_parts": ["None", None, "", "A", {"name": None}]}
         self.assertEqual(self.call("objects")["objects"], ["None", "A"])
         self.printer.skip_objects.return_value = {"state": "done", "code": 200}
@@ -1218,8 +1265,58 @@ class ServiceSpoolman(unittest.TestCase):
         with self.bound():
             self.svc.cmd_spools()
             out = self.svc.cmd_bind(0, 2)
-        self.assertEqual(out, {"bindings": {"0": 2}})
+        self.assertEqual(out["bindings"], {"0": 2})
+        self.assertTrue(out["link_token"])
         self.assertEqual(FakeSm.calls, [(2, "Anycubic Kobra X S1"), (1, "")])
+
+    def test_undo_rechecks_the_link_on_the_server_and_rejects_stale_receipts(self):
+        FakeSm.spools_data = [raw_spool(2), raw_spool(5)]
+        with self.bound():
+            token = self.svc.cmd_bind(0, 2)["link_token"]
+            self.assertNotIn("sm.invalid", token)
+            FakeSm.calls.clear()
+            FakeSm.spools_data[0]["location"] = ""
+            FakeSm.spools_data[1]["location"] = "Anycubic Kobra X S1"
+            with self.assertRaises(ValueError):
+                self.svc.cmd_unbind(0, link_token=token)
+            self.assertEqual(FakeSm.calls, [])
+            self.svc.cmd_spools()
+            current = self.svc.cmd_unbind(0)["link_token"]
+            FakeSm.calls.clear()
+            FakeSm.spools_data[1]["location"] = "Other Kobra S4"
+            with self.assertRaises(ValueError):
+                self.svc.cmd_bind(0, 5, link_token=current)
+            self.assertEqual(FakeSm.calls, [])
+            FakeSm.spools_data[1]["location"] = ""
+            self.svc.cmd_bind(0, 5, link_token=current)
+            self.assertEqual(FakeSm.calls, [(5, "Anycubic Kobra X S1")])
+            with self.assertRaises(ValueError):
+                self.svc.cmd_unbind(0, link_token=token)
+            self.assertEqual(len(FakeSm.calls), 1)
+
+    def test_undo_expires_for_another_inherited_server_or_printer(self):
+        FakeSm.spools_data = [raw_spool(5)]
+        self.target.own_spoolman_url = ""
+        self.target.spooler_origin = lambda: "http://a.invalid:8000"
+        with self.bound():
+            token = self.svc.cmd_bind(0, 5)["link_token"]
+            self.target.spooler_origin = lambda: "http://a.invalid:8001"
+            with self.assertRaises(ValueError):
+                self.svc.cmd_unbind(0, link_token=token)
+        self.target = attach(self.svc, self.conn, spoolman_url="http://a.invalid:8000")
+        with self.bound(), self.assertRaises(ValueError):
+            self.svc.cmd_unbind(0, link_token=token)
+        self.assertEqual(FakeSm.calls, [(5, "Anycubic Kobra X S1")])
+
+    def test_undo_a_replacement_restores_only_the_previous_spool(self):
+        FakeSm.spools_data = [raw_spool(2), raw_spool(5, location="Anycubic Kobra X S1")]
+        with self.bound():
+            token = self.svc.cmd_bind(0, 2)["link_token"]
+            FakeSm.calls.clear()
+            with self.assertRaises(ValueError):
+                self.svc.cmd_unbind(0, link_token=token)
+            self.svc.cmd_bind(0, 5, link_token=token)
+            self.assertEqual(FakeSm.calls, [(5, "Anycubic Kobra X S1"), (2, "")])
 
     def test_a_failed_bind_keeps_a_bind_made_meanwhile(self):
         """Neon review #11: a refused bind put back the whole links dict it saw first, wiping another slot's link made
@@ -1320,9 +1417,9 @@ class ServiceCloud(unittest.TestCase):
         for cmd in (svc.cmd_cloud_find, svc.cmd_cloud_sign_out, svc.cmd_cloud_printers):
             with self.assertRaises(kobra.KobraError):
                 cmd()
-        with mock.patch.object(cloud, "slicer_dirs", return_value=[]):
+        with mock.patch.object(cloud, "slicer_dirs", side_effect=AssertionError("unexpected vendor lookup")):
             self.assertEqual(svc.cmd_cloud_state(), {"enabled": False, "signed_in": False, "expired": False, "email": "",
-                                                     "slicer_log": False, "login_url": "", "expires": 0})
+                                                     "can_import": False, "login_url": "", "expires": 0})
 
     def test_find_sign_in_from_the_slicer_logs(self):
         svc, _, _ = bare_service(self)
@@ -1341,9 +1438,9 @@ class ServiceCloud(unittest.TestCase):
         self.assertEqual(svc.cloud.tokens, ["tok", "t2"])
         self.assertEqual(svc.cmd_cloud_sign_out(), {})
         self.assertTrue(svc.cloud.signed_out)
-        with mock.patch.object(cloud, "slicer_dirs", return_value=[_tmpdir(self)]):
+        with mock.patch.object(cloud, "slicer_dirs", side_effect=AssertionError("unexpected vendor lookup")):
             self.assertEqual(svc.cmd_cloud_state(), {"enabled": True, "signed_in": True, "expired": False, "email": "a@b.c",
-                                                     "slicer_log": True, "login_url": "https://uc.makeronline.com/login/oauth/authorize?state=s",
+                                                     "can_import": True, "login_url": "https://uc.makeronline.com/login/oauth/authorize?state=s",
                                                      "expires": 0})
 
     def test_cloud_printer_list_names_models_and_flags(self):
@@ -1594,7 +1691,7 @@ class GcodeSummary(unittest.TestCase):
 
     def test_missing_file_gives_empty_values(self):
         self.assertEqual(printsetup.gcode_summary(os.path.join(_tmpdir(self), "none.gcode")),
-                         {"thumbnail": "", "seconds": 0, "grams": 0.0, "metres": 0.0, "filaments": {}})
+                         {"thumbnail": "", "seconds": 0, "grams": 0.0, "metres": 0.0, "filaments": {}, "virtual": []})
 
     def test_oversized_preview_is_left_out(self):
         pic = "; thumbnail begin 9x9 1\n" + ("; " + "A" * 76 + "\n") * (printsetup.THUMB_MAX // 57 + 10) + "; thumbnail end\n"
@@ -1660,6 +1757,10 @@ class PlateSummary(unittest.TestCase):
 
     def test_damaged_xml_is_ignored(self):
         self.assertEqual(printsetup.plate_summary(self.make_3mf("<config><plate>"), 2)["filaments"], {})
+
+    def test_missing_file_gives_empty_values(self):
+        self.assertEqual(printsetup.plate_summary(os.path.join(_tmpdir(self), "none.3mf")),
+                         {"thumbnail": "", "seconds": 0, "grams": 0.0, "metres": 0.0, "filaments": {}, "virtual": []})
 
 
 # ---------------------------------------------------------------------------------------------- peers.py

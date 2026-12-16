@@ -15,7 +15,7 @@ import { activeId, printerChoices, printers, usePrinter } from './app/printers';
 import { t } from './core/i18n';
 import { remote } from './core/host';
 import { signOut } from './core/remote';
-import Button from 'primevue/button';
+import Button from '@orca-plugins/ui-foundation/src/ui/Button.vue';
 
 const stop = start();
 const stopSettings = installSettings();

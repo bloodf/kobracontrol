@@ -1,6 +1,16 @@
 """The plugin's own texts in Simplified Chinese, keyed by the English text (i18n.tr). Placeholders keep their order."""
 
 TEXT = {
+    'The cloud file list is incomplete. Refresh the list before continuing.': '云端文件列表不完整。请刷新列表后再继续。',
+    'The current print uses %s. Remove it from the selection before deleting.': '当前打印任务正在使用 %s。删除前请取消选择该文件。',
+    'This ffmpeg build cannot read FLV input.': '此 ffmpeg 版本无法读取 FLV 输入。',
+    'ffmpeg could not read the camera stream.': 'ffmpeg 无法读取摄像头视频流。',
+    'The saved printer changed. Review the latest settings. Discard restores the saved values.': '已保存的打印机已更改。请查看最新设置。选择“放弃”可恢复已保存的值。',
+    'The spool link changed. Check the printer, slot and Spoolman server and try again.': '线轴关联已更改。请检查打印机、料槽和 Spoolman 服务器，然后重试。',
+    'The file changed. Select it again and check the details.': '文件已更改。请重新选择并检查详细信息。',
+    'the print changed. Nothing was sent. Check the current print and try again.': '打印任务已更改。未发送任何命令。请检查当前任务并重试。',
+    'Skipping objects requires a supported printer in LAN mode.': '跳过对象需要在局域网模式下使用受支持的打印机。',
+    'skipping objects': '跳过对象',
     # printer states, named inside sentences
     'idle': '空闲',
     'printing': '打印中',
@@ -436,8 +446,18 @@ TEXT = {
     'Anycubic did not take this sign-in (%s): it lasts 5 minutes and works once; sign in at Anycubic again': 'Anycubic 未接受此次登录（%s）：它有效 5 分钟且只能使用一次；请重新在 Anycubic 登录',
     'Anycubic accepted the sign-in but returned no account token': 'Anycubic 接受了登录，但没有返回账户令牌',
     'Your Anycubic sign-in has ended. Sign in again under Settings > Anycubic Cloud.': '你的 Anycubic 登录已过期。请在“设置 > Anycubic Cloud”中重新登录。',
-    "Anycubic's sign-in page is open in your browser (if not, open %s ). Sign in there. The browser then shows a page that can't open (its address starts with https://login/?code=): copy that whole address, paste it here and press Next.": 'Anycubic 登录页面已在浏览器中打开（如果没有，请打开 %s ）。请在那里登录。之后浏览器会显示一个无法打开的页面（地址以 https://login/?code= 开头）：复制完整地址，粘贴到这里并点击“下一步”。',
-    "Anycubic Cloud only: press Next to get the address of Anycubic's sign-in page. Sign in there in your browser, then paste the address the browser ends on here. Over the local network, press Next.": '仅限 Anycubic Cloud：点击“下一步”获取 Anycubic 登录页面的地址。在浏览器中登录后，把浏览器最后停留的地址粘贴到这里。使用局域网时，直接点击“下一步”。',
+    "You can also open %s": "您也可以打开 %s",
+    "The browser didn't open. Copy this address into your browser to sign in. %s": "浏览器未打开。请将此地址复制到浏览器中登录。%s",
+    "After signing in, copy the full https://login/?code= address only if the page cannot load. Paste it here and press Next. If the page loads, do not paste the address. Sign in again.": "登录后，仅当页面无法加载时，才可复制以 https://login/?code= 开头的完整地址。将其粘贴到此处并点击“下一步”。如果页面能加载，请勿粘贴地址。请重新登录。",
+    "Check that you signed in to the right Anycubic account, registered the printer there and turned off LAN mode. Then search again.": "请确认您登录了正确的 Anycubic 账户，已将打印机注册到该账户，并已关闭局域网模式。然后重新搜索。",
+    "The Anycubic account or printer list changed. Refresh the list and choose again.": "Anycubic 账户或打印机列表已更改。请刷新列表并重新选择。",
+    "LAN mode: press Next. Anycubic Cloud: open the sign-in page with the button below, or copy its link.": '局域网模式：点击“下一步”。Anycubic Cloud：用下方按钮打开登录页面，或复制其链接。',
+    'Open Anycubic sign-in': '打开 Anycubic 登录',
+    'Copy link': '复制链接',
+    'Link copied': '链接已复制',
+    'The link is selected. Copy it with Ctrl+C (Windows) or Cmd+C (Mac).': '链接已选中。按 Ctrl+C（Windows）或 Cmd+C（Mac）复制。',
+    "Anycubic's sign-in page is not available now.": 'Anycubic 登录页面暂时无法使用。',
+    "Anycubic's sign-in page opened in your browser.": '已在浏览器中打开 Anycubic 登录页面。',
     'Address after signing in': '登录后的地址',
     'The whole address or just its code works, and so does a token (starts with eyJ).': '可以填写完整地址或仅填写其中的代码，也可以填写令牌（以 eyJ 开头）。',
     # Try again on a failed Spoolman booking (usage.cmd_usage_retry)

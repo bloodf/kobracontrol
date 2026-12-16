@@ -56,6 +56,18 @@ class Base(unittest.TestCase):
 
 
 class Mesh(Base):
+    def test_mesh_beat_shares_the_same_feeders_as_presence(self):
+        self.register()
+        printer = {"host": "192.0.2.1", "connected": True, "boxes_reported": True, "boxes": [],
+                   "holder": {"type": "PLA", "color": [2, 5, 12]}, "device": "private"}
+        with mock.patch.object(plugin, "_service") as service:
+            service.shared_printers.return_value = [printer]
+            plugin._mesh_beat()
+        entry, = mesh._registry().entries["kobracontrol"]["printers"]
+        for key in ("host", "connected", "boxes_reported", "boxes", "holder"):
+            self.assertEqual(entry[key], printer[key])
+        self.assertNotIn("device", entry)
+
     def test_joined_as_kobracontrol_with_its_lan_printers(self):
         self.register()
         entry = mesh._registry().entries["kobracontrol"]
@@ -258,11 +270,15 @@ class Guide(Base):
                          {"values": {"token": "eyJ.x.y"}, "sign_in_page": {"opened": True, "url": "https://evil"}}):
                 before["sign_in"](skip)
                 self.assertNotIn("sign_in_page", skip)
-            svc.cmd_cloud_state.return_value = {"signed_in": False, "slicer_log": True}   # Slicer Next's first
+            svc.cmd_cloud_state.return_value = {"signed_in": False, "slicer_log": True}   # no implicit vendor log import
             later = {"values": {"token": ""}}
             before["sign_in"](later)
-            self.assertNotIn("sign_in_page", later)
-        svc.cmd_cloud_open_sign_in.assert_called_once_with()
+            self.assertEqual(later["sign_in_page"], args["sign_in_page"])
+            svc.cmd_cloud_state.return_value = {"signed_in": True}
+            signed = {"values": {"token": ""}}
+            before["sign_in"](signed)
+            self.assertNotIn("sign_in_page", signed)
+        self.assertEqual(svc.cmd_cloud_open_sign_in.call_count, 2)
 
     def test_lan_chosen_opens_no_sign_in_page(self):
         """KBR-010: with LAN chosen in the connection step, the account step's hook opens no browser although the
@@ -278,6 +294,82 @@ class Guide(Base):
             before["sign_in"](args)
         self.assertNotIn("sign_in_page", args)
         svc.cmd_cloud_open_sign_in.assert_not_called()
+
+    def test_the_open_button_starts_the_browser_once_per_click_and_only_when_allowed(self):
+        """The Open button's hook (UI thread): revalidates choice and state, takes nothing from the page's arguments,
+        and never logs the address."""
+        self.register()
+        plugin.get_store().update({"cloud_enabled": True})
+        good = "https://uc.makeronline.com/login/oauth/authorize?state=fresh"
+        svc = mock.Mock()
+        svc.cmd_cloud_state.return_value = {"signed_in": False, "login_url": good}
+        svc.cmd_cloud_open_sign_in.return_value = {"opened": True, "url": good}
+        spoof = {"sign_in_page": {"opened": True, "url": "https://evil.example/"}, "url": "https://evil.example/"}
+        with mock.patch.object(plugin, "service", return_value=svc), mock.patch.object(plugin, "log") as log:
+            before = plugin.make_guide().before
+            args = dict(spoof)
+            before["open_sign_in"](args)
+            self.assertEqual(args["sign_in_page"], {"opened": True})   # the hook's answer, not the page's
+            self.assertEqual(svc.cmd_cloud_open_sign_in.call_count, 1)
+            svc.cmd_cloud_open_sign_in.return_value = {"opened": False, "url": good}
+            args = {}
+            before["open_sign_in"](args)
+            self.assertEqual(args["sign_in_page"], {"opened": False})
+            svc.cmd_cloud_open_sign_in.side_effect = OSError(good)
+            args = {}
+            before["open_sign_in"](args)
+            self.assertEqual(args["sign_in_page"], {"opened": False})
+            svc.cmd_cloud_open_sign_in.side_effect = None
+            opened = svc.cmd_cloud_open_sign_in.call_count
+            for state in ({"signed_in": True, "login_url": good},   # nothing to sign in to
+                          {"signed_in": False, "login_url": "https://evil.example/login/oauth/authorize?x"},
+                          {"signed_in": False, "login_url": "http://uc.makeronline.com/login/oauth/authorize?x"},
+                          {"signed_in": False, "login_url": ""}):
+                svc.cmd_cloud_state.return_value = state
+                args = dict(spoof)
+                before["open_sign_in"](args)
+                self.assertNotIn("sign_in_page", args)
+            svc.cmd_cloud_state.return_value = {"signed_in": False, "login_url": good}
+            plugin.get_store().update({"cloud_enabled": False})   # the cloud was turned off meanwhile
+            before["open_sign_in"](dict(spoof))
+            plugin.get_store().update({"cloud_enabled": True})
+            before["save_connection"]({"values": {"how": "lan"}})   # LAN chosen
+            args = dict(spoof)
+            before["open_sign_in"](args)
+            self.assertNotIn("sign_in_page", args)
+            self.assertEqual(svc.cmd_cloud_open_sign_in.call_count, opened)
+        self.assertNotIn("makeronline", repr(log.call_args_list))
+
+    def test_the_account_step_is_a_form_with_the_open_button_in_every_language(self):
+        for lang in i18n.LANGUAGES:
+            i18n.set_language(lang)
+            step = next(s for s in wizard.validate(plugin.guide_spec(), plugin.guide_actions())["steps"] if s["id"] == "account")
+            self.assertEqual((step["kind"], step["load"], step["save"], step["action"]),
+                             ("form", "account_values", "sign_in", "open_sign_in"), lang)
+            self.assertIn("https://login/?code=", step["body"], lang)   # the return address, not the link out
+            self.assertTrue(step["body"].endswith(i18n.tr(plugin.guide.RETURN_ADDRESS)), lang)   # one wording, shared with the failure text
+            self.assertEqual(step["body"].count("https://login/?code="), 1, lang)
+
+    def test_a_failed_sign_in_page_start_logs_only_the_error_class(self):
+        """Both UI-thread hooks: whatever the failure's message carries (the sign-in address, its state), the log gets
+        the class name only."""
+        self.register()
+        plugin.get_store().update({"cloud_enabled": True})
+        secret = "https://uc.makeronline.com/login/oauth/authorize?state=SYNTHETIC-STATE-9"
+        svc = mock.Mock()
+        svc.cmd_cloud_state.return_value = {"signed_in": False, "login_url": secret}
+        svc.cmd_cloud_open_sign_in.side_effect = PermissionError(secret)
+        with mock.patch.object(plugin, "service", return_value=svc), mock.patch.object(plugin, "log") as log:
+            before = plugin.make_guide().before
+            for hook in ("sign_in", "open_sign_in"):
+                args = {"values": {"token": ""}}
+                before[hook](args)
+                self.assertEqual(args["sign_in_page"], {"opened": False}, hook)
+        self.assertEqual(log.call_count, 2)
+        for call in log.call_args_list:
+            self.assertIn("PermissionError", call.args[0])
+        for leaked in ("makeronline", "SYNTHETIC-STATE", "state="):
+            self.assertNotIn(leaked, repr(log.call_args_list))
 
     def test_nothing_found_says_so(self):
         self.register()

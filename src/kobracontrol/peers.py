@@ -14,7 +14,8 @@ writes a small presence file, refreshed every HEARTBEAT seconds while it is load
 Kobra Control's presence also lists every LAN printer it holds a connection to, while active:
 
     "printers": [{"host": "<address>", "device": "<device id or "">", "connected": bool,
-                  "boxes": [<multiColorBox/report "multi_color_box" boxes, merged as kobra.State keeps them>]}]
+        "boxes_reported": bool, "boxes": [<merged box IDs and public slot fields>],
+        "holder": <optional user-set material and colour when no boxes were reported>}]
 
 Kobra 3/S1 printers take one MQTT client only, so Spooler reads such a printer's slots from here and does not
 log in itself while it is listed (connected or still connecting).
@@ -38,6 +39,7 @@ import json
 import os
 import re
 import secrets
+import stat
 import threading
 import time
 import urllib.parse
@@ -45,6 +47,7 @@ import urllib.parse
 import filelock
 from filmatch import _replace   # os.replace retried while Windows refuses it to a reader
 from i18n import lazy, tr
+from spoolman import MAX_SLOTS, active_by_id
 
 SCHEMA = "orca-plugin-presence"
 VERSION = 1
@@ -96,16 +99,90 @@ def peer_file(root, plugin, name=PRESENCE_FILE):
     return os.path.join(root, plugin, name) if root else ""
 
 
-def read_json(path):
-    """(object, problem): the parsed JSON object, or None and why ("missing", "unreadable", "not an object")."""
+def _identified_print(record):
+    return isinstance(record, dict) and isinstance(record.get("id"), str) and bool(record["id"])
+
+
+def _confirmed_rows(record):
+    """Only new, individually confirmed records support adding a missing slot."""
+    rows = record.get("slots")
+    if (record.get("confirmed_slots") is not True or not re.fullmatch("[0-9a-f]{32}", record["id"])
+            or not 0 < (_num(record.get("finished_at")) or 0) < 1e12
+            or any(not isinstance(record.get(k), str) for k in ("file", "printer", "model", "spoolman"))
+            or not isinstance(rows, list) or not 0 < len(rows) <= MAX_SLOTS):
+        raise ValueError("invalid print confirmation")
+    result = {}
+    for row in rows:
+        slot = row.get("slot") if isinstance(row, dict) else None
+        if type(slot) is not int or not 0 <= slot < MAX_SLOTS or slot in result:
+            raise ValueError("ambiguous print slot")
+        spool, grams = row.get("spool"), _num(row.get("grams"))
+        if ("spool" not in row or (spool is not None and (type(spool) is not int or spool <= 0))
+                or grams is None or not 0 < grams < 1e12 or round(grams, 2) != grams):
+            raise ValueError("invalid confirmed amount")
+        result[slot] = row
+    if not any(row["spool"] for row in rows):
+        raise ValueError("no confirmed spool")
+    return result
+
+
+def _add_print(prints, record):
+    """Append a print or extend it in place. Old snapshots and conflicting amounts are immutable."""
+    matches = [p for p in prints if p["id"] == record["id"]]
+    rows = _confirmed_rows(record) if "confirmed_slots" in record else None
+    if not matches:
+        prints.append(record)
+        return True
+    if rows is None:
+        return False
+    fields = ("spoolman", "finished_at", "file", "printer", "model")
+    if len(matches) != 1 or any(matches[0].get(k) != record.get(k) for k in fields):
+        raise ValueError("conflicting print identity")
+    old = _confirmed_rows(matches[0])
+    for slot in rows.keys() & old.keys():
+        if any(rows[slot][key] != old[slot][key] for key in ("grams", "spool")):
+            raise ValueError("conflicting print slot")
+    if rows.keys() <= old.keys():
+        return False
+    combined = {**rows, **old}
+    matches[0]["slots"] = [combined[k] for k in sorted(combined)]
+    return True
+
+
+def _unique_object(pairs):
+    obj = dict(pairs)
+    if len(obj) != len(pairs):
+        raise ValueError("duplicate JSON key")
+    return obj
+
+
+def _finite_float(text):
+    value = float(text)
+    if _num(value) is None:
+        raise ValueError("non-finite JSON number")
+    return value
+
+
+def read_json(path, *, raise_io=False):
+    """Return (object, problem). Writers can distinguish a temporary I/O failure from invalid JSON."""
     if not path:
         return None, "missing"
     try:
+        history = os.path.basename(path) == PRINTS_FILE
+        if history and not stat.S_ISREG(os.lstat(path).st_mode):
+            return None, "unreadable"
         with open(path, encoding="utf-8") as f:
-            data = json.load(f)
+            if history:   # this document is written back: don't silently discard a key or write Infinity
+                data = json.load(f, object_pairs_hook=_unique_object, parse_float=_finite_float, parse_constant=_finite_float)
+            else:
+                data = json.load(f)
     except FileNotFoundError:
         return None, "missing"
-    except (OSError, ValueError):
+    except OSError:
+        if raise_io:
+            raise
+        return None, "unreadable"
+    except ValueError:
         return None, "unreadable"
     return (data, "") if isinstance(data, dict) else (None, "not an object")
 
@@ -134,6 +211,44 @@ def _num(value):
 
 def _text(value):
     return value[:TEXT_MAX] if isinstance(value, str) else ""
+
+
+def _slot(raw):
+    """Only the feeder fields Spooler reads. Never publish raw reports, RFID tags, URLs or settings."""
+    if not isinstance(raw, dict):
+        return {}
+    out = {}
+    for key in ("index", "status", "consumables_percent"):
+        n = _num(raw.get(key))
+        if n is not None and 0 <= n <= 255:
+            out[key] = n
+    if "index" in raw and "index" not in out:
+        out["index"] = None   # an invalid index must not become a positional one
+    material = _text(raw.get("type"))
+    if material and "://" not in material:
+        out["type"] = material[:32]
+    rgb = raw.get("color")
+    if isinstance(rgb, list) and len(rgb) >= 3 and all(type(n) is int and 0 <= n <= 255 for n in rgb[:3]):
+        out["color"] = rgb[:3]
+    return out
+
+
+def feeders(view):
+    """Waiting, reported empty, or actual feeders. Keep the head's box -1 and each slot's own index."""
+    raw = view.get("multi_color_box")
+    boxes = []
+    for box in raw[:17] if isinstance(raw, list) else ():
+        bid = box.get("id") if isinstance(box, dict) else None
+        if type(bid) is int and -1 <= bid < 16:
+            slots = box.get("slots")
+            boxes.append({"id": bid, "slots": [_slot(s) for s in slots[:4]] if isinstance(slots, list) else []})
+    reported = view.get("boxes_reported") is True and (bool(boxes) or raw == [])
+    out = {"boxes_reported": reported, "boxes": boxes}
+    if reported and not boxes:
+        held = _slot(view.get("holder"))
+        if "type" in held and "color" in held:
+            out["holder"] = {"type": held["type"], "color": held["color"]}
+    return out
 
 
 def peer_status(doc, now=None, pid=None, plugin=SPOOLER):
@@ -236,8 +351,7 @@ def parse_stock(doc, presence, now=None):
     spools = doc.get("spools")
     if not isinstance(spools, list):
         return {**out, "key": "", "state": "error", "code": "no_list", "text": tr("Spooler's stock list holds no spools list.")}
-    rows = [r for r in (_row(s) for s in spools[:STOCK_MAX]) if r]
-    out["rows"] = rows
+    out["rows"] = [_row(s) for s in active_by_id(spools[:STOCK_MAX]).values()]
     age = None if out["ts"] is None else now - out["ts"]
     if age is None or age > STOCK_STALE or age < -FUTURE_SLACK:
         out.update(state="stale", code="stale", text=tr("Spooler's stock list may be out of date."))
@@ -356,6 +470,7 @@ class SpoolerLink:
         self.stock_until = 0.0
         self.stock_request = 0
         self._prints_lock = threading.Lock()
+        self._pending_prints = {}  # confirmed local receipts only, never requests to Spoolman
         self.presence = Presence(root, SELF, version, wants=self._wants, log=log, clock=clock)
 
     def _wants(self):
@@ -387,21 +502,61 @@ class SpoolerLink:
             self.presence.poke()
 
     def note_print(self, record):
-        """Add one finished print to <data folder>/kobracontrol/prints.json (the last PRINTS_MAX), so Spooler notes it
-        in its print history. Spooler never books these: Kobra Control did. A print already listed (same id) is
-        left as it is. Never raises."""
+        """Share confirmed slots. A busy history file must never cause another inventory request."""
         path = peer_file(self.root, SELF, PRINTS_FILE)
-        record = {**record, "spoolman": normalize_origin(record.get("spoolman"))}
         try:
-            with self._prints_lock, filelock.locked(path):   # another OrcaSlicer window may add one at the same time
-                doc, _ = read_json(path)
-                prints = doc.get("prints") if isinstance((doc or {}).get("prints"), list) else []
-                if any(isinstance(p, dict) and p.get("id") == record["id"] for p in prints):
-                    return
-                write_json(path, {"schema": PRINTS_SCHEMA, "version": PRINTS_VERSION,
-                                  "prints": (prints + [record])[-PRINTS_MAX:]})
-        except OSError as e:   # filelock.Busy too: another window held the file; never written unlocked
+            if not path or not _identified_print(record):
+                raise ValueError("missing history location or print id")
+            record = {**record, "spoolman": normalize_origin(record.get("spoolman"))}
+            with self._prints_lock:
+                pending = self._pending_prints.get(record["id"])
+                if pending is not None:
+                    if _add_print([pending], record):
+                        pending["slots"] = [row.copy() for row in pending["slots"]]
+                    return True  # the next tracker tick writes the combined receipt
+                try:
+                    self._write_print(path, record)
+                except OSError as e:
+                    if record.get("confirmed_slots") is not True:
+                        raise
+                    _confirmed_rows(record)
+                    if len(self._pending_prints) >= PRINTS_MAX:
+                        self._pending_prints.pop(next(iter(self._pending_prints)))
+                        self.presence.log("kobracontrol: oldest pending print expired before history could be saved")
+                    self._pending_prints[record["id"]] = {**record, "slots": [row.copy() for row in record["slots"]]}
+                    self.presence.log("kobracontrol: shared history write deferred (%s)" % e)
+                return True
+        except (OSError, ValueError, RecursionError) as e:
             self.presence.log("kobracontrol: can't write %s (%s); Spooler's history won't show this print" % (path, e))
+
+    def retry_prints(self):
+        """Retry only local history writes. Leave an incompatible or unreadable file untouched."""
+        path = peer_file(self.root, SELF, PRINTS_FILE)
+        with self._prints_lock:
+            for key, record in list(self._pending_prints.items()):
+                try:
+                    self._write_print(path, record, wait=0)
+                except OSError:
+                    break  # still locked or unwritable
+                except (ValueError, RecursionError) as e:
+                    self.presence.log("kobracontrol: incompatible print history, skipped pending receipt (%s)" % e)
+                del self._pending_prints[key]
+
+    @staticmethod
+    def _write_print(path, record, wait=None):
+        with filelock.locked(path, wait=wait):
+            doc, problem = read_json(path, raise_io=True)
+            if problem == "missing":
+                if os.path.lexists(path):
+                    raise OSError("print history changed while reading")
+                doc = {"schema": PRINTS_SCHEMA, "version": PRINTS_VERSION, "prints": []}
+            elif (problem or doc.get("schema") != PRINTS_SCHEMA or type(doc.get("version")) is not int
+                  or doc["version"] != PRINTS_VERSION or not isinstance(doc.get("prints"), list)
+                  or not all(_identified_print(p) for p in doc["prints"])):
+                raise ValueError(problem or "incompatible print history")
+            prints = doc["prints"]
+            if _add_print(prints, record):
+                write_json(path, {**doc, "prints": prints[-PRINTS_MAX:]})
 
     def spooler(self):
         """{"state", "text", "detail", "version", "session", "origin", "links", ...} of the Spooler plugin. "links" moves

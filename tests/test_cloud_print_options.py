@@ -87,6 +87,8 @@ class CloudPrintOptions(unittest.TestCase):
         calls = []
 
         class Account:
+            identity = self.account.identity
+
             def start_print(self, *a, **k):
                 calls.append((a, k))
 
@@ -94,7 +96,8 @@ class CloudPrintOptions(unittest.TestCase):
                                  "cloud_uploads": {}, "poll_now": lambda self: None})()
         printer = cloud.CloudPrinter(conn, None)
         payload = {**kobra.print_file_payload("a.gcode", 4, [], ALL_ON), kobra.LISTED: True}
-        printer.start_print(payload)
+        ref = cloud.CloudFile(conn.account.identity, conn.printer_id, "a.gcode", 5, 4)
+        printer.start_print(payload, cloud_file=ref)
         printer.start_print(payload, place=next(iter(cloud.PLACES)))
         self.assertEqual([k.get("task") for _, k in calls], [payload["task_settings"]] * 2)
 

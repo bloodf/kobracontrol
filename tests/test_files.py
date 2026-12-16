@@ -220,6 +220,32 @@ class Host(files.FilesMixin):
 
 
 class MixinTests(unittest.TestCase):
+    def test_no_deletion_of_the_printing_or_paused_file_even_in_a_batch(self):
+        for state in ("printing", "paused"):
+            h = Host()
+            h._view = lambda: {"state": state, "filename": "/a.gcode"}
+            for names in (["a.gcode"], ["b.gcode", "a.gcode"]):
+                with self.assertRaises(ValueError):
+                    h.cmd_file_delete(names)
+            self.assertEqual(h.printer.deleted, [])
+            h.cmd_file_delete(["b.gcode"])
+            h.cmd_video_delete("a.mp4")
+            self.assertEqual(h.printer.deleted, ["b.gcode", "a.mp4"])
+
+    def test_same_name_in_another_folder_or_store_is_a_different_file(self):
+        h = Host()
+        h._view = lambda: {"state": "paused", "filename": "parts/a.gcode", "transport": "rinkhals"}
+        h.cmd_file_delete(["a.gcode"])
+        self.assertEqual(h.printer.deleted, ["a.gcode"])
+        h = Host()
+        h._view = lambda: {"state": "printing", "filename": "a.gcode", "transport": "cloud", "job_place": "usb"}
+        h.cmd_file_delete(["a.gcode"])   # default cloud account, not the USB drive
+        self.assertEqual(h.printer.deleted, ["a.gcode"])
+        h._view = lambda: {"state": "printing", "filename": "b.gcode", "transport": "cloud", "job_place": "cloud"}
+        with self.assertRaises(ValueError):
+            h.cmd_file_delete(["b.gcode"])
+        self.assertEqual(h.printer.deleted, ["a.gcode"])
+
     def test_list_details_print_delete(self):
         h = Host()
         self.assertIsNone(h.cmd_files()["files"][1]["thumbnail"])
@@ -271,6 +297,32 @@ class MixinTests(unittest.TestCase):
         h.cmd_files()                                      # a.gcode deleted outside kobracontrol
         first.files.append({"filename": "a.gcode", "size": 1, "timestamp": 1})
         self.assertIsNone(h.cmd_files()["files"][-1]["thumbnail"])
+
+    def test_replacing_a_file_invalidates_its_preview_and_print_approval(self):
+        h = Host()
+        h.cmd_files()
+        h.cmd_file_details("a.gcode")
+        self.assertTrue(h.cmd_files()["files"][1]["thumbnail"])
+        h.printer.files[1]["timestamp"] = 11
+        self.assertIsNone(h.cmd_files()["files"][1]["thumbnail"])
+        with self.assertRaisesRegex(ValueError, "changed"):
+            h.cmd_file_print("a.gcode", revision=[100, 10])
+        self.assertFalse(h.printer.started)
+        h.cmd_file_print("a.gcode", revision=[100, 11])
+        self.assertEqual(len(h.printer.started), 1)
+
+    def test_an_acknowledged_delete_survives_a_failed_refresh(self):
+        h = Host()
+
+        def failed():
+            raise kobra.KobraError("refresh timed out")
+
+        h.printer.list_files = failed
+        self.assertEqual(h.cmd_file_delete(["a.gcode"]), {"unverified": True, "acknowledged": ["a.gcode"]})
+        self.assertEqual(h.printer.deleted, ["a.gcode"])
+        h.printer.delete_files = lambda names: failed()
+        with self.assertRaisesRegex(kobra.KobraError, "refresh timed out"):
+            h.cmd_file_delete(["b.gcode"])
 
     def test_videos_list_and_delete(self):
         h = Host()

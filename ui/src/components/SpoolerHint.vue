@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed } from 'vue';
-import Button from 'primevue/button';
+import Button from '@orca-plugins/ui-foundation/src/ui/Button.vue';
 import KcAlert from './KcAlert.vue';
 import { spool } from '@orca-plugins/ui-foundation/src/icons';
 import * as bridge from '../core/bridge';

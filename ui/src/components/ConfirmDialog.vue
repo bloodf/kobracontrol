@@ -1,15 +1,15 @@
 <script setup lang="ts">
-import Dialog from 'primevue/dialog';
-import Button from 'primevue/button';
-import InputText from 'primevue/inputtext';
+import Dialog from '@orca-plugins/ui-foundation/src/ui/Dialog.vue';
+import Button from '@orca-plugins/ui-foundation/src/ui/Button.vue';
+import InputText from '@orca-plugins/ui-foundation/src/ui/InputText.vue';
 import { dialog, close, restoreFocus } from '../core/dialog';
 import { t } from '../core/i18n';
 
 // Every protected decision of the page: the question with both answers named. Only what moves or heats the printer,
 // starts a print or cannot be undone asks, so focus starts on the way back (or in the field), never on the action: a
 // held Enter must not answer it. A destructive action is solid red.
-// foundation-gap: OuiConfirm (5.0.7) has two buttons and no field or choice list, so this stays a PrimeVue Dialog with
-// the same hooks (data-dlg yes/no). The file browser's own delete question is OuiConfirm (data-dlg confirm/cancel).
+// foundation-gap: OuiConfirm (5.0.7) has two buttons and no field or choice list, so this stays a foundation Dialog
+// (src/ui/Dialog.vue, modal by default; passed explicitly here) with the same hooks (data-dlg yes/no). The file browser's own delete question is OuiConfirm (data-dlg confirm/cancel).
 function onVisible(v: boolean) { if (!v) close(dialog.cancelValue); }
 function confirm() { close(dialog.input ? dialog.inputValue : true); }
 </script>

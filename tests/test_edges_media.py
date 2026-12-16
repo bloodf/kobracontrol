@@ -1022,9 +1022,10 @@ class CloudPrinterEdges(unittest.TestCase):
         self.conn.account.start_print.assert_not_called()
 
     def test_resume_and_stop_are_orders_followed_by_a_poll(self):
-        self.assertEqual(self.printer.resume_print(), {"state": "done", "code": 200})
+        self.assertEqual(self.printer.resume_print("9"), {"state": "done", "code": 200})
         self.printer.stop_print("9")
-        self.assertEqual(self.conn.account.control.call_args_list, [mock.call("52074", "resume"), mock.call("52074", "stop")])
+        self.assertEqual(self.conn.account.control.call_args_list,
+                         [mock.call("52074", action, "9", owner=self.conn.account.identity) for action in ("resume", "stop")])
         self.assertEqual(self.conn.poll_now.call_count, 2)
 
     def test_dunder_lookups_are_not_turned_into_refusals(self):
@@ -1103,9 +1104,18 @@ class CloudConnectionOpen(unittest.TestCase):
         self.conn._poll()
         self.assertEqual(len(self.api.calls), before)
 
-    def test_failed_initial_poll_keeps_the_session(self):
+    def test_offline_initial_poll_closes_the_session(self):
         printer = self.conn.printer = mock.Mock()
         self.api.printers[0]["device_status"] = 2
+        self.assertFalse(self.conn._poll(initial=True))
+        printer.close.assert_called_once_with()
+        self.assertTrue(self.conn.offline)
+        self.assertIn("offline on Anycubic Cloud", self.conn.error)
+        self.assertTrue(any("status not read" in m for m in self.logs))
+
+    def test_transient_initial_poll_error_keeps_the_session(self):
+        printer = self.conn.printer = mock.Mock()
+        self.api.answers["/work/printer/getPrinters"] = {"code": 0, "msg": "try later"}
         self.conn._poll(initial=True)
         printer.close.assert_not_called()
         self.assertEqual(self.conn.error, "")
@@ -1250,7 +1260,7 @@ def printer_conn(connected=True, url="http://10.0.0.5:18910/upload", host="10.0.
     conn = mock.Mock(connected=connected, no_certificate=False, error="", host=host)
     conn.view.return_value = {"upload_url": url, "features": {}}
     conn.start_lock = threading.Lock()
-    conn.printer.uploaded.return_value = False   # a LAN printer: no cloud upload of this session to start
+    del conn.printer.uploaded   # LAN printers have no temporary cloud upload API
     return conn
 
 
@@ -1424,10 +1434,13 @@ class BridgeJobs(unittest.TestCase):
     def test_start_prints_the_file_with_its_options(self):
         for size in (11, 0, 10.6):   # 0: the printer did not report a size; 10.6 rounds to the sent size
             self.pend()
+            item = self.svc.bridge_pending["10.0.0.5"]
             self.conn.printer.list_files.return_value = [{"filename": "x.gcode"}, {"filename": "part.gcode", "size": size}]
             self.assertEqual(self.svc.cmd_bridge_start("abc"), {"started": "part.gcode"})
             self.assertEqual(self.svc.bridge_pending, {})
-        self.assertEqual(self.svc.printed, [("part.gcode", {"timelapse": True, "pending": True})] * 3)
+            self.assertIs(self.svc.printed[-1][1]["pending"], item)
+            self.assertEqual(self.svc.printed[-1], ("part.gcode", {"timelapse": True, "pending": item}))
+        self.assertEqual(len(self.svc.printed), 3)
 
     def test_cancel_forgets_only_that_print(self):
         self.pend()

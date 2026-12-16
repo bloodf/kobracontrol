@@ -28,6 +28,11 @@ def emit(data, step=3):
         out.write(data[i:i + step]); out.flush()
 if mode == "die":
     sys.stderr.write("boom: Server returned 404\n"); sys.exit(1)
+if mode == "no_flv":
+    sys.stderr.write("Unknown input format: 'flv'\nError opening " + url + "\nError opening input files: Invalid argument\n")
+    sys.exit(1)
+if mode == "bad_input":
+    sys.stderr.write(url + ": Invalid data found when processing input\n"); sys.exit(1)
 out.write(b"garbage"); out.flush()
 if mode == "burst":
     for n in range(30):
@@ -311,6 +316,38 @@ class RunTests(Base):
         self.assertIn("404", self.errors[0][1])
         cam.close()
         self.assertEqual(self.pids_alive(), [])
+
+    def test_an_incompatible_ffmpeg_is_diagnosed_once_and_the_new_stream_can_recover(self):
+        self.url = "http://user:fakepass@127.0.0.1:1/live/abc?mode=no_flv&token=synthetic"
+        cam = self.make()
+        cam.start()
+        self.assertTrue(wait_for(lambda: self.errors))
+        self.assertEqual(self.errors[0][0], "no_flv")
+        for word in ("fakepass", "http://", "synthetic", "127.0.0.1"):
+            self.assertNotIn(word, str(self.errors))
+        for _ in range(5):
+            time.sleep(0.1)
+            cam.start()  # the visible page keeps renewing its lease
+        self.assertEqual(self.spawned, 1)
+        self.url = "http://127.0.0.1:1/live?mode=frames"
+        self.assertTrue(wait_for(lambda: self.frames))
+        self.assertEqual(self.spawned, 2)
+
+    def test_an_invalid_stream_does_not_prove_that_flv_is_unsupported(self):
+        self.url = "http://127.0.0.1:1/secret?mode=bad_input"
+        cam = self.make()
+        cam.start()
+        self.assertTrue(wait_for(lambda: self.spawned >= 2))
+        self.assertEqual(self.errors[0][0], "bad_input")
+        self.assertNotIn("secret", str(self.errors))
+
+    def test_only_explicit_missing_flv_input_is_a_permanent_diagnosis(self):
+        for line in ("[in#0 @ 0x123] Unknown input format: 'flv'", "FLV demuxer not found",
+                     "Demuxer flv is disabled", "Unknown input format: live_flv"):
+            self.assertTrue(camera.missing_flv(line), line)
+        for line in ("[flv @ 0x123] Failed to decode frame", "Unknown input format: rtsp",
+                     "Invalid data found when processing input", "Demuxer not found", "input.flv: Connection refused"):
+            self.assertFalse(camera.missing_flv(line), line)
 
     def test_url_change_restarts_on_the_new_url_and_kills_the_old_process(self):
         cam = self.make()

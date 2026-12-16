@@ -91,7 +91,7 @@ export function note(text: string, kind: LogLine['kind'] = 'out'): void {
   activity.value = [...activity.value, { id: ++logId, text: `${at}  ${text}`, kind }].slice(-LOG_MAX);
 }
 export const tracker = new Tracker(
-  (cmd, args) => bridge.command(cmd, args, s.info?.generation, 0),   // the Tracker owns the wait (its unknown outcome, a late answer)
+  (cmd, args, generation) => bridge.command(cmd, args, generation ?? s.info?.generation, 0),   // the Tracker owns the wait
   (key, params) => t(key, params),
   toast,
 );
@@ -172,6 +172,7 @@ export const bindings = computed(() => boundSlots(
 
 function reset(): void {
   s.epoch++;
+  pendingLinks.clear();
   // The Spoolman spools stay: they are the last ones read, and hello() clears them only for another printer. An
   // OrcaSlicer device or preset event (selection_changed) says hello again for the same printer, and must not blank them.
   Object.assign(s, { info: null, error: '', offline: '', quiet: false, lastSeen: 0, status: null, statusAt: 0,
@@ -199,7 +200,6 @@ export async function hello(retry = false): Promise<void> {
     if (epoch !== s.epoch) return;
     if (was && r.address !== was) {   // another printer: its slots never show a link made on the last one
       Object.assign(s, { spools: [], spoolsError: '', spoolsLoaded: false });
-      pendingLinks.clear();
     }
     spoolsFor = r.address;
     s.info = r;
@@ -270,45 +270,63 @@ export async function choosePrinter(c: bridge.Candidate): Promise<void> {
  *  the live read in loadSpools replaces it. Nothing is shown over a list that is already there. */
 async function loadCachedSpools(): Promise<void> {
   if (!targetKnown.value || s.spools.length) return;
-  const epoch = s.epoch;
+  const { current } = linkContext();
   const r = await run({ key: 'spools:cache', label: t('act.spools'), cmd: 'spools_cache', quiet: true });
-  if (epoch !== s.epoch || !r.ok || s.spoolsLoaded || s.spools.length) return;
+  if (!current() || !r.ok || s.spoolsLoaded || s.spools.length) return;
   s.spools = r.result.spools ?? [];
 }
 
 // Links being written to Spoolman: slot -> spool id (null: unlinked). The slot shows them at once, over the plugin's statuses
 // that predate the write, until the write is answered.
 const pendingLinks = new Map<number, number | null>();
-/** What a link answered: said with Undo, which puts back what the slot was linked to before (`was`). A link is undone in
- *  one click, so it asks no question first. */
+let serverEpoch = 0;
+/** Capture before the write. The same address can serve another printer after a switch or reconnect. */
+export function linkContext() {
+  const epoch = s.epoch, generation = s.info?.generation, server = serverEpoch;
+  return { generation, current: () => generation != null && generation === s.info?.generation && epoch === s.epoch && server === serverEpoch };
+}
+const linkedSlot = (slot: number) => s.status?.slots.find(sl => sl.global_index === slot);
+const expiredLink = () => tracker.notify('info', t('link.expired'));
 /** A spool as the page names it: vendor and name, never its Spoolman number. */
 const spoolName = (id: number | null) => { const sp = s.spools.find(x => x.id === id); return sp ? `${sp.vendor} ${sp.name}`.trim() : t('pick.unknown'); };
-export function linkDone(slot: number, slotName: string, spoolId: number | null, was: number | null): void {
+export function linkDone(slot: number, slotName: string, spoolId: number | null, was: number | null, token?: string): void {
+  const { current } = linkContext();
+  // Stock also links through the service. Reflect its acknowledgement while waiting for the next status.
+  if (s.status && linkedSlot(slot)?.spool_id === was) s.status = withPendingLinks(s.status, new Map([[slot, spoolId]]));
   toast('success', spoolId ? t('ok.bind', { slot: slotName, name: spoolName(spoolId) }) : t('ok.unbind', { slot: slotName }), `bind:${slot}`,
-    was === spoolId ? undefined : { label: t('common.undo'), run: () => void linkSpool(slot, was, slotName) });
+    was === spoolId ? undefined : { label: t('common.undo'), run: () => {
+      if (!token || !current() || linkedSlot(slot)?.spool_id !== spoolId) return expiredLink();
+      void linkSpool(slot, was, slotName, token);
+    } });
 }
 /** After a spool is linked by hand to a slot whose RFID tag (#155) no spool carries yet: offer to write the tag into the
  *  spool's tag field in Spoolman, so the next time the tag is read the slot links to this spool by itself. */
-function offerTag(slot: number, spoolId: number): void {
-  const field = String(s.config?.settings.spoolman_tag_field || ''), tag = s.status?.slots.find(sl => sl.global_index === slot)?.tag?.trim() ?? '';
+function offerTag(slot: number, spoolId: number, token?: string): void {
+  const { current, generation } = linkContext();
+  const field = String(s.config?.settings.spoolman_tag_field || ''), tag = linkedSlot(slot)?.tag?.trim() ?? '';
   const known = (v?: string) => !!v && v.trim().toLowerCase() === tag.toLowerCase();
-  if (!field || !tag || s.spools.some(sp => known(sp.extra?.[field]))) return;
+  if (!field || !tag || s.spools.some(sp => known(sp.extra?.[field]) || (sp.id === spoolId && sp.extra?.[field]?.trim()))) return;
   const name = spoolName(spoolId);
   toast('info', t('tag.offer', { tag, name }), `tag:${slot}`, { label: t('tag.remember'), run: async () => {
-    const r = await run({ key: `tag:${slot}`, label: t('act.tag', { name }), cmd: 'remember_tag', args: { spool_id: spoolId, tag }, timeoutMs: 60000 });
-    if (r.ok) toast('success', t('ok.tag', { tag, name }), `tag:${slot}`);
+    const live = linkedSlot(slot);
+    if (!token || !current() || s.config?.settings.spoolman_tag_field !== field || live?.spool_id !== spoolId || live.tag?.trim() !== tag) return expiredLink();
+    const r = await run({ key: `tag:${slot}`, label: t('act.tag', { name }), cmd: 'remember_tag', generation,
+      args: { slot, spool_id: spoolId, tag, link_token: token }, timeoutMs: 60000 });
+    if (r.ok && current()) toast('success', t('ok.tag', { tag, name }), `tag:${slot}`);
   } });
 }
 /** Link a spool to a slot (null: unlink) and show it now; the slot goes back when Spoolman refuses. */
-export async function linkSpool(slot: number, spoolId: number | null, slotName: string) {
-  const was = s.status?.slots.find(sl => sl.global_index === slot)?.spool_id ?? null, printer = spoolsFor;
+export async function linkSpool(slot: number, spoolId: number | null, slotName: string, token?: string) {
+  const { current, generation } = linkContext();
+  if (!current() || pendingLinks.has(slot)) return;
+  const was = linkedSlot(slot)?.spool_id ?? null;
   pendingLinks.set(slot, spoolId);
   if (s.status) s.status = withPendingLinks(s.status, pendingLinks);
   const r = await run({ key: `bind:${slot}`, label: t(spoolId ? 'act.bind' : 'act.unbind', { slot: slotName }), cmd: spoolId ? 'bind' : 'unbind',
-    args: spoolId ? { slot, spool_id: spoolId } : { slot }, timeoutMs: 60000 });
-  if (spoolsFor !== printer) return r;   // the page moved to another printer meanwhile: its slots are not this one's
+    generation, args: { slot, ...(spoolId ? { spool_id: spoolId } : {}), ...(token ? { link_token: token } : {}) }, timeoutMs: 60000 });
+  if (!current()) return r;
   pendingLinks.delete(slot);
-  if (r.ok) { linkDone(slot, slotName, spoolId, was); if (spoolId) offerTag(slot, spoolId); }
+  if (r.ok) { linkDone(slot, slotName, spoolId, was, r.result?.link_token); if (spoolId) offerTag(slot, spoolId, r.result?.link_token); }
   else {
     if (s.status) s.status = { ...s.status, slots: s.status.slots.map(sl => (sl.global_index === slot ? { ...sl, spool_id: was } : sl)) };
     void loadSpools(true);
@@ -319,8 +337,9 @@ export async function linkSpool(slot: number, spoolId: number | null, slotName: 
 /** Spools and slot links from Spoolman; false when the read failed. */
 export async function loadSpools(quiet: boolean): Promise<boolean> {
   if (!targetKnown.value) return true;
-  const epoch = s.epoch, address = s.info?.address;
+  const epoch = s.epoch, address = s.info?.address, server = serverEpoch;
   const r = await run({ key: 'spools', label: t('act.spools'), cmd: 'spools', quiet: true });
+  if (server !== serverEpoch) { if (spoolmanWas) void loadSpools(true); return false; }
   // A hello for the same printer while this read was out keeps its answer: the read hello() asks for is refused as
   // 'busy' meanwhile, so dropping this one would leave the list empty until the next refresh.
   if (epoch !== s.epoch && (!s.info || s.info.address !== address)) return true;
@@ -398,6 +417,8 @@ function spoolmanMoved(m: Config): void {
   const was = spoolmanWas;
   spoolmanWas = now;
   if (was === null || was === now) return;
+  serverEpoch++;
+  pendingLinks.clear();
   Object.assign(s, { spools: [], spoolsError: '', spoolsLoaded: false });
   if (now) void loadSpools(true);
 }

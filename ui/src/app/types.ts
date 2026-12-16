@@ -10,7 +10,8 @@ export interface Can { pause: boolean; resume: boolean; stop: boolean; move: boo
 export interface Status {
   camera_url?: string;   // the stream that will open: a user-set URL, else the printer's. rtsp, https and MJPEG need ffmpeg
   connected: boolean; state: string; preparing: boolean; kobra_state: string; printer_name: string; model: string; firmware: string;
-  filename: string; progress: number; layer: number; total_layers: number; elapsed_s: number; remaining_s: number; task_id: string;
+  filename: string; progress: number; layer: number; total_layers: number; elapsed_s: number; remaining_s: number; task_id: string; job_id?: string;
+  job_place?: 'cloud' | 'printer' | 'usb' | '';
   nozzle_temp: number; nozzle_target: number; bed_temp: number; bed_target: number; chamber_temp?: number | null; chamber_target?: number | null; fan_pct: number; light_on: boolean; speed_mode: number;
   storage: { total?: number; used?: number };
   skipped_objects: string[]; pause_reason: { code?: number; msg?: string } | null; last_error: { msg?: string; code?: number } | null;
@@ -63,7 +64,7 @@ export interface StockView {
   /** true when the list is usable; otherwise `reason` says why (absent, stale, waiting, unsupported, or a stock state code). */
   available: boolean; reason: string | null; spooler_reason?: string;
 }
-export interface FileEntry { name: string; size: number; timestamp: number; thumbnail?: string | null }
+export interface FileEntry { name: string; size: number; timestamp: number; cloud_ref?: string; thumbnail?: string | null }
 export interface FilesResult { files: FileEntry[] }
 export interface FileInfo { estimated_s: number | null; layers: number | null; filament_g: number | null; layer_height: number | null;
   nozzle_temp: number | null; bed_temp: number | null; nozzle: number | null; printer_model: string; model_ok: boolean }
@@ -85,6 +86,7 @@ export interface OtherCopy { path: string; version: string }
 export interface Certificate { found: boolean; source?: string }
 export interface Limits { nozzle_max: number; bed_max: number; /** 0 or absent: no chamber heater */ chamber_max?: number }
 export interface Config {
+  printer_guard?: { id: string; revision: string }; printers_guard?: { id: string; revision: string };
   settings: Record<string, any>; certificate: Certificate; spooler: { installed?: boolean; url?: string; dismissed?: boolean };
   version: string; limits: Limits; located?: Located | null; agent_id?: string; bridge?: BridgeState; web?: WebState;
   /** Sent to a web access browser: the config cut down to what the page shows (webaccess.remote_config). */ remote?: boolean;
@@ -102,7 +104,7 @@ export interface UsageEntry { id: string; at: number | null; spool: number | nul
   job?: string; printer: string; printer_name?: string; spoolman?: string; acknowledged_at?: number;
   /** Try again is offered (usage.retryable); after it: found already in Spoolman, or booked then. */ retry?: boolean; found?: boolean; retried_at?: number;
   /** The send got no answer (a timeout): never sent again, only checked by hand (usage.no_answer). */ no_answer?: boolean }
-export interface UsageView { pending: UsagePending[]; unconfirmed: UsageEntry[]; acknowledged: UsageEntry[]; acknowledged_total: number;
+export interface UsageView { pending: UsagePending[]; unconfirmed: UsageEntry[]; unconfirmed_total?: number; acknowledged: UsageEntry[]; acknowledged_total: number;
   save_error: string; restore_notice: string }
 /** A slot's OrcaSlicer preset as the Device tab reports it (preset_matches): reasons are filmatch [code, value]. */
 export interface PresetMatch { slot: number; name: string; source: 'linked' | 'remembered' | 'spooler' | 'generic' | 'none'; score: number | null;

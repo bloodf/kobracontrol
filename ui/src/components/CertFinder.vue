@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, ref } from 'vue';
-import Button from 'primevue/button';
-import InputText from 'primevue/inputtext';
+import Button from '@orca-plugins/ui-foundation/src/ui/Button.vue';
+import InputText from '@orca-plugins/ui-foundation/src/ui/InputText.vue';
 import { OuiFormRow, OuiIcon } from '@orca-plugins/ui-foundation/src/components';
 import { search } from '@orca-plugins/ui-foundation/src/icons';
 import { run, hello, tracker, noSlicer } from '../app/store';
@@ -40,7 +40,7 @@ async function find() {
 
 <style>
 .cf-row { flex: 1 1 100%; flex-wrap: nowrap; }
-.cf-row > .p-button { flex: none; }
+.cf-row > .oui-btn { flex: none; }
 .cf-path { flex: 1 1 260px; min-width: 0; }
 .cf-err { color: var(--oui-danger); }
 </style>

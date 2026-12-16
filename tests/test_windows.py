@@ -76,6 +76,11 @@ class SettingsInTwoWindows(unittest.TestCase):
         self.assertEqual([p["id"] for p in store.effective()["printers"]], ["a"])
         self.assertEqual(store.effective()["spoolman_url"], "http://box:7912")
         self.assertTrue(logged and "settings" in logged[0], logged)
+        # Saving after the broken file was moved aside must keep the recovered copy.
+        store.update({"ui_language": "pt-BR"})
+        restored = settings.Store(self.path).effective()
+        self.assertEqual([p["id"] for p in restored["printers"]], ["a"])
+        self.assertEqual(restored["ui_language"], "pt-BR")
 
     def test_an_empty_file_does_not_lose_the_saved_printers(self):
         settings.Store(self.path).update({"printers": [PRINTER_A]})
@@ -135,8 +140,8 @@ class PrintsJsonInTwoWindows(unittest.TestCase):
         real_read = peers.read_json
         gate = threading.Barrier(2)
 
-        def racing_read(path):   # both windows read prints.json before either writes it back
-            out = real_read(path)
+        def racing_read(path, **options):   # both windows read prints.json before either writes it back
+            out = real_read(path, **options)
             if path.endswith(peers.PRINTS_FILE):
                 try:   # with the lock the second window only reads after the first wrote: the gate then times out
                     gate.wait(0.5)
@@ -174,7 +179,8 @@ class LockAcrossProcesses(unittest.TestCase):
                 "    print(held, round(time.monotonic() - t, 2))") % (SRC, path)
         with filelock.locked(path) as held:
             self.assertTrue(held)
-            proc = subprocess.Popen([sys.executable, "-c", code], stdout=subprocess.PIPE, text=True)
+            proc = self.enterContext(subprocess.Popen([sys.executable, "-c", code], stdout=subprocess.PIPE, text=True))
+            self.addCleanup(proc.kill)   # a timeout must not leave the child behind
             time.sleep(0.5)
         out, _ = proc.communicate(timeout=10)
         got, waited = out.split()
@@ -196,7 +202,8 @@ class LockAcrossProcesses(unittest.TestCase):
 
             def other():
                 try:
-                    box.append(filelock.locked(path, wait=0.1).__enter__())
+                    with filelock.locked(path, wait=0.1) as held:
+                        box.append(held)
                 except filelock.Busy:
                     box.append("busy")
             t = threading.Thread(target=other)

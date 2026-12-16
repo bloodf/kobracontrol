@@ -65,7 +65,8 @@ TlsFiles = namedtuple("TlsFiles", "server_cert server_key client_cert client_key
 def make_tls_files(folder):
     def pair(name, cn):
         crt, key = os.path.join(folder, name + ".pem"), os.path.join(folder, name + "_key.pem")
-        subprocess.run(["openssl", "req", "-x509", "-newkey", "rsa:2048", "-noenc", "-days", "2", "-subj", "/CN=" + cn,
+        # Both the LibreSSL shipped with macOS and OpenSSL 3 accept -nodes for this disposable test key.
+        subprocess.run(["openssl", "req", "-x509", "-newkey", "rsa:2048", "-nodes", "-days", "2", "-subj", "/CN=" + cn,
                         "-keyout", key, "-out", crt], check=True, capture_output=True)
         return crt, key
     return TlsFiles(*pair("server", "kobra-fake"), *pair("client", "AnycubicSlicer"))

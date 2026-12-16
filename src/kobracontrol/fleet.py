@@ -66,6 +66,7 @@ def lan_card(row, view, error=""):
     state = (view.get("state") or "idle") if online else "offline"
     job = state in SHOWN
     return {**row, "cloud": False, "online": online, "error": "" if online else error, "state": state,
+            "job_id": view.get("job_id", "") if job else "",
             "filename": (view.get("filename") or "") if job else "", "progress": _num(view.get("progress")) if job else None,
             "left": _num(view.get("remaining_s")) if job else None,
             "nozzle": _heater(view.get("nozzle_temp"), view.get("nozzle_target")) if online else None,
@@ -91,6 +92,7 @@ def cloud_card(row, entry, project, error="", read=True):
         printing = cloud._int(project.get("print_status")) == cloud.PRINTING
         remain = cloud._int(project.get("remain_time"))
         card.update(state="paused" if cloud._int(project.get("pause")) else "printing" if printing else "busy",
+                    job_id=str(project.get("id") or ""),
                     filename=str(project.get("gcode_name") or project.get("name") or ""),
                     progress=cloud._int(project.get("progress")), left=remain * 60 if remain is not None else None)
     elif cloud.busy(entry):   # its job is not among the account's newest: busy all the same
@@ -99,6 +101,10 @@ def cloud_card(row, entry, project, error="", read=True):
 
 
 class Fleet:
+    # A page can outlive its Fleet. Allocate revisions across all Fleets, including overlapping ones.
+    _rev_lock = threading.Lock()
+    _last_rev = 0
+
     def __init__(self, svc, log=print, snapshot=camera.snapshot, https=cloud.https, clock=time.monotonic):
         self.svc, self.log, self.snapshot, self.https, self.clock = svc, log, snapshot, https, clock
         self.lock = threading.Lock()   # the data below; never held across a call out
@@ -106,7 +112,6 @@ class Fleet:
         self._held = {}          # host -> the Connection held open (our listener on it)
         self._pages = {}         # page ("tab", "device") -> monotonic time its hold ends
         self._reaper = None
-        self._rev = int(time.time() * 1000)   # above any revision a page kept from an earlier Fleet (a reload)
         self._images = {}        # host -> (when, revision, data URL or None)
         self._grabbing = set()
         self._slots = threading.BoundedSemaphore(SNAP_WORKERS)
@@ -124,9 +129,14 @@ class Fleet:
     def _keep(conn):   # our listener: the connection stays while it is there
         pass
 
-    def _next_rev(self):   # caller holds self.lock
-        self._rev += 1
-        return self._rev
+    @staticmethod
+    def _next_rev():
+        with Fleet._rev_lock:
+            rev = max(Fleet._last_rev, int(time.time() * 1000)) + 1
+            if rev >= 1 << 53:   # no safe JavaScript integer: zero always sends the image
+                return 0
+            Fleet._last_rev = rev
+            return rev
 
     # ------------------------------------------------------------------ the page's ask
     def summary(self, rows, camera_on=True, page="tab", have=None):
@@ -386,7 +396,7 @@ class Fleet:
         self._cloud_read.set()
 
     # ------------------------------------------------------------------ Pause, Resume, Stop
-    def act(self, rows, printer_id, action):
+    def act(self, rows, printer_id, action, job_id=None, host=None):
         """Pause, resume or stop the job of the saved printer `printer_id` (one of rows). -> {"id", "action"}."""
         if action not in ACTIONS:
             raise ValueError(tr("unknown command %s") % action)
@@ -394,11 +404,13 @@ class Fleet:
         if row is None:
             raise ValueError(tr(NOT_LISTED))
         row = self._located({k: row.get(k) for k in ("id", "name", "host", "active")})
+        if host is not None and (host != row["host"] or not job_id):
+            raise kobra.KobraError(tr(kobra.JOB_CHANGED))
         pid = cloud.printer_id(row["host"])
         if pid:   # the account's order, re-read right before (cloud.Account.control): no MQTT session for it
             if self.svc.cloud is None:
                 raise kobra.KobraError(tr(CLOUD_OFF))
-            self.svc.cloud.control(pid, action)
+            self.svc.cloud.control(pid, action, job_id)
             with self.lock:   # the next ask reads the cloud again; a read under way now is not kept
                 self._cloud_gen += 1
                 if self._cloud is not None:
@@ -411,7 +423,7 @@ class Fleet:
             conn = self.svc.connection(host)
             conn.add_listener(self._acting)
         try:   # the Dashboard's command on that printer's connection: its state checked first (service._allowed)
-            self.svc.call(host, action)
+            self.svc.call(host, action, job_id=job_id)
         finally:
             with self._op:
                 conn.remove_listener(self._acting)

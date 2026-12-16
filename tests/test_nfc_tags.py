@@ -421,15 +421,94 @@ class RememberCommand(unittest.TestCase):
     def setUp(self):
         self.svc, _, _ = bare_service(self)
         self.written = []
-        FakeSm.remember_tag = lambda smc, sid, field, tag: self.written.append((sid, field, tag))
+        FakeSm.remember_tag = lambda smc, sid, field, tag, before_write=None: self.written.append((sid, field, tag))
         self.addCleanup(delattr, FakeSm, "remember_tag")
         self.svc.spools = [sm.spool_view(raw_spool(7))]
 
-    def test_writes_the_tag_and_the_list_knows_it(self):
+    def link(self):
         attach(self.svc, FakeConn(), spoolman_url="http://sm.invalid", spoolman_tag_field="kobra_tag")
-        self.svc.cmd_remember_tag(7, "  KC-0042 ")
+        FakeSm.spools_data = [raw_spool(7)]
+        self.svc._view = lambda: {"slots": [{"global_index": 2, "tag": "KC-0042"}]}
+        return self.svc.cmd_bind(2, 7)["link_token"]
+
+    def test_writes_the_tag_and_the_list_knows_it(self):
+        token = self.link()
+        self.svc.cmd_remember_tag(7, "  KC-0042 ", slot=2, link_token=token)
         self.assertEqual(self.written, [(7, "kobra_tag", "KC-0042")])
         self.assertEqual(self.svc.spools[0]["extra"], {"kobra_tag": "KC-0042"})
+
+    def remember_during_read(self, change, expected_writes=()):
+        token = self.link()
+        client, writes = sm.Spoolman("http://sm.invalid"), []
+
+        def request(method, path, *args, **kwargs):
+            if method != "GET":
+                writes.append((method, path))
+                return {}
+            row = {**FakeSm.spools_data[0], "extra": {"note": '"Keep me"'}}
+            if path == "/v1/spool":
+                return [row]
+            if path == "/v1/field/spool":
+                if change == "registration":
+                    self.svc.bindings.clear()
+                    return []
+                return [{"key": "kobra_tag", "field_type": "text"}]
+            self.assertEqual(path, "/v1/spool/7")
+            if change == "tag":
+                row["extra"]["kobra_tag"] = '"someone else"'
+            if change == "invalid":
+                row["extra"]["kobra_tag"] = 42
+            if change == "empty":
+                row["extra"]["kobra_tag"] = '""'
+            if change == "location":
+                row["location"] = "Shelf"
+            if change == "archived":
+                row["archived"] = True
+            if change == "missing":
+                del row["id"]
+            if change == "server":
+                self.svc.target.own_spoolman_url = "http://other.invalid"
+            if change == "field":
+                self.svc.target.spoolman_tag_field = "replacement"
+            if change == "slot":
+                self.svc._view = lambda: {"slots": [{"global_index": 2, "tag": "another tag"}]}
+            if change == "link":
+                self.svc._last_links.pop(2)
+            return row
+
+        client.call = request
+        with mock.patch.object(self.svc, "_spoolman", return_value=client):
+            if expected_writes:
+                self.svc.cmd_remember_tag(7, "KC-0042", slot=2, link_token=token)
+            else:
+                with self.assertRaises(ValueError):
+                    self.svc.cmd_remember_tag(7, "KC-0042", slot=2, link_token=token)
+        self.assertEqual(writes, list(expected_writes))
+
+    def test_changes_during_the_field_or_spool_read_expire_the_offer(self):
+        for change in ("registration", "tag", "invalid", "archived", "location", "missing", "server", "field", "slot", "link"):
+            with self.subTest(change=change):
+                self.remember_during_read(change)
+
+    def test_still_linked_empty_field_accepts_one_write(self):
+        for change in ("empty", "absent"):
+            with self.subTest(change=change):
+                self.remember_during_read(change, [("PATCH", "/v1/spool/7")])
+
+    def test_a_different_tag_binding_or_field_expires_the_offer(self):
+        token = self.link()
+        with self.assertRaises(ValueError):
+            self.svc.cmd_remember_tag(7, "KC-0043", slot=2, link_token=token)
+        with self.assertRaises(ValueError):
+            self.svc.cmd_remember_tag(7, "KC-0042")
+        FakeSm.spools_data[0]["location"] = ""
+        with self.assertRaises(ValueError):
+            self.svc.cmd_remember_tag(7, "KC-0042", slot=2, link_token=token)
+        FakeSm.spools_data[0]["location"] = "Anycubic Kobra X S3"
+        self.svc.target.spoolman_tag_field = "another_field"
+        with self.assertRaises(ValueError):
+            self.svc.cmd_remember_tag(7, "KC-0042", slot=2, link_token=token)
+        self.assertEqual(self.written, [])
 
     def test_refused_without_a_field_a_tag_or_a_spool(self):
         attach(self.svc, FakeConn(), spoolman_url="http://sm.invalid")

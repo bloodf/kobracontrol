@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, ref, watch } from 'vue';
-import Button from 'primevue/button';
-import ToggleSwitch from 'primevue/toggleswitch';
+import Button from '@orca-plugins/ui-foundation/src/ui/Button.vue';
+import ToggleSwitch from '@orca-plugins/ui-foundation/src/ui/ToggleSwitch.vue';
 import { OuiEmpty, OuiIcon, OuiKeyValue, OuiPanel, OuiStatus } from '@orca-plugins/ui-foundation/src/components';
 import { edit, printer } from '@orca-plugins/ui-foundation/src/icons';
 import { s, run, tracker, busy, controlsOff, link, loadDevice, whyId as pageWhy, whyText } from '../app/store';
@@ -21,10 +21,10 @@ const st = computed(() => s.status);
 const onCloud = computed(() => st.value?.transport === 'cloud');
 const lanOrCloud = computed(() => !st.value?.transport || onCloud.value);
 
-// The details and switches are asked for when this panel is shown with the printer idle, once per connection. An ask
-// that failed (loadDevice puts s.device back to '') is made again the next time the printer becomes idle, not in a loop.
-const idle = computed(() => !!st.value?.connected && !!st.value.can.print && !controlsOff.value);
-watch([idle, () => s.epoch], () => { if (idle.value && s.device === '') void loadDevice(); }, { immediate: true });
+// Only Anycubic LAN supports the details and Print Assist queries. Cloud and Rinkhals use reported facts.
+// Retry a failed read when the LAN printer becomes idle again.
+const canReadDevice = computed(() => !!st.value?.connected && !st.value.transport && st.value.can.print && !controlsOff.value);
+watch([canReadDevice, () => s.epoch], () => { if (canReadDevice.value && s.device === '') void loadDevice(); }, { immediate: true });
 
 const facts = computed(() => {
   const v = st.value, stats = v?.stats ?? {};

@@ -144,6 +144,8 @@ class Payloads(unittest.TestCase):
         can = service.can_flags(view)
         self.assertFalse(any(can[k] for k in ("move", "heat", "feed", "print")))
         printing = service.can_flags({**view, "state": "printing"})
+        self.assertFalse(printing["skip"])
+        self.assertFalse(service.can_flags({**view, "mode_id": "", "state": "printing"})["skip"])
         self.assertTrue(printing["pause"] and printing["stop"])   # a print started elsewhere can still be stopped
         self.assertTrue(service.can_flags({**view, "mode_id": "20030"})["heat"])
         self.assertFalse(service.can_flags({**view, "mode_id": "20021"})["print"])   # Kobra 2: no LAN profile

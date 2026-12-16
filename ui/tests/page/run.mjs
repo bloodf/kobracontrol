@@ -54,7 +54,7 @@ const VIEW = extra => ({connected: true, state: 'idle', preparing: false, kobra_
   box_set_failed: false, updated_at: 1700000000, mode: 'ace_hub', slots: SLOTS(), loaded_slot: 3,
   ace_units: [{id: 0, auto_feed: false, drying: DRY0}], can: {pause: false, resume: false, stop: false, move: true, heat: true, feed: true, print: true},
   profile: {known: true, verified: true, name: 'Anycubic Kobra X', mode_id: '20030', single_client: false}, ...extra});
-const PRINTING = extra => VIEW({state: 'printing', kobra_state: 'printing', filename: 'benchy.gcode', progress: 37, layer: 142, total_layers: 380, elapsed_s: 4100, remaining_s: 7000,
+const PRINTING = extra => VIEW({state: 'printing', kobra_state: 'printing', job_id: 'run-a', filename: 'benchy.gcode', progress: 37, layer: 142, total_layers: 380, elapsed_s: 4100, remaining_s: 7000,
   nozzle_temp: 219.6, nozzle_target: 220, bed_temp: 59.8, bed_target: 60, can: {pause: true, resume: false, stop: true, move: false, heat: true, feed: false, print: false}, ...extra});
 const ASSIST = {'0': true, '3': false, '4': true, '5': false};
 const CERT = {found: true, source: 'Anycubic Slicer Next'};
@@ -73,15 +73,15 @@ async function connect(gen) {
 async function ready(view, gen) { await connect(gen); await post(CONFIG()); await post({type: 'status', data: view || VIEW()}); }
 async function tab(name) { await click(q('[data-tab="' + name + '"]')); }
 async function pick(root, label) {
-  assert(root, 'select to open'); await reveal(root); root.click(); await until(() => q('.p-select-overlay') && !q('.p-select-overlay[class*="enter-active"]'), 'select overlay open');
+  assert(root, 'select to open'); await reveal(root); root.click(); await until(() => q('[data-oui-overlay=select]') && settled(q('[data-oui-overlay=select]')), 'select overlay open');
   // the overlay is positioned when the option stops moving (a filtered list shifts while it focuses its search field)
-  const first = qa('.p-select-overlay [role=option]')[0];
+  const first = qa('[data-oui-overlay=select] [role=option]')[0];
   let at = '', steady = 0;
   await until(() => { const r = first.getBoundingClientRect(), now = r.top + ':' + r.left; steady = now === at ? steady + 1 : 0; at = now; return steady >= 5; }, 'overlay in place');
   // a printer option has its address on a second line (foundation 5.16 OuiPrinterChoice address)
-  const opt = qa('.p-select-overlay [role=option]').find(o => text(o) === label || text(o.querySelector('.oui-printer-option > .oui-truncate') ?? o) === label);
-  assert(opt, 'option ' + label + ' in ' + qa('.p-select-overlay [role=option]').map(text).join('|'));
-  opt.click(); await settle(); await until(() => !q('.p-select-overlay'), 'overlay closed'); await settle();
+  const opt = qa('[data-oui-overlay=select] [role=option]').find(o => text(o) === label || text(o.querySelector('.oui-printer-option > .oui-truncate') ?? o) === label);
+  assert(opt, 'option ' + label + ' in ' + qa('[data-oui-overlay=select] [role=option]').map(text).join('|'));
+  opt.click(); await settle(); await until(() => !q('[data-oui-overlay=select]'), 'overlay closed'); await settle();
 }
 // A slot card's colour-first spool picker: open it, set the material chip ('' is All), then choose a colour ('#rrggbb') that
 // one spool has (several open a dialog); colour null is "No spool".
@@ -159,6 +159,29 @@ const scenarios = [];
 const test = (name, body, opts = {}) => scenarios.push({ name, body, ...opts });
 
 // ------------------------------------------------------------------ connect and status
+for (const lang of ['en', 'pt-BR', 'es', 'de', 'zh-CN', 'pl', 'ru']) {
+  test(`controls: narrow dock keeps labels and actions visible (${lang})`, `
+    await ready(VIEW({ transport: 'cloud', slots: [], ace_units: [], loaded_slot: null }));
+    await document.fonts.ready;
+    for (const state of [VIEW({ transport: 'cloud' }), PRINTING({ transport: 'cloud' }), PRINTING()]) {
+      await post({type: 'status', data: state});
+      await settle();
+      const panel = byTest('temps');
+      const controls = qa('.oui-control-row button,.oui-control-row input,.kc-speed,.kc-heat-set button,.kc-heat-set input', panel);
+      assert(controls.length >= 7, 'machine and heater actions visible');
+      const box = panel.getBoundingClientRect();
+      const bad = controls.filter(el => {
+        const r = el.getBoundingClientRect();
+        return r.width < 1 || r.left < box.left - 1 || r.right > box.right + 1 || r.right > innerWidth + 1;
+      }).map(el => el.dataset.focusKey || el.dataset.test || el.id || el.tagName);
+      eq(bad, [], 'heater, fan, speed and light actions fit in the panel');
+      const labels = qa('.oui-control-row-label,.kc-heat-label', panel);
+      assert(labels.length >= 5, 'heater and machine labels visible');
+      eq(labels.filter(el => el.scrollWidth > el.clientWidth + 1).map(el => [text(el), el.scrollWidth, el.clientWidth]), [], 'labels fit');
+    }
+    eq(cmds('set_light').length + cmds('set_speed').length + cmds('set_fan').length, 0, 'layout sends nothing');
+  `, {lang, size: [280, 760]});
+}
 test('connect: hello first, the status renders, blank numbers are not zero', `
   await until(() => last('hello'), 'hello sent');
   assert(text(byTest('link')).includes('Connecting'), 'connecting pill: ' + text(byTest('link')));
@@ -217,7 +240,7 @@ test('only the print actions that apply are shown: none when idle, Pause while p
   assert(!q('[data-test="job-card"] [role=progressbar]').offsetParent, 'no progress bar without a print');
   await post({type: 'status', data: PRINTING()});
   assert(!q('[data-test="pause"]').disabled && !byTest('resume') && !q('[data-test="stop"]').disabled, 'printing: Pause and Stop, no Resume');
-  assert(q('[data-test="stop"]').classList.contains('p-button-outlined') && q('[data-test="stop"]').classList.contains('p-button-danger'), 'Stop is outlined red, not solid');
+  assert(q('[data-test="stop"]').classList.contains('oui-btn-outlined') && q('[data-test="stop"]').classList.contains('oui-btn-danger'), 'Stop is outlined red, not solid');
   await post({type: 'status', data: PRINTING({state: 'paused', can: {pause: false, resume: true, stop: true, move: true, heat: true, feed: true, print: false}})});
   assert(!byTest('pause') && !q('[data-test="resume"]').disabled, 'paused: Resume takes its place');
   await click(q('[data-test="resume"]'));
@@ -228,7 +251,7 @@ test('a command under way spins its button and moves nothing; errors persist wit
   await ready(PRINTING());
   const top = q('[data-test="job-card"]').getBoundingClientRect().top;
   await click(q('[data-test="pause"]'));
-  assert(q('[data-test="pause"]').classList.contains('p-button-loading'), 'the button shows it is waiting');
+  assert(q('[data-test="pause"]').classList.contains('oui-btn-loading'), 'the button shows it is waiting');
   assert(!qa('[data-view="dash"] .oui-banner').length, 'no banner for a command under way');
   eq(q('[data-test="job-card"]').getBoundingClientRect().top, top, 'the page did not jump');
   assert(q('[data-test="pause"]').disabled, 'no double send');
@@ -249,7 +272,7 @@ test('stop asks first: cancel sends nothing, confirm sends stop', `
   eq(cmds('stop'), [], 'cancel sends nothing');
   await click(q('[data-test="stop"]'));
   await yes();
-  eq(cmds('stop').map(m => [m.args, m.gen]), [[{}, 3]], 'confirmed stop for generation 3');
+  eq(cmds('stop').map(m => [m.args, m.gen]), [[{job_id: 'run-a'}, 3]], 'confirmed stop for this run on generation 3');
   await reply(last('cmd', 'stop'), true);
   await until(() => toasts().includes('Stop sent'), 'result shown');
 `);
@@ -389,11 +412,41 @@ test('motion: moves, step choice, home and motors off ask where they must', `
   assert(q('[data-move="x+"]').title.includes('idle or paused') && q('[data-test="motors-off"]').title.includes('idle or paused'), 'and say it in their tooltip: ' + q('[data-move="x+"]').title);
 `);
 
+test('job identity: a new run of the same file cancels Stop and Skip and drops late objects', `
+  await ready(PRINTING());
+  await click(byTest('stop'));
+  assert(dialogOpen(), 'Stop asks first');
+  await post({type: 'status', data: PRINTING({job_id: 'run-b'})});
+  await until(() => !dialogOpen(), 'Stop question closed');
+  eq(cmds('stop'), [], 'nothing stopped');
+  await click(byTest('skip-open'));
+  const first = last('cmd', 'objects');
+  await post({type: 'status', data: PRINTING({job_id: 'run-c'})});
+  await reply(first, {objects: ['old'], skipped: []});
+  await click(byTest('skip-open'));
+  eq(last('cmd', 'objects').args, {job_id: 'run-c'}, 'asked for the new job');
+  await reply(last('cmd', 'objects'), {objects: ['cube_1', 'cube_2'], skipped: []});
+  await click(q('#obj-1'));
+  await click(byTest('skip'));
+  assert(dialogOpen(), 'Skip asks first');
+  await post({type: 'status', data: VIEW()});
+  await post({type: 'status', data: PRINTING({job_id: 'run-d'})});
+  await until(() => !dialogOpen(), 'Skip question closed');
+  eq(cmds('skip_objects'), [], 'nothing skipped');
+  assert(!q('#obj-1'), 'no selection from the previous run');
+`);
+test('job identity: an unknown model explains why skipping is unavailable', `
+  await ready(PRINTING({profile: {known: false}, can: {pause: true, stop: true, skip: false}}));
+  await click(byTest('skip-open'));
+  assert(text(byTest('job-card')).includes('supported printer'), 'explains the model restriction');
+  eq(cmds('objects'), [], 'no object lookup');
+  assert(!byTest('stop').disabled && !byTest('pause').disabled, 'pause and stop still available');
+`);
 test('object skip: the objects command runs when the section opens; list, confirm, skip, error path', `
   await ready(PRINTING());
   assert(!byTest('skip-body') && cmds('objects').length === 0, 'closed: nothing asked yet');
   await click(byTest('skip-open'));
-  eq(cmds('objects').map(m => m.args), [{}], 'objects asked when the section opens');
+  eq(cmds('objects').map(m => m.args), [{job_id: 'run-a'}], 'objects asked for this run');
   assert(text(byTest('skip-body')).includes('Asking the printer'), 'loading state: ' + text(byTest('skip-body')));
   await reply(last('cmd', 'objects'), {filename: 'benchy.gcode', objects: ['cube_1', 'cube_2', 'cube_3'], skipped: ['cube_3']});
   eq(qa('[data-object]').map(e => e.getAttribute('data-object')), ['cube_1', 'cube_2'], 'objects minus skipped');
@@ -403,7 +456,7 @@ test('object skip: the objects command runs when the section opens; list, confir
   assert(dialogOpen() && dialogText().includes('cube_2'), 'asks, naming the object: ' + dialogText()); await no();
   eq(cmds('skip_objects'), [], 'cancel skips nothing');
   await click(byTest('skip')); await yes();
-  eq(cmds('skip_objects').map(m => m.args), [{names: ['cube_2']}], 'skip sent');
+  eq(cmds('skip_objects').map(m => m.args), [{names: ['cube_2'], job_id: 'run-a'}], 'skip sent for this run');
   await reply(last('cmd', 'skip_objects'), true);
   await until(() => cmds('objects').length === 2, 'list asked again after a skip');
   await reply(last('cmd', 'objects'), {filename: 'benchy.gcode', objects: ['cube_1', 'cube_2', 'cube_3'], skipped: ['cube_3', 'cube_2']});
@@ -470,7 +523,7 @@ test('object skip (GitHub #205): the plate picture marks objects by click or key
   await click(byTest('skip'));
   assert(dialogOpen() && dialogText().includes('cube_2') && dialogText().includes('cube_1'), 'the question names them: ' + dialogText());
   await yes();
-  eq(cmds('skip_objects').map(m => m.args), [{names: ['cube_2', 'cube_1']}], 'skip sent');
+  eq(cmds('skip_objects').map(m => m.args), [{names: ['cube_2', 'cube_1'], job_id: 'run-a'}], 'skip sent for this run');
 `);
 
 test('object skip (GitHub #205): no outlines says how to get them; over the cloud or Rinkhals it says why and asks nothing', `
@@ -736,6 +789,34 @@ test('drying: running unit shows remaining time, humidity and temperature; stop 
 `);
 
 // ------------------------------------------------------------------ Spoolman and stock
+for (const change of ['printer', 'server', 'binding', 'tag']) {
+  test('Spoolman: delayed actions expire on changed ' + change, `
+    const change = ${JSON.stringify(change)};
+    const tagged = (spool_id, tag = 'KC-0042') => SLOTS().map(s => s.global_index === 4 ? {...s, spool_id, tag} : s);
+    await connect();
+    await post(CONFIG({settings: {...SETTINGS, spoolman_tag_field: 'kobra_tag'}}));
+    await post({type: 'status', data: VIEW({slots: tagged(null)})});
+    await reply(last('cmd', 'spools'), {spools: ROWS, bindings: {}});
+    await pickSpool(4, {material: '', colour: '#fafafa'});
+    await reply(last('cmd', 'bind'), {link_token: 'mine'});
+    await until(() => qa('.oui-toast-action').length === 2, 'Undo and Remember');
+    if (change === 'printer') {
+      await post({type: 'selection_changed'});
+      await reply(last('hello'), {address: '192.0.2.28', printer: 'Other Kobra', generation: 2});
+      await post({type: 'status', data: VIEW({slots: tagged(11)})});
+    } else if (change === 'server') {
+      await post(CONFIG({settings: {...SETTINGS, spoolman_tag_field: 'kobra_tag', spoolman_url: 'http://other.invalid'}}));
+    } else {
+      await post({type: 'status', data: VIEW({slots: change === 'tag' ? tagged(11, 'OTHER') : tagged(7)})});
+    }
+    await click(qa('.oui-toast-action').find(b => text(b) === 'Remember'));
+    if (change !== 'tag') await click(qa('.oui-toast-action').find(b => text(b) === 'Undo'));
+    eq(cmds('remember_tag'), [], 'never save a stale tag');
+    eq(cmds('unbind'), [], 'never clear a different spool');
+    assert(toasts().includes('expired'), 'says why the action stopped');
+  `);
+}
+
 test('Spoolman: a slot links and unlinks at once; the notification undoes it', `
   await ready(VIEW({slots: SLOTS().map(s => (s.global_index === 3 ? {...s, spool_id: 7} : s))}));
   await reply(last('cmd', 'spools'), {spools: ROWS, bindings: {}, via: 'direct'});
@@ -753,19 +834,19 @@ test('Spoolman: a slot links and unlinks at once; the notification undoes it', `
   await pickSpool(4, {material: '', colour: '#fafafa'});   // one white spool: picked at once, no dialog
   assert(!dialogOpen(), 'linking asks nothing: it is undone in one click');
   eq(cmds('bind').map(m => m.args), [{slot: 4, spool_id: 11}], 'bind');
-  await reply(last('cmd', 'bind'), {});
+  await reply(last('cmd', 'bind'), {link_token: 'linked'});
   await until(() => toasts().includes('Acme White linked to ACE 1 · Slot 2.'), 'said: ' + toasts());
   eq(text(q('.oui-toast-action')), 'Undo', 'with Undo');
   await click(q('.oui-toast-action'));
-  eq(cmds('unbind').map(m => m.args), [{slot: 4}], 'Undo puts back what was there: nothing');
+  eq(cmds('unbind').map(m => m.args), [{slot: 4, link_token: 'linked'}], 'Undo puts back what was there: nothing');
   await reply(last('cmd', 'unbind'), {});
   await pickSpool(3, {colour: null});
   assert(!dialogOpen(), 'unlinking asks nothing either');
   eq(cmds('unbind').map(m => m.args)[1], {slot: 3}, 'unbind');
-  await reply(last('cmd', 'unbind'), {});
+  await reply(last('cmd', 'unbind'), {link_token: 'unlinked'});
   await until(() => toasts().includes('Spool unlinked from ACE 1 · Slot 1.'), 'said: ' + toasts());
   await click(qa('.oui-toast-action').pop());
-  eq(cmds('bind').map(m => m.args)[1], {slot: 3, spool_id: 7}, 'Undo links the spool it had');
+  eq(cmds('bind').map(m => m.args)[1], {slot: 3, spool_id: 7, link_token: 'unlinked'}, 'Undo links the spool it had');
 `);
 
 test('Spoolman RFID tag (#155): a hand link to a slot with an unknown tag offers to remember it', `
@@ -773,13 +854,13 @@ test('Spoolman RFID tag (#155): a hand link to a slot with an unknown tag offers
   await connect(); await post(CONFIG({settings: {...SETTINGS, spoolman_tag_field: 'kobra_tag'}})); await post({type: 'status', data: VIEW({slots: TAGGED()})});
   await reply(last('cmd', 'spools'), {spools: ROWS, bindings: {}, via: 'direct'});
   await pickSpool(4, {material: '', colour: '#fafafa'});
-  await reply(last('cmd', 'bind'), {});
+  await reply(last('cmd', 'bind'), {link_token: 'with-tag'});
   await until(() => toasts().includes('Remember tag KC-0042'), 'offered: ' + toasts());
   assert(toasts().includes('a factory tag’s code is the same on every spool'), 'says it is for self-written tags: ' + toasts());
   const remember = qa('.oui-toast-action').find(b => text(b) === 'Remember');
   assert(remember, 'a Remember button: ' + qa('.oui-toast-action').map(text));
   await click(remember);
-  eq(cmds('remember_tag').map(m => m.args), [{spool_id: 11, tag: 'KC-0042'}], 'remember_tag');
+  eq(cmds('remember_tag').map(m => m.args), [{slot: 4, spool_id: 11, tag: 'KC-0042', link_token: 'with-tag'}], 'remember_tag');
   await reply(last('cmd', 'remember_tag'), {});
   await until(() => toasts().includes('Tag KC-0042 saved on Acme White in Spoolman.'), 'said: ' + toasts());
 `);
@@ -994,10 +1075,10 @@ test('stock tab: choose the slot once on the left, then one Link per row; the no
   await click(q('[data-stock="7"]'));
   assert(!dialogOpen(), 'linking asks nothing: it is undone in one click');
   eq(cmds('stock_assign').map(m => m.args), [{slot: 4, spool_id: 7, key: 's1:3'}], 'stock_assign');
-  await reply(last('cmd', 'stock_assign'), {});
+  await reply(last('cmd', 'stock_assign'), {link_token: 'stock-link'});
   await until(() => toasts().includes('Generic Matte Black linked to ACE 1 · Slot 2.'), 'said: ' + toasts());
   await click(q('.oui-toast-action'));
-  eq(cmds('unbind').map(m => m.args), [{slot: 4}], 'Undo puts the slot back as it was: unlinked');
+  eq(cmds('unbind').map(m => m.args), [{slot: 4, link_token: 'stock-link'}], 'Undo puts the slot back as it was: unlinked');
 `);
 
 test('stock tab: inventory grouping by material, manufacturer or location keeps totals, search and linking', `
@@ -1212,7 +1293,7 @@ test('sync to project: the filament card asks the plugin, a note is info and a f
   assert(btn().title.includes('print order'), 'what it does: ' + btn().title);
   await click(btn());
   await until(() => last('sync_project'), 'asked');
-  assert(btn().disabled || btn().getAttribute('aria-busy') === 'true' || btn().classList.contains('p-button-loading'), 'busy while it runs');
+  assert(btn().disabled || btn().getAttribute('aria-busy') === 'true' || btn().classList.contains('oui-btn-loading'), 'busy while it runs');
   await reply(last('sync_project'), {severity: 'warn', text: 'Project filaments updated. Set the colours by hand.'});
   await until(() => toasts().includes('Set the colours by hand'), 'the summary: ' + toasts());
   assert(!alerts().includes('Set the colours by hand'), 'a note is not an error: ' + alerts());
@@ -1266,6 +1347,61 @@ test('filament use: a failed booking lists its identity and reason; marking it c
   assert(!sent().slice(before).some(m => m.type === 'cmd' && !['usage_ack', 'usage', 'stock', 'spools'].includes(m.cmd)), 'no booking command');
   await reply(last('cmd', 'usage_ack'), USAGE({acknowledged: [{...ENTRY, acknowledged_at: 1794300000}], acknowledged_total: 1}));
   assert(!byTest('usage-card')?.checkVisibility(), 'nothing left to show once checked: no empty card');
+`);
+
+test('filament use: Review shows 20 of 21 and checking one brings the older use into the list', `
+  await ready(VIEW());
+  await until(() => last('cmd', 'usage'));
+  const uses = Array.from({length: 21}, (_, i) => ({...ENTRY, id: 'u' + i, file: 'part-' + i + '.gcode'}));
+  const ids = () => qa('#usage-list [data-ack]').map(b => b.dataset.ack);
+  const banner = () => text(byTest('usage-banner'));
+  await reply(last('cmd', 'usage'), USAGE({unconfirmed: uses.slice(0, 20), unconfirmed_total: 21}));
+  assert(banner().includes('21 filament uses are not confirmed in Spoolman') && banner().includes('20 more'), 'includes the older use: ' + banner());
+  assert(!q('#usage-list'), 'Review starts closed');
+  const review = byTest('usage-review');
+  review.focus(); await press('Enter');
+  assert(document.activeElement === review && review.getAttribute('aria-expanded') === 'true', 'Review keeps focus');
+  eq(text(q('#usage-list .oui-chip')), '20/21 unconfirmed uses', 'visible and total');
+  eq(ids(), uses.slice(0, 20).map(e => e.id), 'only the entries supplied');
+  await click(q('[data-ack="u3"]'));
+  assert(dialogText().includes('part-3.gcode'), 'asks about the chosen print');
+  eq(cmds('usage_ack'), [], 'waits for confirmation');
+  await yes();
+  eq(cmds('usage_ack').map(m => m.args), [{id: 'u3'}], 'only the chosen print');
+  const left = uses.filter(e => e.id !== 'u3');
+  await reply(last('cmd', 'usage_ack'), USAGE({unconfirmed: left, unconfirmed_total: 20,
+    acknowledged: [{...uses[3], acknowledged_at: 1794300000}], acknowledged_total: 1}));
+  eq(ids(), left.map(e => e.id), 'Review stays open and now includes u20');
+  eq(text(q('#usage-list .oui-chip')), '20 unconfirmed uses', 'all are visible');
+  assert(banner().includes('20 filament uses are not confirmed') && banner().includes('19 more'), 'updated summary: ' + banner());
+  eq(cmds('usage_ack').length, 1, 'no automatic check');
+  eq(cmds('usage_retry'), [], 'no automatic retry');
+`);
+
+test('filament use: another print brings the banner back even when the list stays at 20', `
+  await ready(VIEW());
+  await until(() => last('cmd', 'usage'));
+  const rows = Array.from({length: 20}, (_, i) => ({...ENTRY, id: 'u' + i}));
+  await reply(last('cmd', 'usage'), USAGE({unconfirmed: rows}));
+  assert(text(byTest('usage-banner')).includes('19 more'), 'old reply without a total counts the visible uses');
+  await click(q('.oui-banner-close', byTest('usage-banner')));
+  assert(!byTest('usage-banner'), 'closed');
+  const n = cmds('usage').length;
+  await until(() => cmds('usage').length > n, 'the next usage poll', 15000);
+  await reply(last('cmd', 'usage'), USAGE({unconfirmed: [{...ENTRY, id: 'new', file: 'new.gcode'}, ...rows.slice(0, 19)], unconfirmed_total: 21}));
+  const banner = text(byTest('usage-banner'));
+  assert(banner.includes('21 filament uses') && banner.includes('new.gcode'), 'the new print is announced: ' + banner);
+  assert(!q('#usage-list'), 'Review still opens by hand');
+`);
+
+test('filament use: a stale total never counts fewer uses than are visible', `
+  await ready(VIEW());
+  await until(() => last('cmd', 'usage'));
+  await reply(last('cmd', 'usage'), USAGE({unconfirmed: [ENTRY, {...ENTRY, id: 'def'}], unconfirmed_total: 1}));
+  const banner = text(byTest('usage-banner'));
+  assert(banner.includes('2 filament uses') && banner.includes('1 more'), 'both are counted: ' + banner);
+  await click(byTest('usage-review'));
+  eq(text(q('#usage-list .oui-chip')), '2 unconfirmed uses', 'no misleading fraction');
 `);
 
 test('filament use: Try again only where the plugin offers it; it books through the plugin and says what happened', `
@@ -1346,6 +1482,11 @@ test('camera errors: a plain explanation per reason', `
   await click(byTest('cam-settings'));
   assert(visible(q('#c-ffmpeg')) && visible(q('#cam-s-h')), 'the button leads to the ffmpeg path field (Settings > Printing > Camera)');
   await tab('dash');
+  await post({type: 'camera_error', error: 'ffmpeg lacks an FLV demuxer', reason: 'no_flv'});
+  assert(text(q('.cam-empty')).includes('FLV') && text(q('.cam-empty')).includes('Flatpak'), 'actionable FLV guidance');
+  assert(byTest('cam-settings'), 'can change the decoder');
+  await post({type: 'camera_error', error: 'synthetic private error', reason: 'bad_input'});
+  assert(text(q('.cam-empty')).includes('stream') && !text(q('.cam-empty')).includes('synthetic'), 'does not display raw stderr');
   await post({type: 'camera_error', error: 'no rtsp', reason: 'no_stream'});
   assert(text(q('.cam-empty')).includes('isn’t sending a camera stream'), 'no_stream: ' + text(q('.cam-empty')));
   assert(!byTest('cam-settings'), 'no ffmpeg button for another reason');
@@ -1418,6 +1559,116 @@ test('the camera starts on only when the saved setting says so', `
 `);
 
 // ------------------------------------------------------------------ requirements
+const CHECKUP = `
+  await ready(VIEW(), 4);
+  await tab('settings');
+  await click(q('.oui-settings-link[data-section="needs-h"]'));
+  const local = {type: 'requirements', checking: false, items: [{id: 'certificate', state: 'ok', details: ''}]};
+  const row = (id, state, reason = '') => ({id, state, reason, detail: '', action: ''});
+  const good = [row('printer', 'pass'), row('cloud', 'off', 'off')];
+  const summary = () => text(byTest('check-summary'));
+  async function start(items = local.items) {
+    const n = cmds('checkup').length;
+    await click(byTest('req-check'));
+    eq(cmds('checkup').length, n + 1, 'one manual check');
+    await post({...local, items});
+    eq(summary(), '', 'no previous summary while waiting');
+    return last('cmd', 'checkup');
+  }
+  async function pass() {
+    await reply(await start(), good);
+    eq(summary(), 'Everything works.', 'a current pass');
+  }
+`;
+test('requirements: health: errors discard the previous pass, but keep local checks and allow recovery', CHECKUP + `
+  await pass();
+  await fail(await start(), 'diagnostic unavailable');
+  assert(text(q('.rq-error')).includes('diagnostic unavailable'), 'inline error');
+  eq(summary(), '', 'no success beside the error');
+  eq(qa('[data-need]').map(r => r.dataset.need), ['certificate'], 'only local rows');
+  await pass();
+  assert(!q('.rq-error'), 'the new result replaces the error');
+`);
+test('requirements: health: a timeout and its late reply cannot restore a pass', CHECKUP + `
+  await pass();
+  const native = window.setTimeout;
+  let expire, pending;
+  window.setTimeout = (fn, ms, ...args) => {
+    if (ms === 90000) { expire = fn; return 0; }
+    return native(fn, ms, ...args);
+  };
+  try { pending = await start([]); } finally { window.setTimeout = native; }
+  expire(); await settle();
+  eq(qa('.oui-toast').filter(t => toastText(t).includes('no answer after 90 s')).length, 1, 'one timeout notice');
+  eq(summary(), '', 'no success after the timeout');
+  eq(text(q('.rq-wait')), 'Not checked', 'no longer checking');
+  await reply(pending, good);
+  eq([summary(), cmds('checkup').length], ['', 2], 'no late result or automatic retry');
+`);
+test('requirements: health: empty, invalid and skipped replies are not a pass', CHECKUP + `
+  for (const bad of [[], {}, [row('printer', 'unknown')], [row('extra', 'pass')], [good[0], null], [good[0], good[0]]]) {
+    await reply(await start([]), bad);
+    eq([summary(), text(q('.rq-wait'))], ['', 'Not checked'], 'unusable reply ' + JSON.stringify(bad));
+  }
+  await reply(await start([]), [row('printer', 'off', 'cloud')]);
+  eq(summary(), '', 'no item checked');
+  assert(text(byTest('check-fix')).includes('local network is not checked'), 'keep the reason');
+`);
+test('requirements: health: reconnecting clears the result and switching invalidates an outstanding check', CHECKUP + `
+  await pass();
+  await post({type: 'selection_changed'});
+  await connect(4);
+  eq(summary(), '', 'same printer and generation, new connection');
+  const pending = await start();
+  await post({type: 'selection_changed'});
+  await reply(last('hello'), {address: 'cloud:42', printer: 'Other Kobra', generation: 5});
+  await post({type: 'status', gen: 5, data: VIEW({transport: 'cloud'})});
+  await reply(pending, good);
+  eq(summary(), '', 'the old printer answered');
+  eq(qa('[data-need]').map(r => r.dataset.need), ['certificate'], 'no details from the previous printer');
+  await reply(await start(), [row('cloud', 'fail', 'signed_out')]);
+  eq(summary(), 'Needs attention: 1', 'new result');
+  assert(byTest('check-fix') && byTest('check-open'), 'the failing item still has guidance and a shortcut');
+`);
+
+test('requirements: health: a permission for a previous selection cannot start another check', CHECKUP + `
+  await reply(await start(), [{...row('printer', 'fail', 'denied'), action: 'allow_printer'}]);
+  await click(byTest('check-allow'));
+  const permission = last('allow_now');
+  await post(CONFIG({settings: {...SETTINGS, active_printer: 'other', host: '192.0.2.12'}}));
+  await reply(permission, {allowed: true});
+  eq(cmds('checkup').length, 1, 'no recheck of the new selection before its hello');
+  eq(summary(), '', 'no previous result');
+  assert(!byTest('check-allow'), 'no action for the other printer');
+`);
+
+test('settings: health: connection describes only the active route and a recent answer', `
+  await connect(); await post(CONFIG()); await tab('settings');
+  const panel = q('#c-host').closest('.oui-formsection');
+  const read = () => [text(q('.oui-formsection-desc', panel)), text(q(':scope > header .oui-status', panel))];
+  eq(read(), ['', ''], 'no first status');
+  await post({type: 'status', data: VIEW({updated_at: 0})});
+  eq(read(), ['', ''], 'no report yet');
+  for (const [data, description] of [
+    [{transport: 'cloud'}, 'Anycubic Cloud'], [{transport: 'cloud', rinkhals_host: '192.0.2.20'}, 'Anycubic Cloud + Rinkhals'],
+    [{transport: 'rinkhals'}, 'Rinkhals'], [{}, 'Kobra Control talks to the printer directly on your network.'],
+  ]) {
+    await post({type: 'status', data: VIEW(data)});
+    eq(read(), [description, 'Answering'], 'active route');
+  }
+  const real = Date.now;
+  try {
+    Date.now = () => real() + 30000;
+    await until(() => text(byTest('target-banner')).includes('out of date'), 'stale status');
+    eq(read(), ['', 'Last known'], 'an old status is not a live answer');
+  } finally { Date.now = real; }
+  await post({type: 'status', data: VIEW({connected: false})});
+  eq(read(), ['', ''], 'disconnected status');
+  await post({type: 'status', data: VIEW()});
+  await post({type: 'offline', error: 'unavailable'});
+  eq(read(), ['', ''], 'offline overrides a connected status');
+`);
+
 test('requirements: no ffmpeg keeps the built-in player; a page without it turns the camera off with one reason', `
   await connect();
   await post(CONFIG({settings: {...SETTINGS, camera_enabled: true}}));
@@ -1439,6 +1690,17 @@ test('requirements: no ffmpeg keeps the built-in player; a page without it turns
   await until(() => q('.cam-view'), 'found again: the camera is back on');
 `);
 
+test('requirements: an executable can still lack FLV support', `
+  await ready(VIEW());
+  await post(REQS({ffmpeg: {state: 'ok', details: '/usr/bin/ffmpeg'}}));
+  await click(byTest('camera'));
+  await post({type: 'camera_error', error: 'flv', reason: 'no_flv'});
+  await tab('settings');
+  await click(q('.oui-settings-link[data-section="needs-h"]'));
+  const row = q('[data-need="ffmpeg"]');
+  assert(text(row).includes('Format support is checked during playback'), 'scope of executable check');
+  assert(text(row).includes('Flatpak') && text(q('.oui-status', row)) !== 'OK', 'actual session error overrides a green file check');
+`);
 test('requirements: before the first check the camera can be turned on and says it is starting', `
   await ready(VIEW());
   await post({type: 'requirements', checking: true, items: [{id: 'ffmpeg', state: 'unknown', details: ''}]});
@@ -1555,7 +1817,7 @@ test('first run: no certificate is one clear task, and Find certificate recovers
   assert(text(byTest('link')) === 'No certificate', 'pill');
   await click(byTest('find-cert'));
   eq(cmds('find_certificate').map(m => m.args), [{}], 'looks in the usual places');
-  assert(byTest('find-cert').classList.contains('p-button-loading'), 'the button shows it is looking');
+  assert(byTest('find-cert').classList.contains('oui-btn-loading'), 'the button shows it is looking');
   await reply(last('cmd', 'find_certificate'), {found: true, source: 'AnycubicSlicerNext.app'});
   await until(() => sent().filter(m => m.type === 'hello').length === 2, 'reconnects after finding it');
   assert(toasts().includes('Certificate found'), 'success shown');
@@ -1705,10 +1967,10 @@ test('offline: badge, banner, Status card, camera and every control agree, and t
   assert(byTest('job-card') && byTest('ace-card') && byTest('temps') && byTest('move'), 'the printer widgets are on it');
   // (the (i) buttons explain; they are not printer controls)
   // (the console, Maximise and Edit layout are the page's own, not the printer's)
-  const live = roots.flatMap(root => qa('button:not(.oui-hint-btn), input, [role="checkbox"]', root)).filter(el => !el.closest('[data-widget="console"]') && !['widget-max', 'dash-edit'].includes(el.dataset.test) && !el.disabled && !el.closest('[data-p-disabled="true"]') && el.getAttribute('aria-disabled') !== 'true'
-    && !el.closest('.p-disabled') && !el.closest('details:not([open])'));
+  const live = roots.flatMap(root => qa('button:not(.oui-hint-btn), input, [role="checkbox"]', root)).filter(el => !el.closest('[data-widget="console"]') && !['widget-max', 'dash-edit'].includes(el.dataset.test) && !el.disabled && !el.closest('[data-disabled]') && el.getAttribute('aria-disabled') !== 'true'
+    && !el.closest('.oui-disabled') && !el.closest('details:not([open])'));
   eq(live.map(el => (el.textContent || el.getAttribute('aria-label') || el.outerHTML).trim().slice(0, 60)), [], 'every printer control is off');
-  for (const b of roots.flatMap(root => qa('button.p-button', root)).filter(el => !el.closest('[data-widget="console"]') && !['widget-max', 'dash-edit'].includes(el.dataset.test))) {
+  for (const b of roots.flatMap(root => qa('button.oui-btn', root)).filter(el => !el.closest('[data-widget="console"]') && !['widget-max', 'dash-edit'].includes(el.dataset.test))) {
     const st = getComputedStyle(b);
     assert(parseFloat(st.opacity) <= 0.7 || st.cursor === 'not-allowed', 'looks disabled: ' + text(b) + ' opacity ' + st.opacity);
   }
@@ -1759,7 +2021,7 @@ test('a different Kobra X is offered as a choice, and one OrcaSlicer must allow 
       {ip: '10.0.0.4', name: '', model: '', needs_allow: true, different: true}], pending: []});
   const box = byTest('first-run-target');
   assert(text(box).includes('A different Kobra X answered') && text(box).includes('does not switch to another printer by itself'), 'says so: ' + text(box));
-  assert(!q('[data-pick-ip="10.0.0.3"]').classList.contains('p-button-secondary') && !q('.oui-mono', box), 'the answer to “Use it?” is the main button, and nothing is set in monospace');
+  assert(!q('[data-pick-ip="10.0.0.3"]').classList.contains('oui-btn-secondary') && !q('.oui-mono', box), 'the answer to “Use it?” is the main button, and nothing is set in monospace');
   const order = [q('[data-pick-ip="10.0.0.3"]'), byTest('search-again')].map(e => e.getBoundingClientRect().top);
   assert(order[0] < order[1], 'the printers come before the other ways out');
   eq(sent().filter(m => m.type === 'allow_hosts').length, 0, 'no OrcaSlicer dialog by itself for a choice');
@@ -1898,6 +2160,359 @@ test('stale selection: selection_changed cancels a question, clears data and ask
 `);
 
 // ------------------------------------------------------------------ files
+test('files: compact dock leaves the selected file clear of the top navigation', `
+  await ready(VIEW());
+  await tab('files');
+  await reply(last('cmd', 'files'), {files: Array.from({length: 30}, (_, i) => ({name: 'row-' + i + '.gcode', size: 1000, timestamp: 1700000000 + i}))});
+  const target = fileRow('row-12.gcode');
+  target.scrollIntoView({block: 'start'});
+  await settle();
+  const r = target.getBoundingClientRect(), bar = q('.oui-appbar').getBoundingClientRect();
+  assert(r.top >= -1 && r.bottom <= innerHeight + 1 && r.top >= bar.bottom - 1,
+    'the chosen row must be visible below the app bar: ' + [r.top, r.bottom, bar.bottom]);
+  await tab('settings');
+  eq(getComputedStyle(q('.oui-appbar')).position, 'sticky', 'settings retain the regular navigation');
+`, {size: [320, 320]});
+for (const [width, height, lang, picker = false, sticky = true] of [
+  [421, 320, 'en'], [420, 361, 'en'], [320, 640, 'de'], [421, 220, 'ru', true],
+  [421, 180, 'ru', true, false], [960, 400, 'ru'], [1280, 900, 'en'],
+]) {
+  test(`files: scrolling a row below navigation (${width} x ${height}, ${lang})`, `
+    await ready(VIEW());
+    if (${picker}) {
+      const printers = ['Bench Kobra', 'Desk'].map((name, i) => ({id: 'p' + i, name, host: '192.168.1.' + (50 + i), cloud: ''}));
+      await post(CONFIG({settings: {...SETTINGS, printers, active_printer: 'p0'}}));
+      assert(byTest('printer-pick'), 'the printer picker is present');
+    }
+    await tab('files');
+    await reply(last('cmd', 'files'), {files: Array.from({length: 30}, (_, i) => ({name: 'row-' + i + '.gcode', size: 1000, timestamp: 1700000000 + i}))});
+    await document.fonts.ready;
+    const target = fileRow('row-12.gcode'), bar = q('.oui-appbar');
+    target.scrollIntoView({block: 'start'});
+    await settle();
+    eq(getComputedStyle(bar).position, '${sticky ? "sticky" : "relative"}', 'navigation matches the dock height');
+    const r = target.getBoundingClientRect(), nav = bar.getBoundingClientRect();
+    if (${sticky}) assert(Math.abs(nav.top) < 1, 'navigation at the top of the window');
+    assert(r.top >= Math.max(0, nav.bottom) - 1 && r.bottom <= innerHeight + 1 && r.left >= -1 && r.right <= innerWidth + 1,
+      'whole row below navigation: ' + [r.top, r.bottom, nav.bottom]);
+    const [x, y] = centre(target);
+    for (const at of [r.top + 1, y, r.bottom - 1]) assert(target.contains(document.elementFromPoint(x, at)), 'row hit at ' + at);
+    // mouse() would scroll the row again before clicking.
+    await cdp({op: 'clickAt', x, y});
+    eq(cmds('file_details').map(m => m.args.name), ['row-12.gcode'], 'click opens this file');
+    if (!${sticky}) {
+      await tab('settings');
+      eq(getComputedStyle(q('.oui-appbar')).position, 'sticky', 'other tabs stay pinned');
+    }
+  `, { size: [width, height], lang });
+}
+test('files: target changes discard pending details, previews and old lists', `
+  await openDetails(DETAILS());
+  await post({type: 'selection_changed'});
+  await reply(last('hello'), {address: '192.0.2.28', printer: 'Other Kobra', generation: 2});
+  await post({type: 'status', data: VIEW({transport: 'cloud', printer_name: 'Other Kobra'})});
+  await reply(last('cmd', 'files'), {files: [{name: 'benchy.gcode', size: 22, timestamp: 1700000002}]});
+  await until(() => fileRow('benchy.gcode'), 'new row');
+  assert(!q('img', fileRow('benchy.gcode')) && !byTest('print-panel'), 'no picture or selection from the other printer');
+  await click(byTest('refresh'));
+  const cloud = last('cmd', 'files');
+  await click(q('[data-list="usb"]'));
+  const usb = last('cmd', 'files');
+  eq(usb.args, {place: 'usb'}, 'USB queried');
+  await reply(usb, {files: [{name: 'stick.gcode', size: 5, timestamp: 1700000000}]});
+  eq(fileNames(), ['stick.gcode'], 'USB visible first');
+  await reply(cloud, {files: [{name: 'account.gcode', size: 50, timestamp: 1700000001}]});
+  eq(fileNames(), ['stick.gcode'], 'old cloud list did not replace USB files');
+`);
+test('files: wait for safety checks, then replace stale warnings and decisions', `
+  await ready(VIEW());
+  await tab('files');
+  await reply(last('cmd', 'files'), {files: [{name: 'benchy.gcode', size: 200, timestamp: 20}]});
+  await click(fileRow('benchy.gcode'));
+  assert(byTest('print-start').disabled, 'checking model and materials');
+  await reply(last('cmd', 'file_details'), DETAILS({info: {printer_model: 'Other model', model_ok: false}, pick: PICK()}));
+  await click(byTest('print-start'));
+  assert(dialogOpen() && dialogText().includes('Other model') && dialogText().includes('ABS'), 'both warnings visible');
+  await post({type: 'status', data: VIEW({slots: SLOTS().map(s => ({...s, type: 'PETG'}))})});
+  await until(() => !dialogOpen(), 'changed slots close the question');
+  eq(cmds('file_print'), [], 'no automatic print');
+  assert(byTest('print-start').disabled, 'new slot check pending');
+  await fail(last('cmd', 'file_details'), 'printer timed out');
+  await click(byTest('print-start'));
+  assert(dialogOpen() && dialogText().includes('printer timed out'), 'the user knows the check failed');
+  await no();
+  await click(byTest('retry-details'));
+  assert(byTest('print-start').disabled, 'requires the new reply');
+  await reply(last('cmd', 'file_details'), DETAILS());
+  assert(!byTest('retry-details') && !byTest('print-start').disabled, 'retry got the missing details');
+  await click(byTest('refresh'));
+  await reply(last('cmd', 'files'), {files: [{name: 'benchy.gcode', size: 200, timestamp: 21}]});
+  assert(!q('img', fileRow('benchy.gcode')), 'a replacement has no inherited preview');
+  assert(!byTest('print-start') || byTest('print-start').disabled, 'new details needed before approval');
+`);
+test('files: a same-size, same-time cloud replacement needs new details and confirmation', `
+  await ready(VIEW({transport: 'cloud'}));
+  await tab('files');
+  const name = 'plate.gcode';
+  const listed = cloud_ref => reply(last('cmd', 'files'), {files: [{name, size: 20, timestamp: 30, cloud_ref}]});
+  await listed('original');
+  await click(fileRow(name));
+  await reply(last('cmd', 'file_details'), {name});
+  await click(byTest('print-start'));
+  assert(dialogOpen(), 'asked about the original file');
+  await click(byTest('refresh'));
+  await listed('replacement');
+  await until(() => !dialogOpen(), 'old confirmation withdrawn');
+  eq(cmds('file_print'), [], 'the old selection did not print');
+  if (!byTest('print-panel')) await click(fileRow(name));
+  eq(cmds('file_details').length, 2, 'new identity requires new details');
+  assert(byTest('print-start').disabled, 'waits for the replacement');
+  await reply(last('cmd', 'file_details'), {name});
+  await click(byTest('print-start'));
+  assert(dialogOpen() && dialogText().includes(name), 'asks again');
+  await yes();
+  eq(cmds('file_print').map(m => m.args.revision), [[20, 30, 'replacement']], 'only the confirmed reference');
+`);
+test('files: duplicate cloud names on refresh cannot inherit a print or multiply the selection', `
+  await ready(VIEW({transport: 'cloud'})); await tab('files');
+  const a = {name: 'Plate.gcode', size: 20, timestamp: 30, cloud_ref: 'original'};
+  const b = {...a, cloud_ref: 'other'}, tail = {...a, name: 'Tail.gcode', cloud_ref: 'tail'};
+  await reply(last('cmd', 'files'), {files: [a, tail]});
+  await check(a.name); await reply(last('cmd', 'file_details'), {name: a.name});
+  await click(byTest('print-start')); assert(dialogOpen(), 'original print question');
+  await click(byTest('refresh')); await reply(last('cmd', 'files'), {files: [a, b, tail]});
+  await until(() => !dialogOpen(), 'withdrawn on refresh');
+  const rows = qa('[data-view="files"] [data-file]');
+  eq(new Set(fileNames()).size, 3, 'three independent rows');
+  eq(rows.filter(r => r.tabIndex === 0).length, 1, 'one tab stop');
+  eq(filesCount(), '3 files', 'the ambiguous selection was cleared');
+  rows[0].focus(); await press('Space');
+  eq(filesCount(), '1 selected', 'one tick');
+  eq(rows.map(r => q('input', r).checked), [true, false, false], 'only that row checked');
+  eq(rows.map(r => r.getAttribute('aria-selected')), ['true', 'false', 'false'], 'only that row marked');
+  assert(btn('Delete', filesBar()).disabled && text(byTest('delete-why')).includes('verify'), 'explains the refusal');
+  await press('ArrowDown'); assert(document.activeElement === rows[1], 'next namesake');
+  await press('Space'); eq(filesCount(), '2 selected', 'two independent ticks');
+  eq(text(q('.oui-files-detailname')), '2 selected', 'matching detail count');
+  await press('ArrowDown'); assert(document.activeElement === rows[2], 'past both namesakes');
+  await press('Delete'); assert(!dialogOpen(), 'checked namesakes still block Delete on a different row');
+  await press('Space'); await press('Delete');
+  assert(!dialogOpen() && btn('Delete', filesBar()).disabled, 'no partial batch');
+  await press('ArrowUp'); await press('Enter');
+  assert(!byTest('print-start') || byTest('print-start').disabled, 'no print for a namesake');
+  eq(cmds('file_details').length, 1, 'no ambiguous name lookup');
+  eq([cmds('file_print'), cmds('file_delete')], [[], []], 'nothing sent');
+`);
+test('files: duplicate cloud rows have separate menu targets and leave unique files usable', `
+  await ready(VIEW({transport: 'cloud'})); await tab('files');
+  const a = {name: 'Plate.gcode', size: 20, timestamp: 30, cloud_ref: 'same'};
+  const safe = {...a, name: 'Other.gcode', cloud_ref: 'only'};
+  await reply(last('cmd', 'files'), {files: [a, a, safe]});
+  const [first, second, other] = qa('[data-view="files"] [data-file]');
+  const menu = async row => {
+    row.dispatchEvent(new MouseEvent('contextmenu', {bubbles: true, cancelable: true, clientX: 20, clientY: 20}));
+    await settle();
+    return q('.oui-menu [data-menu="delete"]');
+  };
+  await check(safe.name);
+  assert((await menu(second)).disabled, 'the new target is ambiguous even after a safe selection');
+  assert(second.hasAttribute('aria-current') && !first.hasAttribute('aria-current'), 'only the intended row');
+  assert(document.activeElement === q('.oui-menu [data-menu="refresh"]'), 'Refresh remains available for duplicate names');
+  await press('Escape'); assert(document.activeElement === second, 'back to the exact opener');
+  await press('Delete'); assert(!dialogOpen(), 'no question for an ambiguous row');
+  await press('ArrowDown'); await press('Delete');
+  assert(dialogOpen() && dialogText().includes(safe.name), 'Delete on a different, unticked row uses its own permissions');
+  await answer('cancel');
+  first.focus(); await press('F10', true);
+  assert(q('.oui-menu [data-menu="delete"]').disabled, 'keyboard menu also refuses a namesake');
+  await press('Escape');
+  await press('Escape'); await press('ArrowDown'); await press('ArrowDown'); await press('Delete');
+  assert(dialogOpen() && dialogText().includes(safe.name), 'Delete on the unique row also works without a selection');
+  await answer('cancel');
+  first.focus(); await press('Enter');
+  const action = await menu(other);
+  assert(!action.disabled, 'a unique file can still be deleted');
+  await click(action); assert(dialogText().includes(safe.name) && !dialogText().includes(a.name), 'only the unique file');
+  await answer('confirm');
+  eq(cmds('file_delete').map(m => m.args), [{names: [safe.name], cloud_refs: {[safe.name]: 'only'}}], 'the exact object');
+`);
+test('files: duplicate cloud names invalidate the whole question and any outstanding details', `
+  await ready(VIEW({transport: 'cloud'})); await tab('files');
+  const a = {name: 'Plate.gcode', size: 20, timestamp: 30, cloud_ref: 'before'};
+  const b = {...a, cloud_ref: 'after'}, safe = {...a, name: 'Safe.gcode', cloud_ref: 'safe'};
+  const listed = files => reply(last('cmd', 'files'), {files});
+  await listed([a, safe]); await check(a.name);
+  const old = last('cmd', 'file_details');
+  await check(safe.name); await click(btn('Delete', filesBar()));
+  assert(dialogOpen(), 'original batch');
+  await click(byTest('refresh')); await listed([b, a, safe]);
+  await until(() => !dialogOpen(), 'whole question withdrawn');
+  assert(!btn('Delete', filesBar()), 'no reduced batch');
+  await tick(qa('[data-view="files"] [data-file]')[1]);
+  await reply(old, {name: a.name, thumbnail: PNG});
+  assert(!byTest('print-panel') && !q('.oui-files-preview img'), 'no stale details on a namesake');
+  await click(byTest('refresh')); await listed([b, safe]);
+  assert(!byTest('print-panel') && !btn('Delete', filesBar()), 'the remaining object needs a new selection');
+  eq([cmds('file_delete'), cmds('file_print')], [[], []], 'nothing sent');
+  await click(fileRow(b.name)); await reply(last('cmd', 'file_details'), {name: b.name});
+  await click(byTest('print-start')); await yes();
+  eq(cmds('file_print').map(m => m.args.revision), [[20, 30, 'after']], 'only the newly confirmed revision');
+`);
+test('files: Enter waits for details, keeps the print button focused and respects later navigation', `
+  await ready(VIEW({transport: 'cloud'})); await tab('files');
+  const a = 'one.gcode', b = 'two.gcode';
+  await reply(last('cmd', 'files'), {files: [a, b].map(name => ({name, size: 20, timestamp: 30, cloud_ref: name}))});
+  fileRow(a).focus(); await press('Enter');
+  assert(document.activeElement === fileRow(a) && byTest('print-start').disabled, 'stay on the file while checking');
+  await reply(last('cmd', 'file_details'), {name: a});
+  assert(document.activeElement === byTest('print-start'), 'enabled button keeps focus after rendering');
+  fileRow(b).focus(); await press('Enter'); await press('ArrowUp');
+  await reply(last('cmd', 'file_details'), {name: b});
+  assert(document.activeElement === fileRow(a), 'a late reply leaves the other row alone');
+  await press('ArrowDown'); await press('Enter');
+  assert(document.activeElement === byTest('print-start'), 'also works with details already present');
+  fileRow(a).focus(); await press('Enter'); await press('ArrowDown'); await press('ArrowUp');
+  await reply(last('cmd', 'file_details'), {name: a});
+  assert(document.activeElement === fileRow(a), 'moving away cancelled the request even when returning');
+  eq(cmds('file_print'), [], 'Enter never starts printing');
+`);
+test('files: replacing one cloud file withdraws the whole delete question and binds new references', `
+  await ready(VIEW({transport: 'cloud'})); await tab('files');
+  const a = 'Plate 1.gcode', b = 'peça.gcode';
+  const first = {name: a, size: 12, timestamp: 45, cloud_ref: 'keep-a'};
+  const other = cloud_ref => ({name: b, size: 24, timestamp: 67, cloud_ref});
+  const listed = files => reply(last('cmd', 'files'), {files});
+  await listed([first, other('before')]);
+  await check(a); await check(b);
+  await click(btn('Delete', filesBar()));
+  assert(dialogOpen() && dialogText().includes(a) && dialogText().includes(b), 'asked about both original files');
+  await click(byTest('refresh'));
+  await listed([first, other('after')]);
+  await until(() => !dialogOpen(), 'the previous confirmation was withdrawn');
+  eq(cmds('file_delete'), [], 'no old batch sent');
+  await click(btn('Delete', filesBar()));
+  assert(dialogOpen() && dialogText().includes(b), 'asked again before deleting the replacement');
+  await answer('confirm');
+  eq(cmds('file_delete').map(m => m.args), [{names: [a, b], cloud_refs: {[a]: 'keep-a', [b]: 'after'}}], 'one exact reference per selected path');
+  await reply(last('cmd', 'file_delete'), {files: []});
+  await listed([]);
+  await click(byTest('refresh'));
+  await listed([first, other('another')]);
+  await click(q('.oui-files-table thead input'));
+  await click(btn('Delete', filesBar()));
+  assert(dialogOpen(), 'another batch');
+  await click(byTest('refresh'));
+  await listed([first]);
+  await until(() => !dialogOpen(), 'no reduced batch after one file vanished');
+  eq(cmds('file_delete').length, 1, 'no partial second delete');
+  await click(btn('Delete', filesBar())); await answer('confirm');
+  eq(last('cmd', 'file_delete').args, {names: [a], cloud_refs: {[a]: 'keep-a'}}, 'single file also bound');
+`);
+test('files: Portuguese delete warning identifies the items and account storage', `
+  await ready(VIEW({transport: 'cloud'})); await tab('files');
+  const name = 'plate.gcode';
+  await reply(last('cmd', 'files'), {files: [{name, size: 20, timestamp: 30, cloud_ref: 'account-file'}]});
+  await check(name); await click(btn('Excluir', filesBar())); await until(dialogOpen);
+  const question = dialogText();
+  assert(question.includes(name) && question.includes('Anycubic Cloud') && question.includes('itens'), 'names the file and storage');
+  await answer('cancel');
+  eq(cmds('file_delete'), [], 'cancel keeps the file');
+`, { lang: 'pt-BR' });
+
+test('files: a cloud delete cannot follow an equal name to another storage', `
+  await ready(VIEW({transport: 'cloud'})); await tab('files');
+  const name = 'plate.gcode', row = {name, size: 20, timestamp: 30};
+  await reply(last('cmd', 'files'), {files: [{...row, cloud_ref: 'account-file'}]});
+  await check(name); await click(btn('Delete', filesBar()));
+  assert(dialogOpen(), 'asked about the cloud file');
+  assert(dialogText().includes('Anycubic Cloud'), 'confirmation identifies account storage');
+  await click(q('[data-list="usb"]'));
+  await reply(last('cmd', 'files'), {files: [row]});
+  await until(() => !dialogOpen(), 'storage changed');
+  eq(cmds('file_delete'), [], 'nothing sent to either storage');
+  await check(name); await click(btn('Delete', filesBar()));
+  assert(dialogText().includes('USB stick') && !dialogText().includes('Anycubic Cloud'), 'USB is a different destination');
+  await answer('confirm');
+  eq(last('cmd', 'file_delete').args, {names: [name], place: 'usb'}, 'USB still deletes by name alone');
+`);
+test('files: a cloud delete never silently drops hidden or unverified files', `
+  await ready(VIEW({transport: 'cloud'})); await tab('files');
+  const first = {name: 'plate.gcode', size: 99, timestamp: 8, cloud_ref: 'first'};
+  const second = {name: 'cube.gcode', size: 45, timestamp: 9};
+  await reply(last('cmd', 'files'), {files: [first, {...second, cloud_ref: 'second'}]});
+  await check(first.name); await check(second.name);
+  await click(btn('Delete', filesBar()));
+  assert(dialogOpen(), 'asked about both');
+  await type(byTest('files-q'), 'cube');
+  await until(() => !dialogOpen(), 'changing the visible selection invalidated the whole batch');
+  eq(cmds('file_delete'), [], 'hidden member was not silently removed from a pending batch');
+  await type(byTest('files-q'), '');
+  await click(byTest('refresh'));
+  await reply(last('cmd', 'files'), {files: [first, second]});
+  await check(first.name);
+  eq(filesCount(), '2 selected', 'includes the file without a reference');
+  await click(btn('Delete', filesBar())); await answer('confirm');
+  eq(cmds('file_delete'), [], 'no name-only command and no partial delete');
+  assert(toasts().includes('verify the selected cloud files'), 'explains how to recover');
+`);
+test('files: an acknowledged but unverified delete is never retried', `
+  await ready(VIEW());
+  await tab('files');
+  await reply(last('cmd', 'files'), {files: [{name: 'a.gcode', size: 1, timestamp: 17}]});
+  await click(q('.oui-files-table thead input'));
+  await click(btn('Delete', filesBar())); await answer('confirm');
+  await reply(last('cmd', 'file_delete'), {acknowledged: ['a.gcode'], unverified: true});
+  await until(() => cmds('files').length === 2, 'refresh, not another delete');
+  await reply(last('cmd', 'files'), {files: []});
+  assert(toasts().includes('could not verify') && !toasts().includes('Delete failed'), 'reports uncertainty: ' + toasts());
+  eq(cmds('file_delete').length, 1, 'no repeat');
+`);
+test('files: active and paused print files stop deletion of the batch, not unrelated files', `
+  await ready(PRINTING());
+  await tab('files');
+  const rows = ['benchy', 'other'].map(name => ({name: name + '.gcode', size: 7, timestamp: 17}));
+  await reply(last('cmd', 'files'), {files: rows});
+  await check('benchy.gcode'); await check('other.gcode');
+  assert(btn('Delete', filesBar()).disabled && text(byTest('delete-why')).includes('benchy.gcode'), 'active job explains disabled Delete');
+  await post({type: 'status', data: PRINTING({state: 'paused'})});
+  assert(btn('Delete', filesBar()).disabled, 'pause still protects the file');
+  await check('benchy.gcode');
+  assert(!btn('Delete', filesBar()).disabled, 'other file can be removed');
+  await click(btn('Delete', filesBar()));
+  assert(dialogOpen(), 'asks to delete the unrelated file');
+  await post({type: 'status', data: PRINTING({filename: 'other.gcode', job_id: 'replacement'})});
+  await until(() => !dialogOpen(), 'print began before confirmation');
+  eq(cmds('file_delete'), [], 'nothing sent');
+  await post({type: 'status', data: VIEW()});
+  await click(btn('Delete', filesBar())); await answer('confirm');
+  eq(last('cmd', 'file_delete').args.names, ['other.gcode'], 'deletable after printing');
+`);
+test('files: the active storage matters for equal names in cloud files', `
+  await ready(PRINTING({transport: 'cloud', job_place: 'usb'})); await tab('files');
+  const rows = [{name: 'benchy.gcode', size: 7, timestamp: 17}];
+  await reply(last('cmd', 'files'), {files: rows});
+  await check('benchy.gcode');
+  assert(!btn('Delete', filesBar()).disabled, 'different cloud copy is unaffected');
+  await post({type: 'status', data: PRINTING({transport: 'cloud', job_place: 'cloud'})});
+  assert(btn('Delete', filesBar()).disabled, 'active cloud copy protected');
+  await click(q('[data-list="usb"]'));
+  await reply(last('cmd', 'files'), {files: rows});
+  await check('benchy.gcode');
+  assert(btn('Delete', filesBar()).disabled, 'cloud USB deletes require idle, as on the server');
+`);
+test('files: a partial delete reports the remaining name count and never repeats', `
+  await ready(VIEW());
+  await tab('files');
+  const rows = ['a', 'b'].map(name => ({name: name + '.gcode', size: 1, timestamp: 17}));
+  await reply(last('cmd', 'files'), {files: rows});
+  await click(q('.oui-files-table thead input'));
+  await click(btn('Delete', filesBar())); await answer('confirm');
+  await reply(last('cmd', 'file_delete'), {files: [rows[1]]});
+  await until(() => cmds('files').length === 2, 'refresh');
+  await reply(last('cmd', 'files'), {files: [rows[1]]});
+  assert(toasts().includes('1 of 2 could not be deleted') && !toasts().includes('2 files deleted'), 'reports the partial delete: ' + toasts());
+  eq(cmds('file_delete').length, 1, 'no repeat');
+`);
 test('files: list, select a file for its details, the print options, print and cancel', `
   await ready(VIEW({storage: {total: 8000, used: 2000}}));
   await tab('files');
@@ -1914,7 +2529,7 @@ test('files: list, select a file for its details, the print options, print and c
   await reply(last('cmd', 'file_details'), {name: 'benchy.gcode', thumbnail: PNG, objects: []});
   await until(() => q('.oui-files-preview img'), 'thumbnail');
   assert(q('img', fileRow('benchy.gcode')), 'and in its row');
-  assert(q('#opt-level input, input#opt-level').checked !== false, 'auto-leveling starts on from the setting');
+  assert(q('input#opt-level').checked !== false, 'auto-leveling starts on from the setting');
   await click(q('input#opt-vib'));
   assert(q('input#opt-flow') && !q('input#opt-flow').checked && q('input#opt-tl') && !q('input#opt-tl').checked, 'flow calibration and time-lapse start off');
   await click(q('input#opt-tl'));
@@ -1924,7 +2539,7 @@ test('files: list, select a file for its details, the print options, print and c
   await no();
   eq(cmds('file_print'), [], 'cancel prints nothing');
   await click(byTest('print-start')); await yes();
-  eq(cmds('file_print').map(m => m.args), [{name: 'benchy.gcode', auto_leveling: true, vibration_compensation: false, flow_calibration: false, timelapse: true}],
+  eq(cmds('file_print').map(m => m.args), [{name: 'benchy.gcode', revision: [4200000, 1700000000], auto_leveling: true, vibration_compensation: false, flow_calibration: false, timelapse: true}],
     'file_print with each option');
   await reply(last('cmd', 'file_print'), true);
   await until(() => !byTest('print-panel'), 'panel closes when printing');
@@ -1946,6 +2561,17 @@ test('files: flow calibration and time-lapse follow the printer features and the
 `);
 
 // ------------------------------------------------------------------ the printer's details and Print Assist
+test('printer panel: idle cloud and Rinkhals printers do not trigger LAN details', `
+  await ready(VIEW({transport: 'cloud'}));
+  await settle();
+  eq(cmds('device'), [], 'no LAN details request through Anycubic Cloud');
+  await post({type: 'status', data: VIEW({transport: 'rinkhals'})});
+  await settle();
+  eq(cmds('device'), [], 'no LAN details request through Rinkhals');
+  await post({type: 'status', data: VIEW()});
+  await until(() => last('cmd', 'device'), 'LAN details are requested on returning to LAN');
+  eq(cmds('device').length, 1, 'one request');
+`);
 test('printer panel: details are asked once the printer is idle, never during a print', `
   await ready(PRINTING());
   await sleep(300);
@@ -2021,17 +2647,17 @@ test('printer panel: rename asks for the name and checks it', `
   await no();
   eq(cmds('rename'), [], 'cancel renames nothing');
   await click(byTest('rename'));
-  const input = q('.p-dialog input');
+  const input = q('.oui-dialog input');
   eq(input.value, 'Bench Kobra', 'starts from the current name');
   await type(input, 'Shop <X>'); await yes();
   eq(cmds('rename'), [], 'an invalid name is not sent');
   await until(() => toasts().includes('without quotes'), 'says why');
   await click(byTest('rename'));
-  await type(q('.p-dialog input'), 'é'.repeat(17)); await yes();
+  await type(q('.oui-dialog input'), 'é'.repeat(17)); await yes();
   eq(cmds('rename'), [], '34 bytes is too long, as the plugin counts it');
   await until(() => toasts().includes('without quotes'), 'says why');
   await click(byTest('rename'));
-  await type(q('.p-dialog input'), '  Shop   Kobra '); await yes();
+  await type(q('.oui-dialog input'), '  Shop   Kobra '); await yes();
   eq(cmds('rename').map(m => m.args), [{name: 'Shop Kobra'}], 'rename sent, spaces tidied');
 `);
 
@@ -2068,16 +2694,16 @@ test('files: select several, delete asks once with the count and the names, and 
   eq(qa('[data-view="files"] [data-file][aria-selected="true"]').length, 2, 'both rows marked');
   assert(text(q('[data-view="files"] .oui-files-detail')).includes('2 selected') && !byTest('print-panel'), 'the detail lists them; nothing to print');
   eq(cmds('file_details').map(m => m.args.name), ['a.gcode'], 'details were asked for the first while it was alone, not for the pair');
-  assert(btn('Delete', filesBar()).classList.contains('p-button-outlined'), 'Delete is outlined red in the page');
+  assert(btn('Delete', filesBar()).classList.contains('oui-btn-outlined'), 'Delete is outlined red in the page');
   await click(btn('Delete', filesBar()));
   assert(dialogOpen() && dialogText().includes('Delete 2 files?') && dialogText().includes('a.gcode') && dialogText().includes('c.gcode'), 'asks, with the count and the names: ' + dialogText());
-  assert(q('[data-dlg="confirm"]').classList.contains('p-button-danger') && !q('[data-dlg="confirm"]').classList.contains('p-button-outlined'), 'the confirm button is the solid red');
+  assert(q('[data-dlg="confirm"]').classList.contains('oui-btn-danger') && !q('[data-dlg="confirm"]').classList.contains('oui-btn-outlined'), 'the confirm button is the solid red');
   await answer('cancel');
   eq(cmds('file_delete'), [], 'going back deletes nothing');
   eq(filesCount(), '2 selected', 'and keeps the selection');
   await click(btn('Delete', filesBar())); await answer('confirm');
   eq(cmds('file_delete').map(m => m.args), [{names: ['a.gcode', 'c.gcode']}], 'one file_delete with both names');
-  await reply(last('cmd', 'file_delete'), true);
+  await reply(last('cmd', 'file_delete'), {files: [F('b')]});
   await until(() => cmds('files').length === 2, 'list refreshed');
   await reply(last('cmd', 'files'), {files: [F('b')]});
   assert(toasts().includes('2 files deleted.'), 'says so: ' + toasts());
@@ -2090,7 +2716,7 @@ test('files: select several, delete asks once with the count and the names, and 
   assert(dialogOpen() && dialogText().includes('Delete 1 file?') && dialogText().includes('b.gcode'), 'Delete key asks: ' + dialogText());
   await answer('confirm');
   eq(cmds('file_delete').map(m => m.args)[1], {names: ['b.gcode']}, 'deleted from the keyboard');
-  await reply(last('cmd', 'file_delete'), true);
+  await reply(last('cmd', 'file_delete'), {files: []});
   await until(() => cmds('files').length === 3, 'list refreshed');
   await reply(last('cmd', 'files'), {files: []});
   assert(text(q('[data-view="files"] .oui-files-scroll')).includes('No files on the printer'), 'empty state');
@@ -2227,7 +2853,7 @@ test('time-lapses: delete asks first, sends each file name, refreshes the list a
   await click(btn('Delete', filesBar()));
   assert(dialogOpen() && dialogText().includes('Delete 1 time-lapse?') && dialogText().includes('cube') && !dialogText().includes('.mp4'), 'asks, naming the video by its print: ' + dialogText());
   eq(text(q('[data-dlg="confirm"]')), 'Delete', 'the action is named');
-  assert(q('[data-dlg="confirm"]').classList.contains('p-button-danger'), 'destructive action is red');
+  assert(q('[data-dlg="confirm"]').classList.contains('oui-btn-danger'), 'destructive action is red');
   await until(() => document.activeElement === q('[data-dlg="cancel"]'), 'focus starts on the way back');
   await answer('cancel');
   eq(cmds('video_delete'), [], 'going back deletes nothing');
@@ -2244,6 +2870,22 @@ test('time-lapses: delete asks first, sends each file name, refreshes the list a
   eq(cmds('file_delete'), [], 'never the file command');
 `);
 
+for (const switching of [true, false]) test('time-lapses: switch during deletion, connecting = ' + switching, `
+  const V = (n, t) => ({filename: n + '.mp4', name: n, created: t, duration: 60, size: 1000, empty: false});
+  await openVideos([V('a', 3), V('b', 2)]);
+  await click(q('.oui-files-table thead input'));
+  await click(btn('Delete', filesBar())); await answer('confirm');
+  await until(() => cmds('video_delete').length === 1, 'first sent');
+  const first = last('cmd', 'video_delete');
+  await post({type: 'selection_changed'});
+  if (!${switching}) {
+    await reply(last('hello'), {address: '192.0.2.28', printer: 'Different printer', generation: 2});
+    await post({type: 'status', data: VIEW({printer_name: 'Different printer'})});
+  }
+  await reply(first, {deleted: 'a.mp4'});
+  await until(() => toasts().includes('1 of 2'), 'count of skipped deletions');
+  eq(cmds('video_delete').map(m => [m.args.name, m.gen]), [['a.mp4', 1]], 'second deletion never sent');
+`);
 test('time-lapses: several are deleted one message each, in turn, behind one question; a failure says how many are left', `
   const V = (n, t) => ({filename: n + '.mp4', name: n, created: t, duration: 60, size: 1000, empty: false});
   await openVideos([V('a', 3), V('b', 2), V('c', 1)]);
@@ -2369,8 +3011,8 @@ test('files: the print panel shows what the file needs and which slot prints eac
 
 test('files: the slot picker maps each filament to a slot and Start printing sends the choice', `
   const chip = f => q('[data-test="slot-pick"] [data-test="slot-' + f + '"]');
-  async function choose(f, tray) { chip(f).click(); await until(() => q('.p-popover [role=radio]') && !q('.p-popover[class*="enter-active"]'), 'picker open'); await settle();
-    q('.p-popover [data-tray="' + tray + '"]').click(); await until(() => !q('.p-popover'), 'picker closed'); await settle(); }
+  async function choose(f, tray) { chip(f).click(); await until(() => q('[data-oui-overlay=popover] [role=radio]') && settled(q('[data-oui-overlay=popover]')), 'picker open'); await settle();
+    q('[data-oui-overlay=popover] [data-tray="' + tray + '"]').click(); await until(() => !q('[data-oui-overlay=popover]'), 'picker closed'); await settle(); }
   await openDetails(DETAILS({pick: PICK()}));
   eq(qa('[data-test="slot-pick"] [data-mat]').length, 2, 'one picker row per filament');
   assert(!byTest('mat-warn'), 'the pickers replace the read-only rows');
@@ -2382,10 +3024,10 @@ test('files: the slot picker maps each filament to a slot and Start printing sen
   await no();
   await choose(0, 0);   // a choice: every filament's slot is now sent, so the ABS slot blocks
   assert(byTest('print-start').disabled && byTest('pick-blocked'), 'another material blocks once slots are chosen');
-  chip(4).click(); await until(() => q('.p-popover [role=radio]'), 'picker open');
-  eq(q('.p-popover [data-tray="1"]').getAttribute('aria-disabled'), 'true', 'a slot of another material cannot be picked');
-  eq(q('.p-popover [data-tray="3"]').getAttribute('aria-disabled'), 'true', 'nor an empty slot');
-  q('.p-popover [data-tray="2"]').click(); await until(() => !q('.p-popover'), 'picker closed'); await settle();
+  chip(4).click(); await until(() => q('[data-oui-overlay=popover] [role=radio]'), 'picker open');
+  eq(q('[data-oui-overlay=popover] [data-tray="1"]').getAttribute('aria-disabled'), 'true', 'a slot of another material cannot be picked');
+  eq(q('[data-oui-overlay=popover] [data-tray="3"]').getAttribute('aria-disabled'), 'true', 'nor an empty slot');
+  q('[data-oui-overlay=popover] [data-tray="2"]').click(); await until(() => !q('[data-oui-overlay=popover]'), 'picker closed'); await settle();
   assert(!byTest('pick-issues') && !byTest('pick-blocked') && !byTest('print-start').disabled, 'a clean choice: no issue, printable');
   await click(byTest('print-start'));
   assert(!dialogText().includes('ABS'), 'no mismatch left: ' + dialogText());
@@ -2402,7 +3044,9 @@ test('files: another printer answering reads the file details again, for that pr
   await reply(last('hello'), {address: '192.0.2.60', printer: 'Other Kobra', generation: 7});
   await post({type: 'status', data: VIEW()});
   if (last('cmd', 'files').gen === 7) await reply(last('cmd', 'files'), {files: [{name: 'benchy.gcode', size: 4200000, timestamp: 1700000000}]});
-  if (!fileRow('benchy.gcode')?.getAttribute('aria-selected')) await click(fileRow('benchy.gcode'));
+  await until(() => fileRow('benchy.gcode'), 'the new printer listed a file with that name');
+  assert(fileRow('benchy.gcode').getAttribute('aria-selected') !== 'true', 'the new file is not selected');
+  await click(fileRow('benchy.gcode'));
   await until(() => last('cmd', 'file_details').gen === 7, 'details asked of the new printer');
   assert(first !== 7, 'first asked of the earlier printer');
   eq(cmds('file_details').filter(m => m.gen == null).length, 0, 'never asked with no printer');
@@ -2420,6 +3064,12 @@ test('files: through Rinkhals the slot picker says why it is not offered', `
   await reply(last('cmd', 'file_details'), {name: 'benchy.gcode', thumbnail: PNG, pick: null});
   await until(() => byTest('pick-rinkhals'), 'reason shown');
   assert(text(byTest('pick-rinkhals')).includes('Rinkhals') && !byTest('slot-pick'), 'no picker: ' + text(byTest('pick-rinkhals')));
+  assert(!q('[data-list="videos"]'), 'no unsupported time-lapses');
+  assert(byTest('print-options').disabled && text(byTest('print-options')).includes('Rinkhals'), 'options disabled with reason');
+  assert(!qa('[data-test="print-options"] input').some(i => i.checked), 'unsupported options off');
+  await click(byTest('print-start')); await yes();
+  const args = last('cmd', 'file_print').args;
+  assert(!args.auto_leveling && !args.vibration_compensation && !args.flow_calibration && !args.timelapse, 'no unsupported options sent');
 `);
 
 test('files: a file sliced for another printer or with no loaded slot is flagged', `
@@ -2527,6 +3177,168 @@ test('files: search and sort the list', `
   eq(names(), ['benchy.gcode', 'cube.gcode', 'Arch.gcode'], 'newest first');
   await click(head('Added'));
   eq(names(), ['Arch.gcode', 'cube.gcode', 'benchy.gcode'], 'oldest first');
+`);
+
+// Two programmatic clicks in one turn exercise the old dialog before Vue unmounts it.
+// A real pointer cannot reach the storage switch through the modal mask.
+for (const [from, to] of [['account', 'usb'], ['account', 'printer'], ['usb', 'printer'], ['printer', 'usb'],
+  ['printer', 'account'], ['usb', 'account'], ['local', 'videos'], ['videos', 'local']]) {
+  for (const count of [1, 2]) test(`files: a pending delete stays with its storage (${from} to ${to}, ${count})`, `
+    const from = '${from}', to = '${to}', count = ${count};
+    const button = p => q('[data-list="' + (p === 'account' ? 'local' : p) + '"]');
+    const list = p => p === 'videos' ? 'videos' : 'files';
+    const files = ['a.gcode', 'b.gcode'].slice(0, count).map((name, i) => ({name, size: 20, timestamp: 40 - i}));
+    const videos = VIDEOS().slice(0, count);
+    const data = p => p === 'videos' ? {videos} : {files: p === 'account' ? files.map(f => ({...f, cloud_ref: 'ref-' + f.name})) : files};
+    const select = async p => {
+      await reply(last('cmd', list(p)), data(p));
+      for (const id of fileNames()) await check(id);
+      await click(btn('Delete', filesBar()));
+      await until(() => dialogOpen() && document.activeElement === q('[data-dlg="cancel"]'), 'safe focus');
+      eq(qa('.oui-files-names li', dialogEl()).length, count, 'whole question');
+      assert(!dialogText().includes('ref-'), 'no private reference in the question');
+    };
+    await ready(VIEW(['local', 'videos'].includes(from) ? {} : {transport: 'cloud'}), 7);
+    await tab('files');
+    if (from !== 'account' && from !== 'local') {
+      await reply(last('cmd', 'files'), {files: []});
+      await click(button(from));
+    }
+    await select(from);
+    const old = q('[data-dlg="confirm"]'), reads = cmds(list(to)).length;
+    button(to).click();
+    old.click();
+    await settle();
+    eq([cmds('file_delete'), cmds('video_delete'), cmds('file_print')], [[], [], []], 'no write to either storage');
+    assert(!dialogOpen() && !old.isConnected && !btn('Delete', filesBar()), 'question and selection withdrawn');
+    eq(cmds(list(to)).length, reads + 1, 'only the new list is requested');
+    assert(document.activeElement === button(to) && button(to).getAttribute('aria-pressed') === 'true', 'focus on the new switch');
+    await select(to);
+    old.click(); await settle();
+    assert(dialogOpen() && !cmds('file_delete').length && !cmds('video_delete').length, 'old button cannot answer the new question');
+    await answer('confirm');
+    if (to === 'videos') {
+      for (const [i, v] of videos.entries()) {
+        eq(cmds('video_delete').length, i + 1, 'one video at a time');
+        const m = last('cmd', 'video_delete');
+        eq([m.gen, m.args], [7, {name: v.filename}], 'confirmed recording');
+        await reply(m, {deleted: v.filename});
+      }
+      eq(cmds('file_delete'), [], 'no file delete');
+    } else {
+      const names = files.map(f => f.name);
+      const args = to === 'account' ? {names, cloud_refs: Object.fromEntries(names.map(n => [n, 'ref-' + n]))}
+        : to === 'local' ? {names} : {names, place: to};
+      eq(cmds('file_delete').map(m => [m.gen, m.args]), [[7, args]], 'one freshly confirmed batch');
+      eq(cmds('video_delete'), [], 'no video delete');
+      await reply(last('cmd', 'file_delete'), {files: []});
+    }
+    await reply(last('cmd', list(to)), to === 'videos' ? {videos: []} : {files: []});
+    await until(focusInList, 'list retains focus after the fresh deletion');
+  `);
+}
+
+test('files: a same-turn round trip cannot revive a question or inherit cloud references', `
+  await ready(VIEW({transport: 'cloud'})); await tab('files');
+  const name = 'same.gcode';
+  const listed = cloud_ref => reply(last('cmd', 'files'), {files: [{name, size: 7, timestamp: 12, cloud_ref}]});
+  await listed('before'); await check(name); await click(btn('Delete', filesBar()));
+  const old = q('[data-dlg="confirm"]');
+  q('[data-list="usb"]').click(); q('[data-list="local"]').click(); old.click();
+  await settle();
+  eq(cmds('file_delete'), [], 'the original question expired');
+  eq(cmds('files').map(m => m.args), [{}, {}], 'only the final storage is reloaded');
+  await listed('after');
+  assert(!dialogOpen() && !btn('Delete', filesBar()), 'new selection required');
+  await check(name); await click(btn('Delete', filesBar())); await answer('confirm');
+  eq(last('cmd', 'file_delete').args, {names: [name], cloud_refs: {[name]: 'after'}}, 'new question and new identity');
+`);
+
+for (const change of ['account', 'local', 'printer', 'tab']) test(`files: the host invalidates a pending delete synchronously (${change})`, `
+  const change = '${change}', cloud = change === 'local';
+  await ready(VIEW(cloud ? {transport: 'cloud'} : {})); await tab('files');
+  const name = 'part.gcode';
+  await reply(last('cmd', 'files'), {files: [{name, size: 7, timestamp: 9, ...(cloud ? {cloud_ref: 'from-account'} : {})}]});
+  await check(name); await click(btn('Delete', filesBar()));
+  await until(() => dialogOpen() && document.activeElement === q('[data-dlg="cancel"]'), 'focus in old question');
+  const old = q('[data-dlg="confirm"]');
+  if (change === 'printer') __t.handler({type: 'selection_changed'});
+  else if (change === 'tab') __t.handler({type: 'show_tab', tab: 'dash'});
+  else __t.handler({type: 'status', data: VIEW(cloud ? {} : {transport: 'cloud'})});
+  old.click(); await settle();
+  eq([cmds('file_delete'), cmds('video_delete')], [[], []], 'no command after a host change');
+  assert(!old.isConnected && !dialogOpen(), 'old dialog gone');
+  if (change === 'printer') assert(document.activeElement === q('[data-tab="files"]'), 'Files tab while connecting');
+  else if (change !== 'tab') assert(document.activeElement === q('[data-list="local"]'), 'focused switch for the new transport');
+`);
+
+test('files: refresh cannot reduce a pending local delete to the remaining name', `
+  await ready(VIEW()); await tab('files');
+  const files = ['a.gcode', 'b.gcode'].map(name => ({name, size: 1, timestamp: 7}));
+  await reply(last('cmd', 'files'), {files});
+  await check('a.gcode'); await check('b.gcode'); await click(btn('Delete', filesBar()));
+  const old = q('[data-dlg="confirm"]');
+  await click(byTest('refresh'));
+  await reply(last('cmd', 'files'), {files: files.slice(0, 1)});
+  old.click(); await settle();
+  eq(cmds('file_delete'), [], 'no reduced batch');
+  await until(() => !dialogOpen(), 'old question dismissed after refresh', 3000);
+  await click(btn('Delete', filesBar())); await answer('confirm');
+  eq(last('cmd', 'file_delete').args, {names: ['a.gcode']}, 'a new question permits the remaining file');
+`);
+
+test('files: losing permission invalidates the delete before the next render', `
+  await ready(VIEW()); await tab('files');
+  await reply(last('cmd', 'files'), {files: [{name: 'a.gcode', size: 1, timestamp: 7}]});
+  await check('a.gcode'); await click(btn('Delete', filesBar()));
+  const confirm = q('[data-dlg="confirm"]');
+  __t.handler({type: 'offline', error: 'connection lost'}); confirm.click();
+  await settle();
+  eq(cmds('file_delete'), [], 'permissions checked before the next render');
+  eq(btn('Delete', filesBar()).getAttribute('aria-describedby'), 'kc-why', 'the disabled action explains why');
+`);
+
+for (const change of ['refresh', 'offline']) test(`time-lapses: recheck permission and list between messages (${change})`, `
+  await openVideos();
+  await click(q('.oui-files-table thead input'));
+  await click(btn('Delete', filesBar())); await answer('confirm');
+  const first = last('cmd', 'video_delete');
+  if ('${change}' === 'refresh') {
+    await click(byTest('refresh'));
+    await reply(last('cmd', 'videos'), {videos: VIDEOS().slice(1)});
+  } else await post({type: 'offline', error: 'connection lost'});
+  await reply(first, {deleted: first.args.name});
+  await until(() => toasts().includes('1 of 2') || cmds('video_delete').length > 1, 'result of the interrupted batch');
+  eq(cmds('video_delete').map(m => m.args.name), [VIDEOS()[0].filename], 'no second delete');
+  assert(toasts().includes('1 of 2'), 'the skipped recording is reported');
+`);
+
+test('time-lapses: the question distinguishes equal print titles even when filtered or recorded in one minute', `
+  const clips = VIDEOS().map((v, i) => ({...v, name: 'Cubo', filename: 'take-' + i + '.mp4', created: 1700000100 - i * 60}));
+  await openVideos(clips);
+  const labels = clips.map(v => text(q('.oui-files-name .oui-truncate', videoRow(v.filename))));
+  assert(labels[0] !== labels[1] && labels.every(name => name.includes('Cubo')), 'distinguishable names in the list');
+  for (const [i, v] of clips.entries()) {
+    assert(q('input', videoRow(v.filename)).getAttribute('aria-label').includes(labels[i]), 'same accessible name');
+    await check(v.filename);
+  }
+  await click(btn('Delete', filesBar()));
+  eq(qa('.oui-files-names li', dialogEl()).map(text), labels, 'both recordings identified');
+  await answer('cancel'); await click(btn('Clear', filesBar()));
+  await type(byTest('files-q'), 'take-1.mp4');
+  eq(fileNames(), ['take-1.mp4'], 'search by physical name');
+  await check('take-1.mp4'); await click(btn('Delete', filesBar()));
+  eq(text(q('.oui-files-names li', dialogEl())), labels[1], 'filter does not hide the disambiguation');
+  await answer('confirm');
+  eq(cmds('video_delete').map(m => m.args), [{name: 'take-1.mp4'}], 'only the confirmed recording');
+  await reply(last('cmd', 'video_delete'), {deleted: 'take-1.mp4'});
+  await reply(last('cmd', 'videos'), {videos: clips.map(v => ({...v, created: clips[0].created}))});
+  await type(byTest('files-q'), ''); await click(q('.oui-files-table thead input'));
+  await click(btn('Delete', filesBar()));
+  const names = qa('.oui-files-names li', dialogEl()).map(text);
+  assert(clips.every((v, i) => names[i].includes(v.filename)), 'file names break a tie in the displayed dates');
+  await answer('cancel');
+  eq(cmds('video_delete').length, 1, 'no extra deletion');
 `);
 
 test('status: a running print says when it will finish', `
@@ -2775,6 +3587,40 @@ test('settings: what is typed waits for Save, a switch saves at once; unsaved is
   await until(() => sent().filter(x => x.type === 'hello').length === 2, 'reconnects with the new address');
 `);
 
+test('settings: printer drafts and guarded saves stay with the editor that owns them', `
+  const list = [{id: 'a', name: 'Office', host: '192.0.2.11', cloud: '', camera_url: 'https://a.invalid/live'},
+                {id: 'b', name: 'Desk', host: '192.0.2.12', cloud: '', camera_url: 'https://b.invalid/live'}];
+  const config = (n, revision) => CONFIG({settings: {...SETTINGS, printers: list, active_printer: list[n].id,
+    host: list[n].host, printer_name: list[n].name, camera_url: list[n].camera_url}, printer_guard: {id: list[n].id, revision}});
+  await ready(VIEW()); await post(config(0, 'office1')); await tab('settings');
+  await type(q('#c-host'), '192.0.2.30');
+  await type(q('#c-name'), 'Study');
+  await type(q('#c-cam-url'), 'https://study.invalid/live');
+  await type(q('#c-ffmpeg'), '/opt/ffmpeg');
+  await post(config(1, 'desk1'));
+  eq([q('#c-host').value, q('#c-name').value, q('#c-cam-url').value], [list[1].host, 'Desk', list[1].camera_url], 'no Office draft on Desk');
+  eq(q('#c-ffmpeg').value, '/opt/ffmpeg', 'global draft stays');
+  await type(q('#c-name'), 'Corner');
+  await post(config(0, 'office1'));
+  eq([q('#c-host').value, q('#c-name').value, q('#c-cam-url').value], ['192.0.2.30', 'Study', 'https://study.invalid/live'], 'Office draft restored');
+  await click(byTest('save'));
+  const m = last('save_settings');
+  eq(m.printer_guard, {id: 'a', revision: 'office1'}, 'save checks the displayed printer again');
+  eq(m.settings, {host: '192.0.2.30', printer_name: 'Study', ffmpeg_path: '/opt/ffmpeg', camera_url: 'https://study.invalid/live'}, 'only this draft');
+  await fail(m, 'The saved printer changed.');
+  list[0].name = 'Library';
+  await post(config(0, 'office2'));
+  eq(q('#c-name').value, 'Study', 'failed edit stays visible');
+  await click(byTest('save'));
+  eq(last('save_settings').printer_guard, {id: 'a', revision: 'office1'}, 'newer config cannot silently rebase the old edit');
+  await fail(last('save_settings'), 'The saved printer changed.');
+  await click(byTest('discard'));
+  eq(q('#c-name').value, 'Library', 'discard restores current settings');
+  await post(config(1, 'desk1'));
+  eq(q('#c-name').value, 'Corner', 'the separate Desk draft remains');
+  await post(config(0, 'office2'));
+  eq(q('#c-name').value, 'Library', 'discarded draft stays gone');
+`);
 test('settings: a failed save keeps the typed values and says why', `
   await ready(VIEW());
   await tab('settings');
@@ -2795,7 +3641,7 @@ test('settings: a refused setting is named by its label in the page language and
   assert(alerts().includes('weren’t saved: check Camera stream URL'), 'the field by its label, never the key: ' + alerts());
   assert(!alerts().includes('camera_url'), 'no internal name');
   eq(q('#c-cam-url').getAttribute('aria-invalid'), 'true', 'the field is marked');
-  assert(q('#c-cam-url').classList.contains('p-invalid'), 'visibly');
+  assert(q('#c-cam-url').classList.contains('oui-invalid'), 'visibly');
   eq(q('#c-host').getAttribute('aria-invalid'), null, 'only that one');
   await type(q('#c-cam-url'), 'http://cam/s');
   await click(byTest('save'));
@@ -2840,10 +3686,10 @@ test('settings: certificate status and Find certificate', `
 test('settings: switches save at once under the plugin names, one save at a time; a refused one goes back', `
   await ready(VIEW());
   await tab('settings');
-  await click(byTest('cam-default').querySelector('input'));
+  await click(byTest('cam-default'));
   const first = last('save_settings');
   eq(first.settings, {camera_enabled: true}, 'the switch alone, under its plugin name');
-  await click(byTest('def-leveling').querySelector('input'));
+  await click(byTest('def-leveling'));
   await click(q('input#c-sm-usage'));
   eq(sent().filter(m => m.type === 'save_settings').length, 1, 'one save at a time');
   await post(CONFIG({settings: {...SETTINGS, camera_enabled: true}}));
@@ -2932,7 +3778,173 @@ const CLOUD_JS = `
 const CLOUD_ON = extra => CONFIG({settings: {...SETTINGS, cloud_enabled: true, cloud_printer: '', ...extra}});
 const CLOUD_PRINTERS = [{id: '42', name: 'Garage K2', model: 'Kobra 2 Pro', online: true, printing: false},
   {id: '77', name: 'Office K2', model: 'Kobra 2 Max', online: false, printing: false}];
+const accountState = (revision, email = 'first@example.org') => ({enabled: true, signed_in: !!email, email, account_revision: revision,
+  login_url: 'https://uc.makeronline.com/login/oauth/authorize?state=' + revision});
+async function accountPage(state, settings) {
+  await ready(VIEW());
+  await post(CLOUD_ON(settings));
+  await tab('settings');
+  const request = last('cmd', 'cloud_state');
+  eq(request.args, {with_revision: true}, 'requested the account revision');
+  await reply(request, state);
+}
+async function accountRows(state, printers) {
+  const request = last('cmd', 'cloud_printers');
+  eq(request.args, {with_state: true}, 'state and printers requested together');
+  await reply(request, {state, printers});
+  await reply(last('config'), {});
+}
 `;
+test('anycubic cloud: a failed initial state offers a retry and rechecks on reopen without a printer', CLOUD_JS + `
+  await until(() => last('hello'), 'initial hello');
+  await post(CLOUD_ON({printers: [], printer_name: ''}));
+  await fail(last('hello'), 'No printer', {no_target: true, candidates: [], pending: []});
+  await tab('settings');
+  await fail(last('cmd', 'cloud_state'), 'changed');
+  assert(visible(byTest('cloud-state-retry')) && !text(q('#cloud-h')).includes('Checking the sign-in'), 'checking ended');
+  const n = cmds('cloud_state').length;
+  await click(byTest('cloud-state-retry'));
+  eq(cmds('cloud_state').length, n + 1, 'one deliberate retry');
+  await fail(last('cmd', 'cloud_state'), 'busy');
+  await tab('dash'); await tab('settings');
+  eq(cmds('cloud_state').length, n + 2, 'reopened after a second failure');
+  await reply(last('cmd', 'cloud_state'), accountState('new', ''));
+  assert(byTest('cloud-browser') && !byTest('cloud-state-retry'), 'sign-in available again');
+`);
+test('anycubic cloud: a denied opener replaces a spent link after a failed state read', CLOUD_JS + `
+  const first = accountState('spent', ''), next = accountState('fresh', '');
+  await accountPage(first);
+  assert(byTest('cloud-token').getAttribute('aria-describedby').includes('c-cloud-browser-hint')
+    && text(q('#c-cloud-browser-hint')).includes('don’t paste'), 'the paste field warns about a loaded redirect');
+  await type(byTest('cloud-token'), 'MockSingleUseCode');
+  await click(byTest('cloud-token-sign-in'));
+  await reply(last('cmd', 'cloud_sign_in'), {email: 'first@example.org'});
+  await fail(last('cmd', 'cloud_state'), 'busy');
+  await accountRows(accountState('logged-in'), CLOUD_PRINTERS);
+  await click(byTest('cloud-sign-out')); await yes();
+  await reply(last('cmd', 'cloud_sign_out'), {});
+  assert(!byTest('cloud-link') && !byTest('cloud-printers'), 'sign-out cleared the previous link and rows');
+  const pending = last('cmd', 'cloud_state');
+  await click(byTest('cloud-browser'));
+  await reply(last('cmd', 'cloud_open_sign_in'), {opened: false, url: next.login_url});
+  assert(byTest('cloud-link').open && text(byTest('cloud-link')).includes(next.login_url), 'current manual fallback');
+  await reply(pending, first);
+  assert(byTest('cloud-link').open && !text(byTest('cloud-link')).includes(first.login_url), 'an older read cannot replace the current link');
+  await click(byTest('cloud-browser'));
+  await reply(last('cmd', 'cloud_open_sign_in'), {opened: false, url: 'https://uc.makeronline.com.evil.example/login/oauth/authorize?state=x'});
+  eq(byTest('cloud-link'), null, 'no untrusted or stale address to copy');
+`);
+test('anycubic cloud: refresh and selection never pair rows with a different account', CLOUD_JS + `
+  const first = accountState('a'), second = accountState('b', 'second@example.org');
+  const saved = [{id: 'lan', name: 'Desk', cloud: '', host: '192.0.2.19'}, {id: 'shop', name: 'Office K2', cloud: '77', host: ''}];
+  await accountPage(first, {printers: saved, active_printer: 'lan'});
+  await accountRows(first, [CLOUD_PRINTERS[0]]);
+  const n = cmds('cloud_state').length;
+  await click(byTest('cloud-refresh'));
+  eq(cmds('cloud_state').length, n + 1, 'refresh checks the account');
+  eq(byTest('cloud-printers'), null, 'previous choices withdrawn while checking');
+  await reply(last('cmd', 'cloud_state'), first);
+  await accountRows(second, [CLOUD_PRINTERS[1]]);
+  assert(text(byTest('cloud-email')).includes(second.email) && text(byTest('cloud-printers')).includes('Office K2'), 'list includes its own state');
+  await click(byTest('cloud-use'));
+  const replacement = accountState('c', second.email);
+  await accountRows(replacement, [CLOUD_PRINTERS[1]]);
+  assert(!last('fleet') && !last('save_settings'), 'same email and ID under a new sign-in still need a fresh choice');
+  await click(byTest('cloud-use'));
+  await accountRows(replacement, [CLOUD_PRINTERS[1]]);
+  eq([last('fleet').printer, last('fleet').account_revision], ['shop', 'c'], 'Use is bound to the rechecked account');
+  await fail(last('fleet'), 'account changed');
+  eq(byTest('cloud-printers'), null, 'selection failure requests the latest account');
+  await reply(last('cmd', 'cloud_state'), first);
+  await accountRows(first, [CLOUD_PRINTERS[0]]);
+  await click(byTest('cloud-add'));
+  await accountRows(first, []);
+  assert(!last('save_settings') && !byTest('cloud-add'), 'a printer that left the account cannot be added');
+  await click(byTest('cloud-refresh'));
+  await reply(last('cmd', 'cloud_state'), first);
+  await accountRows(first, [CLOUD_PRINTERS[0]]);
+  await click(byTest('cloud-add'));
+  await accountRows(first, [CLOUD_PRINTERS[0]]);
+  const add = last('save_settings');
+  eq([add.account_revision, add.settings.printers.map(p => p.cloud)], ['a', ['', '77', '42']], 'Add preserves saved entries');
+`);
+test('anycubic cloud: a list error removes stale choices and rechecks the account', CLOUD_JS + `
+  const first = accountState('a');
+  await accountPage(first);
+  await accountRows(first, CLOUD_PRINTERS);
+  await click(byTest('cloud-add'));
+  await fail(last('cmd', 'cloud_printers'), 'account unavailable');
+  assert(!byTest('cloud-printers') && !last('save_settings'), 'a failed membership check cannot save');
+  await reply(last('cmd', 'cloud_state'), first);
+  assert(text(q('#cloud-h')).includes('Press Refresh') && !byTest('cloud-refresh').disabled, 'retry available');
+  await click(byTest('cloud-refresh'));
+  await reply(last('cmd', 'cloud_state'), first);
+  const delayed = last('cmd', 'cloud_printers');
+  await click(byTest('cloud-sign-out')); await yes();
+  await reply(last('cmd', 'cloud_sign_out'), {});
+  await reply(last('cmd', 'cloud_state'), accountState('b', ''));
+  await reply(delayed, {state: first, printers: CLOUD_PRINTERS});
+  assert(byTest('cloud-browser') && !byTest('cloud-printers') && !byTest('cloud-email'), 'no stale list after sign-out');
+`);
+test('anycubic cloud: a late sign-in reconciles the current account without replaying the code', CLOUD_JS + `
+  await accountPage(accountState('start', ''));
+  await type(byTest('cloud-token'), 'MockDelayedCode');
+  const native = window.setTimeout;
+  let expire;
+  window.setTimeout = (fn, ms, ...args) => {
+    if (ms === 60000 && !expire) { expire = fn; return 0; }
+    return native(fn, ms, ...args);
+  };
+  await click(byTest('cloud-token-sign-in'));
+  window.setTimeout = native;
+  expire(); await settle();
+  assert(toasts().includes('no answer after 60 s'), 'timeout reports unknown outcome');
+  const n = cmds('cloud_state').length;
+  await reply(last('cmd', 'cloud_sign_in'), {email: 'outdated@example.org'});
+  assert(toasts().includes('answered late') && !byTest('cloud-email'), 'a late reply cannot supply the account directly');
+  eq(cmds('cloud_state').length, n + 1, 'fresh state read');
+  const live = accountState('live');
+  await reply(last('cmd', 'cloud_state'), live);
+  await accountRows(live, CLOUD_PRINTERS);
+  assert(text(byTest('cloud-email')).includes(live.email) && byTest('cloud-printers'), 'current account and printers');
+  eq([cmds('cloud_sign_in').length, cmds('cloud_find').length], [1, 0], 'no automatic retry or import');
+`);
+for (const lang of ['en', 'pt-BR', 'es', 'de', 'zh-CN', 'pl', 'ru']) {
+  test(`anycubic cloud: narrow account and printer controls (${lang})`, CLOUD_JS + `
+    await until(() => last('hello'), 'first activation');
+    await post(CLOUD_ON({printers: [], printer_name: ''}));
+    await fail(last('hello'), 'No printer', {no_target: true, candidates: [], pending: []});
+    await tab('settings');
+    await click(q('.oui-settings-link[data-section="conn-h"]'));
+    await until(() => last('cmd', 'cloud_state'), 'account');
+    const off = {...accountState('out', ''), can_import: true};
+    await reply(last('cmd', 'cloud_state'), off);
+    await click(q('[data-test="cloud-other"] summary'));
+    const outside = [];
+    function check(el) {
+      const r = el.getBoundingClientRect();
+      assert(r.width > 0, 'control visible ' + el.dataset.test);
+      if (r.left < -1 || r.right > innerWidth + 1 || el.scrollWidth > el.clientWidth + 2)
+        outside.push(el.dataset.test || el.tagName);
+    }
+    await document.fonts.ready;
+    await settle();
+    for (const id of ['cloud-browser', 'cloud-token', 'cloud-find']) check(byTest(id));
+    await click(byTest('cloud-browser'));
+    await reply(last('cmd', 'cloud_open_sign_in'), {opened: false, url: off.login_url});
+    await type(byTest('cloud-token'), 'https://login/?code=Example');
+    await click(byTest('cloud-token-sign-in'));
+    const state = accountState('live', 'a.very.long.test.email.with.narrow.wrapping@example.invalid');
+    await reply(last('cmd', 'cloud_sign_in'), {email: state.email});
+    await reply(last('cmd', 'cloud_state'), state);
+    await accountRows(state, [{...CLOUD_PRINTERS[0], name: 'Kobra-' + 'Z'.repeat(55), printing: true}, CLOUD_PRINTERS[1]]);
+    await settle();
+    for (const id of ['cloud-email', 'cloud-sign-out', 'cloud-refresh', 'cloud-printers', 'cloud-add']) check(byTest(id));
+    for (const printer of qa('.cs-printer')) check(printer);
+    eq(outside, [], 'account and printer actions fit without scrolling sideways');
+    eq(cmds('cloud_find').length, 0, 'expanding help never imports');
+  `, {lang, size: [280, 800]});
+}
 test('anycubic cloud: off by default; turning it on and saving shows the sign-in', CLOUD_JS + `
   await ready(VIEW());
   await tab('settings');
@@ -2969,6 +3981,68 @@ test('anycubic cloud: off by default; turning it on and saving shows the sign-in
   eq(byTest('cloud-other'), null, 'no Anycubic Slicer Next here: no other way offered');
   eq(byTest('cloud-find'), null, 'no Slicer Next button');
 `);
+test('anycubic cloud: standalone browser sign-in uses no vendor log import', CLOUD_JS + `
+  await ready(VIEW());
+  await post(CLOUD_ON());
+  await tab('settings');
+  await until(() => last('cmd', 'cloud_state'), 'state asked');
+  const LOGIN = 'https://uc.makeronline.com/login/oauth/authorize?state=browser';
+  await reply(last('cmd', 'cloud_state'), {enabled: true, signed_in: false, can_import: true, email: '', login_url: LOGIN});
+  await until(() => byTest('cloud-browser'), 'browser is the primary path');
+  assert(text(q('#cloud-h')).includes('No Anycubic Slicer Next') && text(q('#cloud-h')).includes('Cloud heating is unavailable'), 'explains standalone access and limits');
+  await click(byTest('cloud-browser'));
+  await reply(last('cmd', 'cloud_open_sign_in'), {opened: true, url: LOGIN});
+  const address = 'https://login/?code=ExampleOnlyCode&state=browser';
+  await type(byTest('cloud-token'), address);
+  await click(byTest('cloud-token-sign-in'));
+  eq(last('cmd', 'cloud_sign_in').args, {token: address}, 'only the entered address');
+  eq(byTest('cloud-token').value, '', 'cleared immediately');
+  await reply(last('cmd', 'cloud_sign_in'), {email: 'signed@example.org'});
+  await until(() => last('cmd', 'cloud_printers'), 'read account printers');
+  eq(cmds('cloud_find'), [], 'no implicit import');
+  assert(!text(document.body).includes('ExampleOnlyCode'), 'no sign-in code on screen');
+`);
+test('anycubic cloud: standalone account changes clear stale printers and reload on open', CLOUD_JS + `
+  await ready(VIEW());
+  await post(CLOUD_ON());
+  await tab('settings');
+  await until(() => last('cmd', 'cloud_state'), 'state asked');
+  await reply(last('cmd', 'cloud_state'), {enabled: true, signed_in: true, email: 'first@example.org'});
+  await until(() => last('cmd', 'cloud_printers'), 'first list');
+  await reply(last('cmd', 'cloud_printers'), CLOUD_PRINTERS);
+  await until(() => last('config'), 'saved list');
+  await reply(last('config'), {});
+  await until(() => byTest('cloud-printers'), 'first printers shown');
+  const asked = cmds('cloud_state').length;
+  await tab('dash');
+  await tab('settings');
+  await until(() => cmds('cloud_state').length > asked, 'refreshed account');
+  await reply(last('cmd', 'cloud_state'), {enabled: true, signed_in: true, email: 'other@example.org'});
+  eq(byTest('cloud-printers'), null, 'first account printers cleared');
+  await until(() => cmds('cloud_printers').length === 2, 'new list requested');
+  await reply(last('cmd', 'cloud_printers'), [{id: '80', name: 'New Printer', model: 'K2', online: true}]);
+  await until(() => byTest('cloud-printers'), 'second list');
+  assert(text(byTest('cloud-printers')).includes('New Printer') && !text(byTest('cloud-printers')).includes('Garage K2'), 'second account only');
+`);
+test('anycubic cloud: standalone sign-out ignores an earlier state reply', CLOUD_JS + `
+  await ready(VIEW());
+  await post(CLOUD_ON());
+  await tab('settings');
+  await until(() => last('cmd', 'cloud_state'), 'initial state');
+  const state = {enabled: true, signed_in: true, email: 'first@example.org'};
+  await reply(last('cmd', 'cloud_state'), state);
+  await until(() => byTest('cloud-sign-out'), 'signed in');
+  const asked = cmds('cloud_state').length;
+  await tab('dash');
+  await tab('settings');
+  await until(() => cmds('cloud_state').length > asked, 'refreshed account');
+  const stale = last('cmd', 'cloud_state');
+  await click(byTest('cloud-sign-out')); await yes();
+  await reply(last('cmd', 'cloud_sign_out'), {});
+  await until(() => byTest('cloud-sign-in'), 'signed out');
+  await reply(stale, state);
+  eq(byTest('cloud-email'), null, 'a stale refresh must not sign the UI back in');
+`);
 test('anycubic cloud: a sign-in page that is not Anycubic is never linked', CLOUD_JS + `
   await ready(VIEW());
   await post(CLOUD_ON());
@@ -3000,6 +4074,8 @@ test('anycubic cloud: a sign-in already past its end says it ended', CLOUD_JS + 
     login_url: 'https://uc.makeronline.com/login/oauth/authorize?state=x', expires: 1000});
   await until(() => byTest('cloud-expires'), 'end shown');
   assert(text(byTest('cloud-expires')).startsWith('This sign-in ended'), text(byTest('cloud-expires')));
+  eq(text(byTest('cloud-chip')), 'Sign in again', 'the date warns about renewal without declaring a rejected session');
+  assert(text(byTest('cloud-email')).includes('Current session') && text(byTest('cloud-expires')).includes('can’t renew'), 'the existing session is distinct');
   assert(byTest('cloud-browser'), 'sign-in offered');
 `);
 test('anycubic cloud: a sign-in far from its end shows when it ends, no sign-in form', CLOUD_JS + `
@@ -3069,8 +4145,8 @@ test('anycubic cloud: the account printers are saved printers; Use and Add pick 
   eq(qa('[data-test="cloud-printers"] input[type="radio"]').length, 0, 'no separate choice of a cloud printer');
   eq(byTest('cloud-use-lan'), null, 'no separate way back to the LAN printer');
   await click(q('[data-printer="42"] [data-test="cloud-use"]'));
-  const m = last('save_settings');
-  eq([m.settings.active_printer, m.settings.printers.length], ['c42', 2], 'Use picks the saved printer, like the header select');
+  const m = last('fleet');
+  eq([m.printer, m.use, m.settings], ['c42', true, undefined], 'Use picks the saved printer by ID');
   await reply(m, {});
   await post(CLOUD_ON({printers: SAVED, active_printer: 'c42'}));
   await until(() => q('[data-printer="42"] [data-test="cloud-in-use"]'), 'in use');
@@ -3142,9 +4218,11 @@ test('printers: none saved is one printer as before; the first add keeps it; hea
   assert(!text(q('#printers-h')).match(/\\b[a-z0-9]{6}\\b.*id/i), 'no ids on screen');
   const helloes = sent().filter(x => x.type === 'hello').length;
   await pick(q('[data-test="printer-pick"]'), 'Desk');
-  const sw = last('save_settings');
-  eq([sw.settings.active_printer, sw.settings.printers.length], [list[1].id, 2], 'the header select saves the pick');
-  await reply(sw, {saved: true});
+  const sw = last('fleet');
+  eq([sw.printer, sw.use, sw.settings], [list[1].id, true, undefined], 'the header select switches by ID');
+  eq(last('save_settings').id, m.id, 'does not resubmit a stale printer list');
+  await reply(sw, {id: list[1].id});
+  await post({type: 'selection_changed'});
   await until(() => sent().filter(x => x.type === 'hello').length > helloes, 'the tab says hello again for the new printer');
 `);
 test('printers tab: every saved printer with state, file, temperatures and picture; actions ask as the Dashboard; Open switches; only with two', `
@@ -3159,7 +4237,7 @@ test('printers tab: every saved printer with state, file, temperatures and pictu
   await until(() => last('fleet'), 'the tab asks the plugin');
   assert(last('fleet').camera === true, 'with pictures');
   const PIC = 'data:image/gif;base64,R0lGODlhAQABAAAAACw=';
-  const card = (o) => ({host: '', active: false, cloud: false, online: true, error: '', state: 'idle', filename: '', progress: null, left: null,
+  const card = (o) => ({host: '', active: false, cloud: false, online: true, error: '', state: 'idle', job_id: 'run-fleet', filename: '', progress: null, left: null,
     nozzle: {temp: 25, target: 0}, bed: {temp: 24, target: 0}, image: null, ...o});
   await reply(last('fleet'), {printers: [
     card({id: 'aa1', name: 'Bench Kobra', host: '192.168.1.50', active: true, state: 'printing', filename: 'benchy.gcode', progress: 42, left: 4320,
@@ -3202,7 +4280,8 @@ test('printers tab: every saved printer with state, file, temperatures and pictu
   await click(q('[data-test="fleet-stop"]', a));
   assert(dialogText().includes('Bench Kobra'), 'Stop asks first: ' + dialogText());
   await yes();
-  eq([last('fleet').printer, last('fleet').action], ['aa1', 'stop'], 'stopped after yes');
+  eq([last('fleet').printer, last('fleet').action, last('fleet').job_id, last('fleet').host],
+    ['aa1', 'stop', 'run-fleet', '192.168.1.50'], 'stopped this run on the displayed printer after yes');
   await click(q('[data-test="fleet-open"]', b));
   const m = [...sent()].reverse().find(x => x.type === 'fleet' && x.use);
   eq([m?.printer, m?.use, sent().filter(x => x.type === 'save_settings').length], ['bb2', true, 0], 'Open asks the plugin to use that printer, never saves the list');
@@ -3222,7 +4301,7 @@ test('printers tab: a job still preparing (busy) can be stopped; labels name the
   await tab('fleet');
   await until(() => last('fleet'), 'asked');
   const card = (o) => ({host: '', active: false, cloud: false, online: true, error: '', state: 'idle', filename: '', progress: null, left: null, nozzle: null, bed: null, image: null, ...o});
-  await reply(last('fleet'), {printers: [card({id: 'aa1', name: 'Bench Kobra', active: true}), card({id: 'c42', name: 'Garage K2', cloud: true, state: 'busy', filename: 'cube.gcode'})]});
+  await reply(last('fleet'), {printers: [card({id: 'aa1', name: 'Bench Kobra', active: true}), card({id: 'c42', name: 'Garage K2', host: 'cloud:42', cloud: true, state: 'busy', job_id: '274', filename: 'cube.gcode'})]});
   await until(() => q('[data-printer="c42"]'), 'cards');
   const c = q('[data-printer="c42"]');
   assert(q('[data-test="fleet-stop"]', c), 'Stop for a cloud job that is still preparing, as on the Dashboard');
@@ -3230,7 +4309,7 @@ test('printers tab: a job still preparing (busy) can be stopped; labels name the
   eq(q('[data-test="fleet-stop"]', c).getAttribute('aria-label'), 'Stop print on Garage K2', 'Stop names its printer');
   eq(q('[data-test="fleet-live"]', c).getAttribute('aria-label'), 'Live view of Garage K2', 'Live names its printer');
   await click(q('[data-test="fleet-stop"]', c)); await yes();
-  eq([last('fleet').printer, last('fleet').action], ['c42', 'stop'], 'stopped');
+  eq([last('fleet').printer, last('fleet').action, last('fleet').job_id], ['c42', 'stop', '274'], 'stopped the displayed project');
   await reply(last('fleet'), {id: 'c42', action: 'stop'});
   await until(() => toasts().includes('Garage K2: Stop sent.'), 'said, naming the printer: ' + toasts());
 `);
@@ -3286,9 +4365,9 @@ test('printers: edit name and address (errors inline), a cloud printer keeps its
   await post(CONFIG({settings: {...SETTINGS, printers: c3.settings.printers, active_printer: 'aa1'}}));
   await until(() => !byTest('printer-edit-form'), 'closed');
   await click(qa('[data-test="printer-remove"]')[0]);
-  await until(() => q('.p-dialog'), 'remove asks first');
-  assert(text(q('.p-dialog')).includes('Remove Bench Kobra?'), 'confirm: ' + text(q('.p-dialog')));
-  await click(q('.p-dialog [data-dlg="confirm"]'));
+  await until(() => q('.oui-dialog'), 'remove asks first');
+  assert(text(q('.oui-dialog')).includes('Remove Bench Kobra?'), 'confirm: ' + text(q('.oui-dialog')));
+  await click(q('.oui-dialog [data-dlg="confirm"]'));
   const d = last('save_settings');
   eq([d.settings.printers.map(p => p.id), d.settings.active_printer], [['bb2', 'cc3'], 'bb2'], 'removed; the next one is in use now');
   await reply(d, {saved: true});
@@ -3650,7 +4729,7 @@ test('anycubic cloud: Files lists the cloud storage, prints without options, no 
   await reply(last('cmd', 'file_details'), {name: 'cover.gcode', thumbnail: null});
   await until(() => byTest('print-start'), 'print button');
   assert(byTest('print-options').disabled && text(byTest('options-cloud')) === 'Not available over Anycubic Cloud', 'print options off: the cloud order takes none');
-  eq(qa('[data-test="print-options"] [data-opt] input').filter(i => i.checked).map(i => i.closest('[data-opt]').dataset.opt), [], 'the switches show off: none applies');
+  eq(qa('[data-test="print-options"] input[data-opt]').filter(i => i.checked).map(i => i.dataset.opt), [], 'the switches show off: none applies');
   await click(byTest('print-start')); await yes();
   eq(cmds('file_print').map(m => m.args.name), ['cover.gcode'], 'printed by name');
   const opts = ${JSON.stringify(CLOUD_OPTIONS)};
@@ -3666,6 +4745,7 @@ test('anycubic cloud: Files lists the cloud storage, prints without options, no 
   await until(() => byTest('print-start'), 'print button for a USB file');
   await click(byTest('print-start')); await yes();
   eq(last('cmd', 'file_print').args.place, 'usb', 'printed from the stick');
+  eq(last('cmd', 'file_print').args.revision, [10, 1764600000], 'USB keeps its two-field revision');
   await reply(last('cmd', 'file_print'), {started: 'stick.gcode'});
   await click(q('[data-test="files-lists"] [data-list="printer"]'));
   await until(() => cmds('files').length === 3, 'the printer asked');
@@ -3906,7 +4986,7 @@ assert(pic.bottom <= name.top + 0.5, 'the picture ends before the name: ' + pic.
 assert(document.documentElement.scrollWidth <= innerWidth, 'no sideways scroll');
 `, { lang });
 }
-// PrimeVue 5.0.5's InputNumber reads only the locale's decimal sign: in de/es/pt-BR a typed or pasted "100.4" became
+// The foundation's InputNumber reads only the locale's decimal sign: in de/es/pt-BR a typed or pasted "100.4" became
 // 1004 (over the limit, or a different temperature). Typed and pasted, it must read as 100.4 and heat to 100 °C.
 for (const lang of ['en', 'pt_BR', 'es_ES', 'de_DE', 'zh_CN', 'pl_PL', 'ru_RU']) {
   test(`decimal input (${lang}): "100.4" typed or pasted into a target heats to 100 °C, never 1004`, `
@@ -3949,9 +5029,18 @@ const PD = {mode: 'print', data: PRINT_DATA};
 const PD_HELP = `
 const chip = f => q('[data-test="slot-' + f + '"]');
 const submits = () => __t.submits;
-async function openPicker(f) { chip(f).click(); await until(() => q('.p-popover [role=radio]') && !q('.p-popover[class*="enter-active"]'), 'picker open'); await settle(); }
-async function choose(f, tray) { await openPicker(f); q('.p-popover [data-tray="' + tray + '"]').click(); await until(() => !q('.p-popover'), 'picker closed'); await settle(); }
+async function openPicker(f) { chip(f).click(); await until(() => q('[data-oui-overlay=popover] [role=radio]') && settled(q('[data-oui-overlay=popover]')), 'picker open');
+  await until(() => q('[data-oui-overlay=popover]').contains(document.activeElement), 'focus in the picker'); await settle(); }
+async function choose(f, tray) { await openPicker(f); q('[data-oui-overlay=popover] [data-tray="' + tray + '"]').click(); await until(() => !q('[data-oui-overlay=popover]'), 'picker closed'); await settle(); }
 `;
+test('print setup: Rinkhals explains why options and slot choices are unavailable', PD_HELP + `
+  await until(() => sent().some(m => m.ready), 'ready posted');
+  assert(text(q('.pd')).includes('Rinkhals'), 'transport named');
+  assert(qa('[data-option] input').length === 4 && qa('[data-option] input').every(el => el.disabled && !el.checked), 'options off and locked');
+  assert(!byTest('remember') && !q('[data-option="auto_feed"]'), 'no unsupported choices');
+  assert(chip(0).disabled, 'cannot pick a slot the printer will ignore');
+`, { boot: { mode: 'print', data: {...PRINT_DATA, printer: {...PRINT_DATA.printer, rinkhals: true},
+  auto_feed: null, options: PRINT_DATA.options.map(o => ({...o, on: false, lock: 'unsupported'}))} } });
 test('print setup: task, plate, chips, printer slots and options; Start print sends exactly them', PD_HELP + `
   await until(() => sent().some(m => m.ready), 'ready posted');
   eq(byTest('name').value, 'Benchy dual colour', 'task name');
@@ -3965,7 +5054,7 @@ test('print setup: task, plate, chips, printer slots and options; Start print se
   assert(chip(0).getAttribute('aria-label').includes('ACE 1 · Slot 1: PLA · Elegoo Red PLA'), 'chip label: ' + chip(0).getAttribute('aria-label'));
   eq(text(chip(2)), 'PETG→ACE 1 · Slot 2', 'the second filament reads which slot prints it, by name');
   eq(qa('.pd-opts [data-option]').map(e => e.dataset.option), ['auto_leveling', 'vibration_compensation', 'timelapse', 'flow_calibration', 'auto_feed'], 'the options, in order');
-  assert(qa('.pd-opts .p-toggleswitch').length === 5 && !q('.pd-opts .p-checkbox'), 'as switches, like the same options in Files and Settings');
+  assert(qa('.pd-opts .oui-switch').length === 5 && !q('.pd-opts .oui-checkbox'), 'as switches, like the same options in Files and Settings');
   const foot = q('.pd-bar').getBoundingClientRect();
   assert(qa('.pd-opts [data-option]').every(o => o.getBoundingClientRect().bottom <= foot.top + 1), 'none of them under the buttons');
   assert(q('#pd-o-flow_calibration').disabled && text(q('[data-option="flow_calibration"]')).includes('Settings'), 'flow locked by the setting');
@@ -3986,23 +5075,23 @@ test('print setup: task, plate, chips, printer slots and options; Start print se
 test('print setup: the slot picker allows only the same material, by keyboard too', PD_HELP + `
   await until(() => sent().some(m => m.ready), 'ready posted');
   await openPicker(2);
-  const discs = qa('.p-popover [role=radio]');
+  const discs = qa('[data-oui-overlay=popover] [role=radio]');
   eq(discs.map(d => d.getAttribute('aria-disabled')), ['true', null, 'true', 'true'], 'PETG: only the PETG slot');
   eq(discs[1].getAttribute('aria-checked'), 'true', 'current one checked');
-  assert(text(q('.p-popover')).includes('Only the same material can be selected'), 'rule said');
+  assert(text(q('[data-oui-overlay=popover]')).includes('Only the same material can be selected'), 'rule said');
   eq(document.activeElement, discs[1], 'focus on the chosen disc');
-  await press('Escape'); await until(() => !q('.p-popover'), 'closed'); await settle();
+  await press('Escape'); await until(() => !q('[data-oui-overlay=popover]'), 'closed'); await settle();
   eq(document.activeElement, chip(2), 'focus back on the chip');
   eq(submits().length, 0, 'Escape on the picker only closes it');
   await openPicker(0);
-  const pla = qa('.p-popover [role=radio]');
+  const pla = qa('[data-oui-overlay=popover] [role=radio]');
   eq(pla.map(d => d.getAttribute('aria-disabled')), [null, 'true', 'true', null], 'PLA: PLA and PLA Silk');
   eq(pla.map(d => d.querySelector('.oui-spool').dataset.level), ['4', '6', '8', '1'], 'each spool drawn as full as the filament left; a slot that cannot be chosen is the bare reel, an unknown amount the full reel');
   eq(pla.map(d => d.querySelector('.oui-spool-unknown')?.textContent ?? ''), ['', '', '', '?'], 'only the unknown amount has the unknown badge');
   assert(pla[0].getAttribute('aria-label').includes('62'), 'the amount left is said: ' + pla[0].getAttribute('aria-label'));
   await press('ArrowRight'); await settle();
   eq(document.activeElement, pla[3], 'arrow skips the slots that cannot be chosen');
-  await press('Enter'); await until(() => !q('.p-popover'), 'chosen'); await settle();
+  await press('Enter'); await until(() => !q('[data-oui-overlay=popover]'), 'chosen'); await settle();
   eq(text(chip(0)), 'PLA→ACE 1 · Slot 4', 'slot 4 chosen');
 `, { boot: PD });
 
@@ -4065,12 +5154,12 @@ test('print setup: Refresh, then another printer: the new printer\'s page stops 
   await until(() => sent().some(m => m.ready), 'ready posted');
   await click(byTest('refresh'));
   assert(sent().some(m => m.refresh), 'Refresh asked');
-  await until(() => byTest('refresh').querySelector('.p-button-loading-icon, [class*="spin"]') || byTest('refresh').classList.contains('p-button-loading'), 'spinning');
+  await until(() => byTest('refresh').querySelector('.oui-glyph[data-glyph=spinner], [class*="spin"]') || byTest('refresh').classList.contains('oui-btn-loading'), 'spinning');
   await pick(byTest('printer-pick'), 'Desk');
   await post({slots: [], state: 'idle'});   // the old printer's slots answer while switching: not this page's
   const B = JSON.parse(q('#kobra-boot').textContent).data;
   await post({page: {...B, printer: {...B.printer, name: 'Desk', host: '192.168.1.60', id: 'b'}}});
-  assert(!byTest('refresh').classList.contains('p-button-loading') && !byTest('refresh').disabled, 'no spinner left on: ' + byTest('refresh').className);
+  assert(!byTest('refresh').classList.contains('oui-btn-loading') && !byTest('refresh').disabled, 'no spinner left on: ' + byTest('refresh').className);
 `, { boot: {mode: 'print', data: {...PRINT_DATA, printer: {...PRINT_DATA.printer, id: 'a', choices: [{id: 'a', name: 'Bench Kobra'}, {id: 'b', name: 'Desk'}]}}} });
 test('print setup: no printer select with one printer', PD_HELP + `
   await until(() => sent().some(m => m.ready), 'ready posted');
@@ -4409,7 +5498,7 @@ test('dashboard: named layouts are created, switched, renamed, reset and deleted
   return { carry: saved() };
 `, { after: DASH_JS + `
   await READY(CARRY);
-  eq(q('.oui-dash-pick .p-select-label') && text(q('.oui-dash-pick .p-select-label')), 'Night', 'the open layout is the one saved');
+  eq(q('.oui-dash-pick .oui-select-label') && text(q('.oui-dash-pick .oui-select-label')), 'Night', 'the open layout is the one saved');
   assert(!cell('camera') && cell('motion'), 'its widgets as saved');
   await pick(byTest('dash-layout'), 'Default');
   assert(cell('camera'), 'the other layout is there too');
@@ -4620,7 +5709,7 @@ test('web access: what stays in OrcaSlicer is hidden, or off with one reason', `
   assert(!q('[data-tab="settings"]'), 'no Settings tab');
   assert(!byTest('rename'), 'no Rename');
   const sw = qa('[data-assist]');
-  assert(sw.length && sw.every(e => q('input', e).disabled && e.title === WHY), 'Print Assist shows the printer’s values, off, saying why: ' + sw.map(e => e.title).join('|'));
+  assert(sw.length && sw.every(e => e.disabled && e.title === WHY), 'Print Assist shows the printer’s values, off, saying why: ' + sw.map(e => e.title).join('|'));
   assert(!visible(byTest('dash-edit')) && !qa('.oui-dash-bar').some(visible), 'no Edit layout: the layout is OrcaSlicer’s');
   eq(byTest('sync-project').title, WHY, 'Sync to project says why it is off');
   assert(byTest('sync-project').disabled, 'and is off');

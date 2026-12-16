@@ -1,9 +1,8 @@
 import { defineConfig, type Plugin } from 'vite';
 import vue from '@vitejs/plugin-vue';
+import tailwindcss from '@tailwindcss/vite';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { viteSingleFile } from 'vite-plugin-singlefile';
-// PrimeVue's component CSS ships indented inside JS strings; collapse it (shared with the other plugins).
-import { trimPrimeCss } from '@orca-plugins/ui-foundation/scripts/trim-prime-css.mjs';
 
 // The page sits close to the size OrcaSlicer's WebView2 on Windows still shows (scripts/build.py PAGE_MAX), and every
 // translation repeats the 800-odd message keys of English. So the build keeps the keys once: each other language ships as
@@ -49,8 +48,15 @@ function compactMessages(): Plugin {
 // One self-contained page (no CDN, no remote font, no eval). The plugin serves it for the tab and for the
 // print setup window; the boot JSON the plugin fills in picks the mode.
 export default defineConfig({
-  plugins: [trimPrimeCss(), compactMessages(), vue(), viteSingleFile({ removeViteModuleLoader: true })],
-  // PrimeVue components use Vue's Options API, even when application SFCs use <script setup>.
-  define: { __VUE_OPTIONS_API__: true, __VUE_PROD_DEVTOOLS__: false, __VUE_PROD_HYDRATION_MISMATCH_DETAILS__: false },
-  build: { target: 'safari14', outDir: 'dist', emptyOutDir: true, reportCompressedSize: false },
+  // tailwindcss() first: it compiles the foundation's base.css.
+  plugins: [tailwindcss(), compactMessages(), vue(), viteSingleFile({ removeViteModuleLoader: true })],
+  // The foundation's primitives and this page's SFCs are <script setup>: no Options API.
+  define: { __VUE_OPTIONS_API__: false, __VUE_PROD_DEVTOOLS__: false, __VUE_PROD_HYDRATION_MISMATCH_DETAILS__: false },
+  build: {
+    // The shared components are imported through their index, which also names the ones this page never uses: their styles are
+    // side effects, so unused components and primitives are dropped. cssTarget is Tailwind CSS 4's floor: with safari14 for CSS,
+    // logical properties would be rewritten into :lang() rule pairs that beat the state rules.
+    target: 'safari14', cssTarget: ['chrome111', 'safari16.4'], outDir: 'dist', emptyOutDir: true, reportCompressedSize: false,
+    rollupOptions: { treeshake: { moduleSideEffects: (id) => !/\/ui-foundation\/src\/(?:components|ui)\/[^/?]+\.vue$/.test(id) } },
+  },
 });

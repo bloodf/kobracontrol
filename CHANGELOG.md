@@ -4,6 +4,17 @@ All notable changes are listed here, in the [Keep a Changelog](https://keepachan
 
 ## [Unreleased]
 
+### Changed
+
+- The tab is built on the shared UI foundation 6.0.0 (Tailwind CSS 4 and Reka UI) instead of PrimeVue: the same look and the same controls, in a page about 43 kB smaller and a wheel about 39 kB smaller. The wheel now ships the foundation 6 notices (aria-hidden, Clsx, Floating UI, Lucide, Manrope, ohash, Reka UI, Tailwind CSS, tailwind-merge, TanStack Virtual, Vue, VueUse) and none of PrimeVue's. Needs Chrome 111, Safari 16.4 or newer (Tailwind CSS 4's browser floor).
+
+### Fixed
+
+- Local camera playback diagnoses FFmpeg builds missing FLV demuxer support (for example inside Flatpak sandboxes) and guides choosing a compatible build or stream inside the sandbox (#214, thanks @kobra-orca).
+- Anycubic Cloud sign-in and renewal work from the browser with Anycubic Slicer Next closed. Switching accounts invalidates pending printer choices, camera requests and file confirmations.
+- Cloud storage checks beyond the first 100 entries. Incomplete lists and ambiguous names block deletion and native name-only printing. Confirmed prints and deletions follow the selected files across refreshes.
+- Cancelling before dispatch stops the order. The plugin rechecks the active printer and job before retrying a refused order.
+
 ## [0.32.0] - 2026-12-14
 
 ### Please test

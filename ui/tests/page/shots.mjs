@@ -89,7 +89,7 @@ if (SCN.startsWith('videos')) {
   await sleep(200);
 }
 if (SCN === 'videos-delete') { document.querySelector('[data-file^="cable_clips"] input[type=checkbox]').click(); await sleep(100);
-  document.querySelector('.oui-files-bar .p-button-danger').click(); await until(() => document.querySelector('.p-dialog')); }
+  document.querySelector('.oui-files-bar .oui-btn-danger').click(); await until(() => document.querySelector('.oui-dialog')); }
 if (SCN === 'files-multi') { document.querySelector('.oui-files-table thead input').click(); await sleep(100); }
 if (SCN === 'files') {
   document.querySelector('[data-file]').click(); await sleep(100);
@@ -120,7 +120,7 @@ if (SCN === 'skip') { document.querySelector('[data-test="skip-open"]').click();
       [names[4]]: {center: [220, 90], polygon: [[210, 60], [235, 75], [230, 120], [212, 110]]}}});
   await sleep(100); document.querySelector('[data-plate-object="' + names[1] + '"]').dispatchEvent(new MouseEvent('click', {bubbles: true}));
   document.querySelector('[data-test="skip-body"]').scrollIntoView({block: 'center'}); await sleep(100); }
-if (SCN === 'dialog') { document.querySelector('[data-test="stop"]').focus(); document.querySelector('[data-test="stop"]').click(); await until(() => document.querySelector('.p-dialog')); }
+if (SCN === 'dialog') { document.querySelector('[data-test="stop"]').focus(); document.querySelector('[data-test="stop"]').click(); await until(() => document.querySelector('.oui-dialog')); }
 // store-dash and store-status show the Dashboard as it comes: the default layout, two columns where the page is wide
 // enough, else one column in reading order. store-status has the camera on.
 if (STORE) { const css = document.createElement('style'); css.textContent = '::-webkit-scrollbar { display: none; }'; document.head.append(css); }
@@ -198,11 +198,11 @@ try {
     const m = await p.evaluate(`(async () => { ${HELPERS} const SCENE = ${JSON.stringify(scn)}; const STORE = SCENE.startsWith('store-'); const SCN = ${JSON.stringify(STORE_AS[scn] ?? scn)};
       const THUMB = ${JSON.stringify(THUMB)}; const FRAME = ${JSON.stringify(scn === 'store-status' ? FRAME : '')};
       await until(() => document.querySelector('#app > *'));
-      ${scn.startsWith('print') ? 'await settle();' + (scn === 'print-pick' ? "document.querySelector('[data-test=slot-0]').click(); await until(() => document.querySelector('.p-popover [role=radio]')); await sleep(400);" : '') : (process.env.LAYOUT ? `{ const h0 = __t.handler; __t.handler = m => h0(m && m.type === 'config' ? {...m, settings: {...m.settings, dashboard: ${process.env.LAYOUT}}} : m); }` : '') + STATE}
+      ${scn.startsWith('print') ? 'await settle();' + (scn === 'print-pick' ? "document.querySelector('[data-test=slot-0]').click(); await until(() => document.querySelector('[data-oui-overlay=popover] [role=radio]')); await sleep(400);" : '') : (process.env.LAYOUT ? `{ const h0 = __t.handler; __t.handler = m => h0(m && m.type === 'config' ? {...m, settings: {...m.settings, dashboard: ${process.env.LAYOUT}}} : m); }` : '') + STATE}
       const over = [...document.querySelectorAll('body *')].filter(e => { const r = e.getBoundingClientRect(); return r.width && r.right > innerWidth + 1 && getComputedStyle(e).position !== 'fixed'; })
         .slice(0, 5).map(e => e.tagName + '.' + String(e.className).slice(0, 40));
       // Text cut inside its own box (a button, tab, chip or cell narrower than its words), which page overflow misses.
-      const clipped = [...document.querySelectorAll('button, [role=tab], th, td, label, .p-tag, .p-button-label, .oui-chip, .p-select-label')]
+      const clipped = [...document.querySelectorAll('button, [role=tab], th, td, label, .oui-btn-label, .oui-chip, .oui-select-label')]
         .filter(e => e.offsetParent && e.scrollWidth > e.clientWidth + 1 && getComputedStyle(e).overflowX !== 'visible')
         .slice(0, 8).map(e => e.tagName + '.' + String(e.className).slice(0, 30) + ' ' + JSON.stringify((e.textContent || '').trim().slice(0, 30)));
       // Each dashboard widget: its cell's height, what its content needs (header, padding and children), and whether its body
@@ -216,14 +216,14 @@ try {
       // intended ones: the Stock list (sticky header), the file browser list, popovers, menus and dialogs.
       const scrolls = e => { const cs = getComputedStyle(e); return /(auto|scroll)/.test(cs.overflowY + cs.overflowX)
         && (e.scrollHeight > e.clientHeight + 1 || e.scrollWidth > e.clientWidth + 1); };
-      const ALLOWED_INNER = '.sc-wrap, .oui-fb-list, .oui-fb-scroll, .p-popover, .p-select-overlay, .p-dialog, .oui-match-list, .oui-spick, .p-menu';
+      const ALLOWED_INNER = '.sc-wrap, .oui-fb-list, .oui-fb-scroll, [data-oui-overlay=popover], [data-oui-overlay=select], .oui-dialog, .oui-match-list, .oui-spick, .oui-menu';
       const label = e => e.tagName + (e.id ? '#' + e.id : '') + '.' + String(e.className).split(' ').filter(Boolean).slice(0, 2).join('.');
       const scrollers = [...document.querySelectorAll('body *')].filter(e => e.offsetParent !== null && scrolls(e));
       const nested = scrollers.filter(e => !e.closest(ALLOWED_INNER) && scrollers.some(a => a !== e && a.contains(e)))
         .map(e => label(e) + ' in ' + scrollers.filter(a => a !== e && a.contains(e)).map(label).join(' < '));
       const docScroll = document.documentElement.scrollHeight > innerHeight + 1;
       const shellScroll = scrollers.filter(e => !e.closest(ALLOWED_INNER)).map(label);
-      const b = document.querySelector('.p-button'); const cs = b ? getComputedStyle(b) : null;
+      const b = document.querySelector('.oui-btn'); const cs = b ? getComputedStyle(b) : null;
       return { overflowX: document.documentElement.scrollWidth > innerWidth, clipped, scrollWidth: document.documentElement.scrollWidth, innerWidth, overflowing: over,
         dom: document.getElementsByTagName('*').length, lang: document.documentElement.lang, dark: document.documentElement.classList.contains('orca-dark'),
         bodyFont: getComputedStyle(document.body).fontSize, buttonRadius: cs && cs.borderRadius, buttonFont: cs && cs.fontSize,

@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { deviceTab, hostState, remote } from '../core/host';
 import { computed } from 'vue';
-import Button from 'primevue/button';
+import Button from '@orca-plugins/ui-foundation/src/ui/Button.vue';
 import { OuiBanner, OuiIcon } from '@orca-plugins/ui-foundation/src/components';
 import { dashboard, refresh, settings, play, shieldCheck, upload } from '@orca-plugins/ui-foundation/src/icons';
 import { s, openSettings, tracker, hello, link, printerName, run, statusAge, busy, unconfirmedWhy, STALE_STATUS_S } from '../app/store';

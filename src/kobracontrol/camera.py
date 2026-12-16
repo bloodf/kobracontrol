@@ -10,8 +10,8 @@ backoff, and a restart when the printer rotates the stream token (`State.view()[
 
 on_frame(jpeg_bytes) gets the LATEST frame, at most MAX_FPS per second, never before the previous one was
 acknowledged (ACK_TIMEOUT s later it goes on anyway, a lost ack must not freeze the picture).
-on_error(reason, text): reason is "no_ffmpeg", "no_stream" or "failed" (ffmpeg ended without a frame; text
-is the last line of its stderr). Called again only when the reason or text changes. "no_ffmpeg" ends the reader:
+on_error(reason, text): "no_ffmpeg", "no_flv", "bad_input", "no_stream" or "failed" with a sanitized diagnostic.
+Called again only when the reason or text changes. "no_ffmpeg" ends the reader:
 it is reported once, not looked up again every second (the service marks ffmpeg missing and stops asking).
 
 Relay is the default without ffmpeg: it reads the printer's HTTP-FLV itself and hands fragmented MP4 to the
@@ -21,6 +21,7 @@ on_error adds "unsupported" (the stream is not FLV/H.264: use ffmpeg instead).
 
 import http.client
 import os
+import re
 import shutil
 import socket
 import struct
@@ -30,6 +31,7 @@ import threading
 import time
 import urllib.parse
 
+import diagnostics
 import fmp4
 from i18n import tr
 
@@ -68,6 +70,17 @@ def find_ffmpeg(setting=""):
     candidates.append(shutil.which("ffmpeg"))
     candidates += [os.path.join(d, name) for d in EXTRA_DIRS]
     return next((c for c in candidates if c and os.path.isfile(c) and os.access(c, os.X_OK)), None)
+
+
+_FLV = r"""['"]?(?:live_?)?flv\b['"]?"""
+_NO_FLV = re.compile(r"(?:unknown|unsupported) input format[: ]+" + _FLV + r"|" +
+                     r"(?:" + _FLV + r" demuxer|demuxer[: ]+" + _FLV + r") (?:is )?(?:not found|disabled|unavailable)", re.I)
+_BAD_INPUT = re.compile(r"invalid data found when processing input|demuxer not found|unknown input format", re.I)
+
+
+def missing_flv(text):
+    """Only an explicit demuxer diagnostic establishes this. A bad or truncated stream can also fail to open."""
+    return bool(_NO_FLV.search(text))
 
 
 SNAPSHOT_S = 8.0   # s one picture may take: ffmpeg is killed after that
@@ -224,7 +237,8 @@ class Camera:
             while not stop.is_set():
                 if self.clock() - self._touched > self.idle_s:
                     return
-                exe = find_ffmpeg(self.ffmpeg_path)
+                setting = self.ffmpeg_path
+                exe = find_ffmpeg(setting)
                 if exe is None:
                     self._fail("no_ffmpeg", tr("ffmpeg was not found"))
                     return
@@ -243,7 +257,18 @@ class Camera:
                 if changed:
                     fails = 0
                     continue
-                self._fail("failed", text or tr("ffmpeg ended"))
+                if not got and missing_flv(text):
+                    self._fail("no_flv", tr("This ffmpeg build cannot read FLV input."))
+                    # An unchanged, incompatible executable cannot recover by relaunching on every lease.
+                    while not stop.wait(0.5) and setting == self.ffmpeg_path and self.get_url() == url:
+                        if self.clock() - self._touched > self.idle_s:
+                            return
+                    fails = 0
+                    continue
+                if not got and _BAD_INPUT.search(text):
+                    self._fail("bad_input", tr("ffmpeg could not read the camera stream."))
+                else:
+                    self._fail("failed", text or tr("ffmpeg ended"))
                 fails += 1
                 stop.wait(min(self.backoff[0] * 2 ** (fails - 1), self.backoff[1]))
         finally:
@@ -281,16 +306,25 @@ class Camera:
         tail, got = [""], [False]
 
         def drain():
+            def remember(raw):
+                line = "".join(c for c in raw.decode("utf-8", "replace") if c.isprintable()).strip()
+                if not line or missing_flv(tail[0]):
+                    return
+                # Generic exit lines follow input errors. Keep the latter, without camera URLs or query strings.
+                line = re.sub(r"\S+://\S+", "[stream]", line)
+                if missing_flv(line) or _BAD_INPUT.search(line) or not _BAD_INPUT.search(tail[0]):
+                    tail[0] = line
+
             rest = b""
             try:
                 for chunk in iter(lambda: os.read(err_r, 4096), b""):
                     *lines, rest = (rest + chunk).split(b"\n")
                     rest = rest[-4096:]
                     for line in lines:
-                        tail[0] = line.decode("utf-8", "replace").strip() or tail[0]
+                        remember(line)
             except OSError:   # closed under it after a join timed out: the session is over anyway
                 pass
-            tail[0] = rest.decode("utf-8", "replace").strip() or tail[0]
+            remember(rest)
 
         def read():
             splitter = FrameSplitter()
@@ -329,7 +363,7 @@ class Camera:
         self._proc = None
         if got[0]:
             self._last_error = None
-        return got[0], tail[0], changed
+        return got[0], diagnostics.mask(tail[0])[:512], changed
 
     def _send(self):
         stop = self._stop

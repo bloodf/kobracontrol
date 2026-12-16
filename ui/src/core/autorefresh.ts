@@ -20,11 +20,11 @@ export function cleanEvery(v: unknown): number {
   return v === 0 || (Number.isInteger(v) && (v as number) >= REFRESH_MIN_S && (v as number) <= REFRESH_MAX_S) ? v as number : REFRESH_DEFAULT_S;
 }
 
-/** Something the user is in the middle of: a field focused in a form, or an open dialog or picker overlay. */
+/** Something the user is in the middle of: a field focused in a form, or an open dialog or picker overlay (the foundation marks each panel it portals into <body> with data-oui-overlay). */
 export function userBusy(doc: Document = document): boolean {
   const el = doc.activeElement as HTMLElement | null;
   if (el && /^(INPUT|TEXTAREA|SELECT)$/.test(el.tagName) && el.closest('form')) return true;
-  return !!doc.querySelector('[role="dialog"], [role="alertdialog"], .p-select-overlay, .p-popover, .p-autocomplete-overlay, .p-datepicker-panel');
+  return !!doc.querySelector('[role="dialog"], [role="alertdialog"], [data-oui-overlay]');
 }
 
 interface DocLike { hidden: boolean; addEventListener(t: string, f: () => void): void; removeEventListener(t: string, f: () => void): void }

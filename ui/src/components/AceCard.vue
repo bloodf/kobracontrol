@@ -1,8 +1,8 @@
 <script setup lang="ts">
 import { deviceTab, remoteOff } from '../core/host';
 import { computed, ref } from 'vue';
-import Button from 'primevue/button';
-import ToggleSwitch from 'primevue/toggleswitch';
+import Button from '@orca-plugins/ui-foundation/src/ui/Button.vue';
+import ToggleSwitch from '@orca-plugins/ui-foundation/src/ui/ToggleSwitch.vue';
 import { OuiEmpty, OuiPanel, OuiStatus } from '@orca-plugins/ui-foundation/src/components';
 import { ace } from '@orca-plugins/ui-foundation/src/icons';
 import SlotTile from './SlotTile.vue';

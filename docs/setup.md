@@ -27,9 +27,34 @@ In OrcaSlicer, use **File > Plugins > Install local plugin**, pick `dist/kobraco
 tick **Activate** and allow what OrcaSlicer asks for. The **Kobra Control** tab appears next to
 Prepare, Preview and Device.
 
-## 2. Turn on LAN mode on the printer
+## 2. Choose Anycubic Cloud or LAN
 
-The plugin talks to the printer on the local network and needs LAN mode enabled on the printer (Kobra X, Kobra 3 or Kobra S1 family; see [models.md](models.md)).
+### Anycubic Cloud
+
+Leave LAN mode off on a printer registered to your Anycubic account. You only need OrcaSlicer and a browser.
+Anycubic Slicer Next can stay uninstalled. Cloud access is optional and off by default.
+
+1. Open **Kobra Control > Settings > Anycubic Cloud** and turn on **Use Anycubic Cloud**.
+2. Choose **Sign in at Anycubic**. If OrcaSlicer cannot open the browser, copy the sign-in link shown in the tab.
+3. Sign in on Anycubic’s page. The browser may report that the final page cannot open. Copy the complete
+   address starting with `https://login/?code=` into Kobra Control and choose **Sign in**. Keep that address private.
+4. Choose your printer by name and check its status before sending a file. **Upload and Print** waits for
+   confirmation. If the temporary upload expires, send it again. A stored file of the same name stays separate.
+
+After restarting OrcaSlicer, Kobra Control reads its own saved session. A network outage leaves it available to
+retry. If the account sign-in expires or a renewed session is refused, sign in again in your browser.
+**Sign out** removes the saved session shared by OrcaSlicer windows. Only an explicit import in Settings reads
+Anycubic Slicer Next’s sign-in logs. The optional cloud camera uses Agora on supported platforms.
+If two cloud files have the same name, Files shows the newest. Give them distinct names before using
+OrcaSlicer's native file manager or deleting them. The plugin reads up to 2,000 cloud entries, including
+non-printable files. If it cannot read the whole list, refresh it before retrying. For a larger library,
+reduce the number of stored entries in your Anycubic account.
+
+See [cloud capabilities and limits](../README.md#anycubic-cloud-opt-in-experimental) before printing.
+
+### LAN
+
+For a local connection, turn on LAN mode on the printer (Kobra X, Kobra 3 or Kobra S1 family, see [models.md](models.md)).
 Put the computer and the printer on the same network.
 
 The tab finds the printer by itself, in this order:
@@ -50,6 +75,10 @@ select in the top bar (shown with two or more saved printers) or next to **Start
 setup. The whole tab, OrcaSlicer's Device tab, Print and Send follow it, and the pick is remembered. While
 a saved printer is in use, the name and address under Connection are that printer's. Remove every saved
 printer and Kobra Control is back to one printer, found as below.
+
+If you switch printers after OrcaSlicer checks the connection, **Send** and printing without setup
+stop before uploading. Check the selected printer and try again. With print setup open, you can
+still select the destination explicitly before starting the print.
 
 If a found address stops answering (a new DHCP address, say), it searches again by itself, at most once
 a minute. Settings shows the address in use and how it was found, with **Search again**. When the
@@ -100,6 +129,11 @@ Then slice and press **Print** (or **Send**):
 off: the loaded slots are then used in order (filament 1 = the first loaded slot), which is what Sync to project sets
 up. Run Plugins > **Check printer connection** to check the connection, the certificate and the firmware.
 
+If Spoolman did not confirm a filament update, open **Review**. The panel shows up to 20 entries at once.
+Check the spool in Spoolman before choosing **I checked it in Spoolman**. That action records your check
+locally and makes room for an older entry. Kobra Control keeps unresolved entries across restarts.
+It never automatically resends a usage request that may have arrived.
+
 ## 5. Sync the printer's filaments to the project
 
 **Sync to project** on the Filament card of the tab (or Plugins > **Sync Kobra slots to project filaments**) sets
@@ -145,9 +179,15 @@ A printer you reach by name still accepts the stream it announces on its IP. MJP
 ffmpeg; the printer's HTTP-FLV stream still plays in the page. The field is edited in the Kobra Control tab
 (the Device tab's page cannot ask OrcaSlicer about the stream's host). When you save a new stream on another host,
 OrcaSlicer asks whether Kobra Control may reach that host; the next start asks again with the other addresses.
-A user name and password in the URL (`rtsp://user:password@host/...`) are used for the stream only and are shown
-as `[hidden]` everywhere else. A stream set here is treated as a camera of its own: it plays for a printer reached
-through Anycubic Cloud too (instead of Anycubic's cloud camera), and while the printer is off or out of reach.
+The permission prompt can include the full stream address. Kobra Control hides credentials in displayed errors
+and diagnostics. A stream set here also works for a printer reached through Anycubic Cloud and while the
+printer is off or out of reach.
+
+**If playback fails in Flatpak**, check which FFmpeg build is available inside the sandbox. Requirements
+only checks whether the executable exists. On supported systems the built-in player can show HTTP-FLV with
+H.264 without FFmpeg. For the fallback, choose an executable that supports FLV input in **Settings > Camera**.
+Turn the camera off and on again after changing the build. A damaged or inaccessible stream can also fail
+to open. Check its address if the camera reports a read error without identifying a missing demuxer.
 
 ## 7. G-code checks before sending
 

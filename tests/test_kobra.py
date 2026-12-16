@@ -1417,6 +1417,21 @@ class StateTests(unittest.TestCase):
         self.assertEqual(self.apply("file/report", {"file_details": details}, action="fileDetails")["file_details"],
                          details)
 
+    def test_job_identity_survives_pause_but_not_a_repeated_file(self):
+        file = {"filename": "part.gcode", "taskid": "123"}
+        first = self.apply("print/report", file, state="printing")["job_id"]
+        self.assertTrue(first)
+        self.assertEqual(self.apply("print/report", file, state="paused")["job_id"], first)
+        self.assertEqual(self.apply("print/report", file, state="printing")["job_id"], first)
+        self.apply("print/report", {}, state="finished")
+        again = self.apply("print/report", file, state="printing")["job_id"]
+        self.assertNotEqual(first, again)
+        changed = self.apply("print/report", {**file, "taskid": "124"}, state="printing")["job_id"]
+        self.assertNotEqual(again, changed)
+        self.s.connected = False
+        self.s.connected = True
+        self.assertNotEqual(self.s.view()["job_id"], changed)
+
     def test_skip_objects_merge_while_printing(self):
         self.apply("print/report", {}, state="printing")
         self.assertEqual(self.apply("skip/report", {"objects_skip_parts": ["a"]})["skipped_objects"], ["a"])

@@ -24,6 +24,18 @@
 .kc-asleep { display: flex; flex-wrap: wrap; align-items: center; gap: var(--oui-s2); }
 .kc-asleep p { margin: 0; }
 
+/* A growing file list scrolls with the page. Allow for the 40px status line and two 36px lines of tabs.
+   A crowded bar can add a 40px printer picker and a third tab line. Keep the table's 30px scroll margin
+   and a whole 44px row inside even a short window. */
+:root:has(.oui-appbar-row[data-stacked]) { --kc-files-bar: 112px; }
+:root:has(.oui-appbar-row[data-crowded]) { --kc-files-bar: 188px; }
+/* The published file browser does not yet set the table row margin. */
+.kc-files .oui-files[data-grow] .oui-files-row { scroll-margin-block-start: 30px; }
+:root:has(.kc-files .oui-files[data-grow]) { scroll-padding-block-start: min(var(--kc-files-bar, 44px), 100vh - 30px - 44px); }
+@media (max-height: 200px), (max-height: 360px) and (max-width: 420px) {
+  .oui-appbar:has([data-tab="files"][aria-selected="true"]) { position: relative; }
+  :root:has(.kc-files .oui-files[data-grow]) { scroll-padding-block-start: auto; }
+}
 
 /* First run: one panel, one task. */
 .kc-first { justify-self: center; width: min(100%, 600px); margin-top: var(--oui-s8); }

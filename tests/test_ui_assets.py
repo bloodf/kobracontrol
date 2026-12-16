@@ -58,6 +58,29 @@ class UiAssets(unittest.TestCase):
         self.assertNotRegex(html, r"\bnew Function\b|\beval\(")
         self.assertIn("__VUE_OPTIONS_API__", (ROOT / "ui" / "vite.config.ts").read_text("utf-8"))
 
+    def test_page_layers_the_host_styles(self):
+        """OrcaSlicer's <style id="orca-plugin-defaults"> is unlayered and would beat foundation 6's layered rules: the shipped page
+        carries the foundation's guard (installOrcaUI -> layerHostStyles), which moves it into orca-host, the lowest layer."""
+        html = unpacked(self.shipped)
+        self.assertIn("orca-plugin-defaults", html)
+        self.assertIn("@layer orca-host", html)
+        self.assertIn("installOrcaUI(", (ROOT / "ui" / "src" / "main.ts").read_text("utf-8"))
+
+    def test_page_and_wheel_carry_no_primevue(self):
+        """ui-foundation 6 replaced PrimeVue (Tailwind CSS 4, Reka UI): nothing of PrimeVue, PrimeUIX or its licence host ships, and the
+        CSS is not rewritten into the :lang(ae, ...) pairs a safari14 CSS target would make (build.cssTarget)."""
+        with zipfile.ZipFile(self.artifact) as z:
+            names = z.namelist()
+            members = {n: z.read(n) for n in names if n.endswith((".py", ".html", ".txt", "LICENSE", "METADATA"))}
+        self.assertIn("kobracontrol/app.html", members)
+        members["kobracontrol/app.html"] = unpacked(members["kobracontrol/app.html"].decode("utf-8")).encode("utf-8")
+        banned = re.compile(rb"PrimeVue|primevue|@primeuix|PrimeUIX|p-license-host|:lang\(ae,")
+        self.assertEqual({n: banned.findall(d)[:3] for n, d in members.items() if banned.search(d)}, {})
+        self.assertEqual(sorted(n.rsplit("/", 1)[1] for n in names if "/licenses/" in n),
+                         ["AriaHidden.txt", "Clsx.txt", "FloatingUI.txt", "LICENSE", "Lucide.txt", "Manrope.txt", "Ohash.txt", "RekaUI.txt",
+                          "TailwindCSS.txt", "TailwindMerge.txt", "TanStackVirtual.txt", "Vue.txt", "VueUse.txt"])
+        self.assertNotIn("trimPrimeCss", (ROOT / "ui" / "vite.config.ts").read_text("utf-8"))
+
     def test_page_has_no_u1_leftovers(self):
         html = unpacked((UI / "app.html").read_text("utf-8"))
         self.assertNotRegex(html, r"U1 Control|u1control|Snapmaker|toolhead/t\d")

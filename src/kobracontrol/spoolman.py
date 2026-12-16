@@ -152,20 +152,61 @@ class Spoolman:
     def use_weight(self, spool_id, grams):
         return self.call("PUT", "/v1/spool/%d/use" % int(spool_id), body={"use_weight": round(float(grams), 2)})
 
-    def remember_tag(self, spool_id, field, tag):
+    def remember_tag(self, spool_id, field, tag, before_write=None):
         """Write a slot's tag into the spool's `field` extra. Spoolman refuses an extra field that is not registered,
         so a missing one is registered first as a Text field; the spool's other extras go along unchanged (older
         Spoolman releases replace the whole extra dict on a PATCH), each value JSON-encoded as Spoolman keeps them."""
-        fields = self.call("GET", "/v1/field/spool") or []
-        found = next((f for f in fields if isinstance(f, dict) and f.get("key") == field), None)
-        if found and found.get("field_type", "text") != "text":
-            raise SpoolmanError(tr("the Spoolman spool field %s is of type %s, not Text") % (field, found.get("field_type")),
-                                "field_type")
-        if not found:
-            self.call("POST", "/v1/field/spool/" + field, body={"name": TAG_FIELD_NAME, "field_type": "text"})
-        extra = (self.call("GET", "/v1/spool/%d" % int(spool_id)) or {}).get("extra")
-        extra = {k: v for k, v in extra.items() if isinstance(v, str)} if isinstance(extra, dict) else {}
-        return self.call("PATCH", "/v1/spool/%d" % int(spool_id), body={"extra": {**extra, field: json.dumps(tag)}})
+        def field_types(fields, written=False):
+            if not isinstance(fields, list) or any(not isinstance(f, dict) or not isinstance(f.get("key"), str)
+                                                   or not f["key"].strip() for f in fields):
+                raise SpoolmanError(tr(REASONS["answer"]), "answer", written)
+            return [f.get("field_type", "text") for f in fields if f["key"] == field]
+
+        types = field_types(self.call("GET", "/v1/field/spool"))
+        for kind in types:
+            if kind != "text":
+                raise SpoolmanError(tr("the Spoolman spool field %s is of type %s, not Text") % (field, kind),
+                                    "field_type")
+        if not types:
+            if before_write:
+                before_write(None)
+            registered = self.call("POST", "/v1/field/spool/" + field,
+                                   body={"name": TAG_FIELD_NAME, "field_type": "text"})
+            # The field key is in the URL, so an echo of the POST body can omit it.
+            if isinstance(registered, dict) and ("key" in registered or "field_type" in registered):
+                registered = [{"key": field, **registered}]
+            if registered not in (None, {}, []):
+                types = field_types(registered, written=True)
+                if not types or any(kind != "text" for kind in types):
+                    raise SpoolmanError(tr(REASONS["answer"]), "answer", True)
+
+        sid = int(spool_id)
+        path = "/v1/spool/%d" % sid
+
+        def valid_spool(spool):
+            if not isinstance(spool, dict):
+                return False
+            returned_id = spool.get("id", sid)
+            if isinstance(returned_id, bool) or not isinstance(returned_id, int) or returned_id != sid:
+                return False
+            extra = spool.get("extra")
+            return extra is None or (isinstance(extra, dict)
+                                     and all(isinstance(v, str) for k, v in extra.items() if k != field))
+
+        # An explicit null means no extras. A missing or partially readable map is unsafe to replace.
+        spool = self.call("GET", path)
+        if not valid_spool(spool) or "extra" not in spool:
+            raise SpoolmanError(tr(REASONS["answer"]), "answer")
+        if before_write:
+            before_write(spool)
+        extra = spool["extra"] or {}
+
+        # A successful PATCH need not echo the tag. If it does, it must identify the same tag.
+        updated = self.call("PATCH", path, body={"extra": {**extra, field: json.dumps(tag)}})
+        if (not valid_spool(updated) or (updated and "id" not in updated and "extra" not in updated)
+                or (field in (updated.get("extra") or {}) and tag_key(_extra_text(updated, field)) != tag_key(tag))):
+            raise SpoolmanError(tr(REASONS["answer"]), "answer", True)
+        return updated
 
 
 # ---------------------------------------------------------------------- colours and materials
@@ -211,6 +252,25 @@ def _extras(item):
 def linked_preset(spool):
     """The OrcaSlicer filament preset a Spoolman spool names: the spool's own field, else its filament's; "" for none."""
     return _extra_text(spool) or _extra_text(spool.get("filament"))
+
+
+def active_rows(spools):
+    return [s for s in spools if isinstance(s, dict) and not s.get("archived")
+            and type(s.get("id")) is int and s["id"] > 0]
+
+
+def active_by_id(spools, *, strict=False):
+    """Index raw or flattened rows. Hide conflicts on display, refuse automatic writes on an ambiguous list."""
+    rows = {}
+    for row in active_rows(spools):
+        sid = row["id"]
+        if sid in rows:
+            if strict:
+                raise SpoolmanError(tr(REASONS["answer"]), "answer")
+            rows[sid] = None
+        else:
+            rows[sid] = row
+    return {sid: row for sid, row in rows.items() if row is not None}
 
 
 def spool_view(spool):
@@ -333,16 +393,18 @@ def bindings_from_locations(spools, printer_name, others=()):
     """{slot: spool_id} from spool locations like "Anycubic Kobra X S2" (1-based in the UI). Archived spools
     never bind; this printer's own name beats the model name; between equals the one used last wins. others: the
     other saved printers' names, whose links never bind here."""
+    rows = active_rows(spools)
+    unique = active_by_id(rows)
     found = {}
-    for sp in spools:
-        if sp.get("archived"):
-            continue
+    for sp in rows:
         loc = _split(sp.get("location"))
         score = _name_score(loc[0], printer_name, others) if loc else 0
         if not score or not 1 <= loc[1] <= MAX_SLOTS:
             continue
-        found.setdefault(loc[1] - 1, []).append((score, str(sp.get("last_used") or ""), sp["id"]))
-    return {slot: max(items)[2] for slot, items in found.items()}
+        # Rank before filtering. An ambiguous winner or tie cannot promote a different spool.
+        sid = sp["id"]
+        found.setdefault(loc[1] - 1, []).append((score, str(sp.get("last_used") or ""), sid not in unique, sid))
+    return {slot: sid for slot, items in found.items() if (sid := max(items)[-1]) in unique}
 
 
 def slot_changed(old, new):

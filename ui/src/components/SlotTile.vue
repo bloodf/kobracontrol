@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, nextTick, onBeforeUnmount, reactive, ref, watch } from 'vue';
-import Button from 'primevue/button';
-import Select from 'primevue/select';
+import Button from '@orca-plugins/ui-foundation/src/ui/Button.vue';
+import Select from '@orca-plugins/ui-foundation/src/ui/Select.vue';
 import { OuiIcon, OuiLevel, OuiPresetMatch, OuiSlot, OuiSpoolPick, OuiStatus, type OuiSpoolPickLabels, type OuiState } from '@orca-plugins/ui-foundation/src/components';
 import { chevronDown, edit as editIcon } from '@orca-plugins/ui-foundation/src/icons';
 import { allowed } from '../core/host';
@@ -143,7 +143,7 @@ function closePick() {
 // A press outside the open picker closes it; its own dialog of one colour's spools is outside the card but belongs to it.
 function outside(e: Event) {
   const at = e.target as Element | null;
-  if (!at || panel.value?.contains(at) || trigger()?.contains(at) || at.closest?.('.p-dialog-mask')) return;
+  if (!at || panel.value?.contains(at) || trigger()?.contains(at) || at.closest?.('[data-oui-overlay="dialog"]')) return;
   picking.value = false;
 }
 function follow(on: boolean, place: () => void) {

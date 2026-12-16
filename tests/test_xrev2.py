@@ -1,6 +1,7 @@
 """Outside review, round 2 (kobracontrol): each finding as the test that shows it.
 Run: python3 -m unittest tests/test_xrev2.py -v"""
 
+import gc
 import json
 import os
 import subprocess
@@ -27,7 +28,7 @@ import usage  # noqa: E402
 
 
 def ledger_file(case):
-    folder = tempfile.mkdtemp()
+    folder = case.enterContext(tempfile.TemporaryDirectory())
     return os.path.join(folder, "ledger.json")
 
 
@@ -81,6 +82,26 @@ class LiveClaim(unittest.TestCase):
 
 
 class OwnerFiles(unittest.TestCase):
+    def test_close_is_idempotent_with_or_without_a_file(self):
+        ledger = usage.Ledger(usage.LedgerStore(ledger_file(self)))
+        owner = ledger.store.owner_path(ledger.owner)
+        self.assertTrue(filelock.alive(owner))
+        ledger.close()
+        ledger.close()
+        self.assertFalse(filelock.alive(owner))
+        usage.Ledger().close()
+        with mock.patch.object(filelock, "hold", return_value=None):
+            usage.Ledger(usage.LedgerStore(ledger_file(self))).close()
+
+    def test_a_discarded_ledger_closes_the_lock_even_in_a_cycle(self):
+        ledger = usage.Ledger(usage.LedgerStore(ledger_file(self)))
+        ledger.loop = ledger
+        handle = ledger._owner_lock
+        self.assertFalse(handle.closed)
+        del ledger
+        gc.collect()
+        self.assertTrue(handle.closed)
+
     def test_files_of_closed_windows_are_removed(self):
         path = ledger_file(self)
         a = usage.Ledger(usage.LedgerStore(path, log=lambda m: None))
@@ -133,14 +154,14 @@ class UploadOnlyHost(unittest.TestCase):
                 pass
 
             def ready(self, host):
-                return host
+                return SimpleNamespace(host=host, start_lock=threading.Lock())
 
             def _data(self, conn):
                 return {"state": "printing", "filename": "other.gcode", "can": {"print": False}}
 
-            def _send(self, host, path, name, plate, keep=False, **_):
-                self.sent.append(host)
-                return name, 10
+            def _send(self, conn, path, name, plate, keep=False, **_):
+                self.sent.append((conn.host, keep, conn.start_lock.locked()))
+                return name, 10, None
         folder = tempfile.mkdtemp()
         svc = Svc()
         with mock.patch.object(plugin, "_storage", return_value=folder), mock.patch.object(plugin, "service", return_value=svc), \
@@ -151,7 +172,7 @@ class UploadOnlyHost(unittest.TestCase):
             with open(code, "w") as f:
                 f.write("G90\n" + printsetup.setup_line({"id": key}))
             plugin._bridge_upload(code, "part.gcode", 1, True)
-        self.assertEqual(svc.sent, ["192.0.2.10"])
+        self.assertEqual(svc.sent, [("192.0.2.10", True, True)])
 
 
 class SettingsBeforePermissions(unittest.TestCase):

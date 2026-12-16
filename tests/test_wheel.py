@@ -22,8 +22,11 @@ PROJECT = tomllib.loads((ROOT / "pyproject.toml").read_text("utf-8"))["project"]
 DIST_INFO = "kobracontrol-%s.dist-info/" % PROJECT["version"]
 EXPECTED = {"kobracontrol/%s.py" % n for n in ("__init__", "_assets") + build.MODULES} | {
     "kobracontrol/anycubic_slicer.pem", "kobracontrol/anycubic_slicer_key.pem", "kobracontrol/app.html", "kobracontrol/agora-rtc.min.js"} | {
-    DIST_INFO + n for n in ("METADATA", "WHEEL", "RECORD", "top_level.txt", "licenses/LICENSE", "licenses/Lucide.txt",
-                            "licenses/Manrope.txt", "licenses/PrimeUIX.txt", "licenses/PrimeVue.txt", "licenses/Vue.txt")}
+    DIST_INFO + n for n in ("METADATA", "WHEEL", "RECORD", "top_level.txt", "licenses/LICENSE", "licenses/AriaHidden.txt",
+                            "licenses/Clsx.txt", "licenses/FloatingUI.txt", "licenses/Lucide.txt", "licenses/Manrope.txt",
+                            "licenses/Ohash.txt", "licenses/RekaUI.txt", "licenses/TailwindCSS.txt", "licenses/TailwindMerge.txt",
+                            "licenses/TanStackVirtual.txt", "licenses/Vue.txt",
+                            "licenses/VueUse.txt")}   # the twelve notices of ui-foundation 6 (Tailwind CSS 4, Reka UI and what it bundles), no PrimeVue or PrimeUIX
 # (?<![.\w]): a JS method call such as RegExp .exec( in the embedded page is not Python exec().
 FORBIDDEN = re.compile(r"(?<![.\w])exec\(|(?<![.\w])eval\(|__import__|importlib")
 DYNAMIC_BUILTINS = {"exec", "eval", "compile", "__import__"}

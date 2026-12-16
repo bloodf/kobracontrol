@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, reactive, ref, watch } from 'vue';
-import Button from 'primevue/button';
-import Checkbox from 'primevue/checkbox';
+import Button from '@orca-plugins/ui-foundation/src/ui/Button.vue';
+import Checkbox from '@orca-plugins/ui-foundation/src/ui/Checkbox.vue';
 import { OuiEmpty, OuiHint, OuiIcon, OuiJob, OuiPanel, OuiReadout, OuiStatus, type OuiState } from '@orca-plugins/ui-foundation/src/components';
 import { layers, pause as pauseIcon, play, stop as stopIcon, x } from '@orca-plugins/ui-foundation/src/icons';
 import PrinterFigure from './PrinterFigure.vue';
@@ -65,37 +65,43 @@ const show = computed(() => ({ pause: !paused.value && (printing.value || !!st.v
   stop: printing.value || !!st.value?.can.stop, skip: printing.value }));
 const describedBy = computed(() => whyId(!!st.value?.preparing));
 const describedText = computed(() => whyText() ?? (st.value?.preparing && !st.value.can.pause ? t('reason.preparing') : undefined));
+const jobKey = computed(() => JSON.stringify([s.epoch, s.info?.generation, printing.value, st.value?.job_id,
+  st.value?.task_id, st.value?.filename]));
 // Over Anycubic Cloud, Pause and Resume ask first too: the order goes through Anycubic's servers.
-const CONFIRM = { pause: ['confirm.pause.title', 'confirm.pause.text', 'confirm.pause.yes', 'confirm.pause.no'],
-  resume: ['confirm.resume.title', 'confirm.resume.text', 'confirm.resume.yes', 'confirm.resume.no'] } as const;
-const cloudOk = (kind: 'pause' | 'resume') => { const [title, text, yes, no] = CONFIRM[kind];
-  return st.value?.transport !== 'cloud' || ask({ title: t(title), text: t(text, { printer: printerName.value }), yes: t(yes), no: t(no) }); };
-async function pause() {
-  if (!await cloudOk('pause')) return;
-  await run({ key: 'pause', label: t('act.pause'), cmd: 'pause', okText: t('ok.pause'), sentText: t('sent.pause'), timeoutMs: 15000 });
+const CONTROL = {
+  pause: ['confirm.pause.title', 'confirm.pause.text', 'confirm.pause.yes', 'confirm.pause.no', 'ok.pause', 'sent.pause'],
+  resume: ['confirm.resume.title', 'confirm.resume.text', 'confirm.resume.yes', 'confirm.resume.no', 'ok.resume', 'sent.resume'],
+  stop: ['confirm.stop.title', 'confirm.stop.text', 'confirm.stop.yes', 'confirm.stop.no', 'ok.stop', 'sent.stop'],
+} as const;
+async function control(kind: Kind) {
+  const key = jobKey.value;
+  const current = () => jobKey.value === key && !off(kind);
+  const [title, text, yes, no, ok, sent] = CONTROL[kind];
+  if (kind === 'stop' || st.value?.transport === 'cloud') {
+    if (!await ask({ title: t(title), text: t(text, { printer: printerName.value }),
+      yes: t(yes), no: t(no), danger: kind === 'stop' }, current)) return;
+  }
+  if (!current()) return;
+  await run({ key: kind, label: t(`act.${kind}`), cmd: kind, args: { job_id: st.value?.job_id },
+    okText: t(ok), sentText: t(sent), timeoutMs: 15000 });
 }
-async function resume() {
-  if (!await cloudOk('resume')) return;
-  await run({ key: 'resume', label: t('act.resume'), cmd: 'resume', okText: t('ok.resume'), sentText: t('sent.resume'), timeoutMs: 15000 });
-}
-async function stop() {
-  if (!await ask({ title: t('confirm.stop.title'), text: t('confirm.stop.text', { printer: printerName.value }),
-    yes: t('confirm.stop.yes'), no: t('confirm.stop.no'), danger: true })) return;
-  await run({ key: 'stop', label: t('act.stop'), cmd: 'stop', okText: t('ok.stop'), sentText: t('sent.stop'), timeoutMs: 15000 });
-}
+const pause = () => control('pause');
+const resume = () => control('resume');
+const stop = () => control('stop');
 
 // ---------------------------------------------------------------- object skip: the plugin's `objects` command answers for the running print when opened
 const open = ref(false);
 const sk = reactive({ state: 'idle' as 'idle' | 'loading' | 'ok' | 'error', objects: [] as string[], error: '', plate: null as PlatePreview | null });
 // skip/start is Anycubic's LAN MQTT (service.can_flags): over Anycubic Cloud or through Rinkhals the section says why.
-const skipOff = computed(() => (st.value?.can.skip !== false ? '' : st.value?.transport === 'rinkhals' ? t('skip.notRinkhals') : t('skip.notCloud')));
+const skipOff = computed(() => (st.value?.can.skip !== false ? '' : st.value?.transport === 'rinkhals' ? t('skip.notRinkhals')
+  : st.value?.transport === 'cloud' ? t('skip.notCloud') : t('skip.unsupported')));
 const chosen = ref<string[]>([]);
 let seq = 0;
 async function loadObjects() {
   const mine = ++seq;
   sk.state = 'loading';
   try {
-    const r = await bridge.command('objects', {}, s.info?.generation);
+    const r = await bridge.command('objects', { job_id: st.value?.job_id }, s.info?.generation);
     if (mine !== seq) return;
     sk.objects = skippable(r?.objects, r?.skipped);
     sk.plate = platePreview(r?.objects, r?.skipped, r?.shapes, r?.bed);
@@ -115,13 +121,18 @@ function pick(o: PlateItem) {
 const objState = (o: PlateItem) => (o.skipped ? 'skipped' : chosen.value.includes(o.name) ? 'chosen' : undefined);
 const objLabel = (o: PlateItem) => `${o.n}. ${o.name}` + (o.skipped ? ` (${t('skip.skipped')})` : '');
 // A finished print or another printer closes the section: its list is no longer true.
-watch(() => [printing.value, s.epoch], () => { open.value = false; seq++; sk.state = 'idle'; chosen.value = []; });
+watch(jobKey, () => {
+  open.value = false; seq++; sk.state = 'idle'; sk.objects = []; sk.plate = null; sk.error = ''; chosen.value = [];
+}, { flush: 'sync' });
 async function skip() {
+  const key = jobKey.value;
+  const current = () => jobKey.value === key && open.value && !skipOff.value && !controlsOff.value;
   const names = chosen.value.filter(n => sk.objects.includes(n));
   if (!names.length) return;
   if (!await ask({ title: t('confirm.skip.title'), text: t('confirm.skip.text', { printer: printerName.value, names: fmt.list(names) }),
-    yes: t('confirm.skip.yes'), no: t('common.cancel'), danger: true })) return;
-  const r = await run({ key: 'skip', label: t('act.skip'), cmd: 'skip_objects', args: { names }, okText: t('ok.skip') });
+    yes: t('confirm.skip.yes'), no: t('common.cancel'), danger: true }, current) || !current()) return;
+  const r = await run({ key: 'skip', label: t('act.skip'), cmd: 'skip_objects', args: { names, job_id: st.value?.job_id }, okText: t('ok.skip') });
+  if (!current()) return;
   if (r.ok) chosen.value = [];
   // a skip without an answer may have been applied: the list says what the printer has now
   if (r.ok || r.reason === 'timeout') void loadObjects();

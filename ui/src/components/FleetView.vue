@@ -6,7 +6,7 @@
 // needs a look first, smaller cards from five printers on, and Pause, Resume and Stop on each card with the Dashboard's
 // questions (Stop always, Pause and Resume over the cloud). Nothing here moves or heats.
 import { computed, onBeforeUnmount, ref, watch } from 'vue';
-import Button from 'primevue/button';
+import Button from '@orca-plugins/ui-foundation/src/ui/Button.vue';
 import { OuiEmpty, OuiFleet, OuiIcon, OuiPageHeader, OuiPanel, type OuiFleetPrinter, type OuiState } from '@orca-plugins/ui-foundation/src/components';
 import { camera, pause as pauseIcon, play, stop as stopIcon } from '@orca-plugins/ui-foundation/src/icons';
 import * as bridge from '../core/bridge';
@@ -19,7 +19,7 @@ import { fmt, t, tMaybe } from '../core/i18n';
 
 interface Heater { temp?: number | null; target?: number | null }
 interface Card { id: string; name: string; host: string; active: boolean; cloud: boolean; online: boolean; error: string; state: string;
-  filename: string; progress: number | null; left: number | null; nozzle: Heater | null; bed: Heater | null;
+  filename: string; job_id: string; progress: number | null; left: number | null; nozzle: Heater | null; bed: Heater | null;
   /** Left out when the page has that revision already (it sent it in `have`). */ image?: string | null; image_rev: number }
 
 const EVERY_MS = 5000;
@@ -87,16 +87,23 @@ const labels = computed(() => ({ open: t('fleet.open'), inUse: t('fleet.inUse'),
 // unanswered one is said, never retried); the plugin refuses a printer that is not saved and checks the state itself.
 type Act = 'pause' | 'resume' | 'stop';
 // bridge.request as is: the Tracker owns the wait and says a late answer (ask20 inside it turned its own timeout into a late error)
-const actions = new Tracker((action, args) => bridge.request({ type: 'fleet', printer: args.id, action }, 0), (key, params) => t(key, params), toast);
+const actions = new Tracker((action, args) => bridge.request({ type: 'fleet', printer: args.id, action, job_id: args.job_id, host: args.host }, 0), (key, params) => t(key, params), toast);
 /** The printer's own state ("printing", "paused"): the card's chip is coarser. */
 const raw = (p: OuiFleetPrinter) => { const c = byId.value.get(p.id); return c?.online ? c.state : 'offline'; };
 const busy = (p: OuiFleetPrinter, a: Act) => actions.isBusy(a + ' ' + p.id);
 const QUESTION = { pause: 'confirm.pause', resume: 'confirm.resume', stop: 'confirm.stop' } as const;
 async function act(p: OuiFleetPrinter, action: Act): Promise<void> {
   const q = QUESTION[action];
-  if ((action === 'stop' || byId.value.get(p.id)?.cloud) && !await ask({ title: t(`${q}.title`), text: t(`${q}.text`, { printer: p.name }),
-    yes: t(`${q}.yes`), no: t(`${q}.no`), danger: action === 'stop' })) return;
-  const done = await actions.run({ key: action + ' ' + p.id, label: t('fleet.on', { name: p.name, text: t(`act.${action}`) }), cmd: action, args: { id: p.id },
+  const card = byId.value.get(p.id);
+  if (!card?.online) return;
+  const current = () => {
+    const now = byId.value.get(p.id);
+    return !!now?.online && now.host === card.host && now.job_id === card.job_id && now.state === card.state;
+  };
+  if ((action === 'stop' || card.cloud) && !await ask({ title: t(`${q}.title`), text: t(`${q}.text`, { printer: p.name }),
+    yes: t(`${q}.yes`), no: t(`${q}.no`), danger: action === 'stop' }, current)) return;
+  if (!current()) return;
+  const done = await actions.run({ key: action + ' ' + p.id, label: t('fleet.on', { name: p.name, text: t(`act.${action}`) }), cmd: action, args: { id: p.id, job_id: card.job_id, host: card.host },
     okText: t('fleet.on', { name: p.name, text: t(`ok.${action}`) }), timeoutMs: 15000 });
   if (done.ok) void load();
 }

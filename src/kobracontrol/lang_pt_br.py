@@ -1,6 +1,16 @@
 """The plugin's own texts in Brazilian Portuguese, keyed by the English text (i18n.tr). Placeholders keep their order."""
 
 TEXT = {
+    'The cloud file list is incomplete. Refresh the list before continuing.': 'A lista de arquivos na nuvem está incompleta. Atualize a lista antes de continuar.',
+    'The current print uses %s. Remove it from the selection before deleting.': 'A impressão atual usa %s. Remova esse arquivo da seleção antes de excluir.',
+    'This ffmpeg build cannot read FLV input.': 'Esta versão do ffmpeg não consegue ler FLV.',
+    'ffmpeg could not read the camera stream.': 'O ffmpeg não conseguiu ler a transmissão da câmera.',
+    'The saved printer changed. Review the latest settings. Discard restores the saved values.': 'A impressora salva mudou. Confira as configurações atuais. Descartar restaura os valores salvos.',
+    'The spool link changed. Check the printer, slot and Spoolman server and try again.': 'O vínculo da bobina mudou. Confira a impressora, o slot e o servidor Spoolman e tente de novo.',
+    'The file changed. Select it again and check the details.': 'O arquivo mudou. Selecione-o novamente e confira os detalhes.',
+    'the print changed. Nothing was sent. Check the current print and try again.': 'a impressão mudou. Nada foi enviado. Confira a impressão atual e tente de novo.',
+    'Skipping objects requires a supported printer in LAN mode.': 'Para pular objetos, use uma impressora compatível no modo LAN.',
+    'skipping objects': 'pular objetos',
     # printer states, named inside sentences
     'idle': 'pronta',
     'printing': 'imprimindo',
@@ -436,8 +446,18 @@ TEXT = {
     'Anycubic did not take this sign-in (%s): it lasts 5 minutes and works once; sign in at Anycubic again': 'A Anycubic não aceitou este login (%s): ele vale por 5 minutos e funciona uma vez; faça login na Anycubic de novo',
     'Anycubic accepted the sign-in but returned no account token': 'A Anycubic aceitou o login, mas não devolveu nenhum token da conta',
     'Your Anycubic sign-in has ended. Sign in again under Settings > Anycubic Cloud.': 'Seu login da Anycubic expirou. Faça login de novo em Configurações > Anycubic Cloud.',
-    "Anycubic's sign-in page is open in your browser (if not, open %s ). Sign in there. The browser then shows a page that can't open (its address starts with https://login/?code=): copy that whole address, paste it here and press Next.": 'A página de login da Anycubic está aberta no seu navegador (se não estiver, abra %s ). Faça login lá. Depois o navegador mostra uma página que não abre (o endereço começa com https://login/?code=): copie esse endereço inteiro, cole aqui e clique em Avançar.',
-    "Anycubic Cloud only: press Next to get the address of Anycubic's sign-in page. Sign in there in your browser, then paste the address the browser ends on here. Over the local network, press Next.": 'Só para Anycubic Cloud: clique em Avançar para receber o endereço da página de login da Anycubic. Faça login lá no navegador e depois cole aqui o endereço em que o navegador parou. Na rede local, clique em Avançar.',
+    "You can also open %s": "Você também pode abrir %s",
+    "The browser didn't open. Copy this address into your browser to sign in. %s": "O navegador não abriu. Copie este endereço no navegador para entrar. %s",
+    "After signing in, copy the full https://login/?code= address only if the page cannot load. Paste it here and press Next. If the page loads, do not paste the address. Sign in again.": "Depois de entrar, só copie o endereço completo https://login/?code= se a página não carregar. Cole aqui e clique em Avançar. Se a página carregar, não cole o endereço. Entre de novo.",
+    "Check that you signed in to the right Anycubic account, registered the printer there and turned off LAN mode. Then search again.": "Confira se entrou na conta Anycubic certa, cadastrou a impressora nessa conta e desligou o modo LAN. Depois, busque de novo.",
+    "The Anycubic account or printer list changed. Refresh the list and choose again.": "A conta Anycubic ou a lista de impressoras mudou. Atualize a lista e escolha de novo.",
+    "LAN mode: press Next. Anycubic Cloud: open the sign-in page with the button below, or copy its link.": 'Modo LAN: clique em Avançar. Anycubic Cloud: abra a página de login com o botão abaixo ou copie o link dela.',
+    'Open Anycubic sign-in': 'Abrir login da Anycubic',
+    'Copy link': 'Copiar link',
+    'Link copied': 'Link copiado',
+    'The link is selected. Copy it with Ctrl+C (Windows) or Cmd+C (Mac).': 'O link está selecionado. Copie com Ctrl+C (Windows) ou Cmd+C (Mac).',
+    "Anycubic's sign-in page is not available now.": 'A página de login da Anycubic não está disponível agora.',
+    "Anycubic's sign-in page opened in your browser.": 'A página de login da Anycubic abriu no navegador.',
     'Address after signing in': 'Endereço depois do login',
     'The whole address or just its code works, and so does a token (starts with eyJ).': 'Serve o endereço inteiro ou só o código dele, e também um token (começa com eyJ).',
     # Try again on a failed Spoolman booking (usage.cmd_usage_retry)

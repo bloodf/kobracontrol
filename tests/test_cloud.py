@@ -22,7 +22,6 @@ sys.path[:0] = [os.path.join(ROOT, "src", "kobracontrol"), os.path.join(ROOT, "t
 
 import cloud  # noqa: E402
 import kobra  # noqa: E402
-import jobs  # noqa: E402
 import service  # noqa: E402
 import settings  # noqa: E402
 from fake_kobra import FakeKobra  # noqa: E402
@@ -198,6 +197,151 @@ class AccountTests(unittest.TestCase):
         self.assertEqual(len(self.account.printers()), 1)
         self.assertEqual(self.api.paths().count("/v3/public/loginWithAccessToken"), logins + 1)
         self.assertFalse(self.account.expired)
+
+    def test_rest_renewal_reports_network_failure_and_recovers_without_another_sign_in(self):
+        def refused(_):
+            return {"code": cloud.INVALID_TOKEN, "msg": "rotated"}
+        route = "/work/printer/getPrinters"
+        for code in ("unreachable", "denied"):
+            with self.subTest(code=code):
+                self.api.answers[route] = refused
+                def down(_):
+                    raise cloud.CloudError("temporarily unavailable", code=code)
+                self.api.answers["/v3/public/loginWithAccessToken"] = down
+                with self.assertRaises(cloud.CloudError) as err:
+                    self.account.printers()
+                self.assertEqual(err.exception.code, code)
+                self.assertNotIn("ended", str(err.exception))
+                self.assertFalse(self.account.expired)
+                self.assertEqual(self.account._renewals, ())
+                self.assertEqual(self.account.store.load()["token"], WORKBENCH)
+
+        def back(_):
+            self.api.answers[route] = {"code": 1, "data": self.api.printers}
+            return {"code": 1, "data": {"token": "restored"}}
+        self.api.answers["/v3/public/loginWithAccessToken"] = back
+        self.assertEqual(self.account.printers(), self.api.printers)
+        self.assertEqual(self.api.calls[-1]["headers"]["XX-Token"], "restored")
+        self.assertFalse(self.account.expired)
+
+    def test_renewal_gateway_errors_and_rate_limits_are_not_rejected_credentials(self):
+        self.api.answers["/work/printer/getPrinters"] = {"code": cloud.INVALID_TOKEN}
+        for status, raw in ((502, b"bad gateway"), (429, b'{"code":0}'), (503, b'{"code":10001}')):
+            with self.subTest(status=status):
+                def fail(method, host, path, *args):
+                    if path.endswith("/loginWithAccessToken"):
+                        return status, raw
+                    return self.api(method, host, path, *args)
+                self.account.http = fail
+                with self.assertRaises(cloud.CloudError) as err:
+                    self.account.printers()
+                self.assertIn(str(status), str(err.exception))
+                self.assertFalse(self.account.expired)
+                self.assertEqual(self.account._renewals, ())
+
+    def test_the_refused_retry_ends_the_session_without_a_third_attempt(self):
+        route = "/work/printer/getPrinters"
+        self.api.answers[route] = {"code": cloud.INVALID_TOKEN, "msg": WORKBENCH}
+        with self.assertRaises(cloud.CloudError) as err:
+            self.account.printers()
+        self.assertTrue(self.account.expired)
+        self.assertEqual(err.exception.code, cloud.INVALID_TOKEN)
+        self.assertIn("ended this session", str(err.exception))
+        self.assertNotIn(WORKBENCH, str(err.exception))
+        self.assertEqual(self.api.paths().count(route), 2)
+        self.assertEqual(self.api.paths().count("/v3/public/loginWithAccessToken"), 2)
+
+    def test_another_window_signs_out_before_the_next_request_or_mqtt_login(self):
+        other = cloud.Account(self.account.store.path, http=self.api)
+        self.assertTrue(other.signed_in)
+        self.account.sign_out()
+        before = self.api.paths()
+        for op in (other.printers, other.mqtt_login):
+            with self.assertRaises(cloud.CloudError) as err:
+                op()
+            self.assertEqual(err.exception.code, "signed_out")
+        self.assertFalse(other.signed_in)
+        self.assertEqual(other.email, "")
+        self.assertEqual(self.api.paths(), before)
+
+    def test_a_second_window_never_restores_a_sign_out_during_renewal(self):
+        other = cloud.Account(self.account.store.path, http=self.api)
+        def renewed(_):
+            other.sign_out()
+            return {"code": 1, "data": {"token": "late"}}
+        self.api.answers["/work/printer/getPrinters"] = {"code": cloud.INVALID_TOKEN}
+        self.api.answers["/v3/public/loginWithAccessToken"] = renewed
+        with self.assertRaises(cloud.CloudError) as err:
+            self.account.printers()
+        self.assertEqual(err.exception.code, "signed_out")
+        self.assertFalse(self.account.signed_in)
+        self.assertFalse(self.account.expired)
+        self.assertFalse(os.path.exists(self.account.store.path))
+
+    def test_a_rotation_in_a_second_window_does_not_rotate_its_token_again(self):
+        other = cloud.Account(self.account.store.path, http=self.api)
+        def rotated(_):
+            self.api.answers["/work/printer/getPrinters"] = {"code": 1, "data": self.api.printers}
+            other.renew()
+            return {"code": cloud.INVALID_TOKEN}
+        self.api.answers["/work/printer/getPrinters"] = rotated
+        self.api.answers["/v3/public/loginWithAccessToken"] = {"code": 1, "data": {"token": "rotated"}}
+        self.assertEqual(self.account.printers(), self.api.printers)
+        self.assertEqual(self.api.paths().count("/v3/public/loginWithAccessToken"), 2)
+        self.assertEqual(self.api.calls[-1]["headers"]["XX-Token"], "rotated")
+
+    def test_no_order_replay_under_a_different_account(self):
+        other = cloud.Account(self.account.store.path, http=self.api)
+        def switched(_):
+            other.sign_in(jwt({"email": "new@example.com", "exp": 4102444800}))
+            return {"code": cloud.INVALID_TOKEN}
+        self.api.answers["/v3/public/loginWithAccessToken"] = {"code": 1, "data": {"token": "other"}}
+        self.api.send_order = switched
+        with self.assertRaises(cloud.CloudError):
+            self.account.start_print(PRINTER["id"], 124)
+        self.assertEqual(self.api.paths().count("/work/operation/sendOrder"), 1)
+        self.assertEqual(self.account.email, "new@example.com")
+        self.assertFalse(self.account.expired)
+
+    def test_a_stale_sign_out_cannot_clear_another_windows_new_account(self):
+        peer = cloud.Account(self.account.store.path, http=self.api)
+        self.api.answers["/v3/public/loginWithAccessToken"] = {"code": 1, "data": {"token": "other"}}
+        peer.sign_in(jwt({"email": "new@example.com", "exp": 4102444800}))
+        with self.assertRaises(cloud.CloudError):
+            self.account.sign_out()
+        self.assertTrue(peer.signed_in)
+        self.assertEqual(self.account.email, "new@example.com")
+
+    def test_an_upload_cannot_be_claimed_on_another_account(self):
+        peer = cloud.Account(self.account.store.path, http=self.api)
+        def switch_during_put(method, *args):
+            if method == "PUT":
+                peer.sign_in(jwt({"email": "other@example.com", "exp": 4102444800}))
+            return self.api(method, *args)
+        self.account.http = switch_during_put
+        with self.assertRaises(cloud.CloudError) as err:
+            self.account.upload("a.gcode", io.BytesIO(b"G28\n"), 4)
+        self.assertEqual(err.exception.code, "signed_out")
+        self.assertNotIn("/v2/profile/newUploadFile", self.api.paths())
+        self.assertNotIn("/v2/cloud_storage/unlockStorageSpace", self.api.paths())
+
+    def test_a_print_retry_checks_for_a_new_job_before_sending_again(self):
+        def refused(body):
+            self.api.printers[0]["is_printing"] = cloud.BUSY
+            return {"code": 0, "msg": "No file found"}
+        self.api.send_order = refused
+        with self.assertRaises(cloud.CloudError):
+            self.account.start_print(52074, 5)
+        self.assertEqual(self.api.paths().count("/work/operation/sendOrder"), 1)
+
+    def test_a_storage_failure_does_not_claim_a_sign_in_or_sign_out(self):
+        fresh = cloud.Account(os.path.join(self.dir, "new.json"), http=self.api)
+        with mock.patch.object(fresh.store, "save", side_effect=PermissionError("read only")), self.assertRaises(OSError):
+            fresh.sign_in(ACCESS)
+        self.assertFalse(fresh.signed_in)
+        with mock.patch.object(self.account.store, "clear", side_effect=PermissionError("read only")), self.assertRaises(OSError):
+            self.account.sign_out()
+        self.assertTrue(self.account.signed_in)
 
     def test_a_session_that_cannot_be_renewed_says_so(self):
         self.api.answers["/work/printer/getPrinters"] = {"code": 10001, "msg": "Login information has expired."}
@@ -418,6 +562,16 @@ class AccountTests(unittest.TestCase):
             self.account.start_print(52074, 5)
         self.assertIn("not on this Anycubic account", str(e.exception))
 
+    def test_confirmed_stop_is_never_redirected_to_a_new_cloud_project(self):
+        orders = []
+        self.api.send_order = lambda b: orders.append(b) or {"code": 1}
+        self.api.projects = [{"id": 8, "printer_id": 52074, "print_status": 1, "pause": 0}]
+        with self.assertRaisesRegex(cloud.CloudError, "print changed"):
+            self.account.control(52074, "stop", "7")
+        self.assertEqual(orders, [])
+        self.account.control(52074, "stop", "8")
+        self.assertEqual(orders[0]["project_id"], 8)
+
     def test_controls_reread_the_job(self):
         orders = []
         self.api.send_order = lambda b: orders.append(b) or {"code": 1}
@@ -449,6 +603,18 @@ class AccountTests(unittest.TestCase):
             {"order_id": 6, "printer_id": 52074, "project_id": 8, "data": settings, "ams_info": None, "settings": None},
             {"order_id": 1233, "printer_id": 52074, "project_id": 8, "data": {"type": 3}, "ams_info": None, "settings": None},
             {"order_id": 1233, "printer_id": 52074, "project_id": 0, "data": {"type": 3}, "ams_info": None, "settings": None}])
+
+    def test_file_origin_is_kept_only_for_the_job_that_reported_it(self):
+        state = kobra.State()
+        state.connected = True
+        job = {"id": 8, "print_status": 1, "gcode_name": "a.gcode"}
+        for filetype, expected in ((2, "usb"), (1, "printer"), (0, "cloud")):
+            state.apply("info/report", cloud.info_report(PRINTER, {**job, "filetype": filetype}))
+            self.assertEqual(state.view()["job_place"], expected)
+            state.apply("info/report", cloud.info_report(PRINTER, {**job, "pause": 1}))
+            self.assertEqual(state.view()["job_place"], expected)
+        state.apply("info/report", cloud.info_report(PRINTER, {**job, "id": 9}))
+        self.assertEqual(state.view()["job_place"], "")
 
     def test_info_report(self):
         report = cloud.info_report(PRINTER, {"id": 8, "progress": 40, "remain_time": 30, "pause": 1, "gcode_name": "a.gcode"})
@@ -649,7 +815,7 @@ class CloudConnectionTests(unittest.TestCase):
 
     def run_cmd(self, cmd, **args):
         rid = "r%s%f" % (cmd, time.monotonic())
-        self.svc.submit(rid, cmd, args)
+        self.svc.submit(rid, cmd, args, self.svc.generation)
         return wait(lambda: next((m for m in self.published if m.get("type") == "reply" and m.get("id") == rid), None))
 
     def test_status_and_capabilities(self):
@@ -882,9 +1048,13 @@ class CloudConnectionTests(unittest.TestCase):
         self.assertEqual((self.orders[-1]["order_id"], ams["use_ams"], len(ams["ams_box_mapping"])), (1, True, 1))
         self.assertEqual(ams["ams_box_mapping"][0]["ams_index"], 1)
         self.api.answers["/work/index/files"] = {"code": 1, "data": [{"id": 11, "old_filename": "cover.gcode", "size": 9, "time": 5}]}
-        self.assertEqual(self.run_cmd("file_print", name="cover.gcode")["result"], {"started": "cover.gcode"})
+        self.assertEqual(self.print_listed("cover.gcode")["result"], {"started": "cover.gcode"})
         self.assertEqual(self.orders[-1]["data"]["file_id"], 11)
         self.assertTrue(self.orders[-1]["ams_info"]["use_ams"] and self.orders[-1]["ams_info"]["ams_box_mapping"])
+
+    def print_listed(self, name):
+        row = next(f for f in self.run_cmd("files")["result"]["files"] if f["name"] == name)
+        return self.run_cmd("file_print", name=name, revision=[row["size"], row["timestamp"], row["cloud_ref"]])
 
     def upload_plate(self):
         self.orders = []
@@ -892,29 +1062,35 @@ class CloudConnectionTests(unittest.TestCase):
         path = os.path.join(self.dir, "plate.gcode")
         with open(path, "wb") as f:
             f.write(b"G28\n")
-        self.conn.printer.upload("plate.gcode", path, "cloud", size=4)
+        self.svc.bridge_upload(path, "plate.gcode", 1, True, {})
+        return self.svc.bridge_pending_for("cloud:52074")["id"]
 
     def test_a_listing_never_swaps_an_older_namesake_in_for_the_upload(self):
         """Review r1 (Gemini, GPT): listing the cloud storage between an upload and its print replaced the upload's id
         with an older file of the same name, which was printed instead."""
-        self.upload_plate()
+        pending = self.upload_plate()
         self.api.answers["/work/index/files"] = {"code": 1, "data": [{"id": 11, "old_filename": "plate.gcode", "size": 4, "time": 5}]}
         self.assertEqual([f["name"] for f in self.run_cmd("files")["result"]["files"]], ["plate.gcode"])
-        self.svc.bridge_pending = {"cloud:52074": {"id": "p1", "name": "plate.gcode", "size": 4, "host": "cloud:52074",
-                                                   "task": {k: False for k in jobs.PRINT_OPTIONS}, "at": time.time()}}
-        self.assertEqual(self.run_cmd("bridge_start", id="p1")["result"], {"started": "plate.gcode"})
+        self.assertEqual(self.run_cmd("bridge_start", id=pending)["result"], {"started": "plate.gcode"})
         self.assertEqual(self.orders[-1]["data"]["file_id"], 101639520)
         self.assertFalse(self.conn.printer.uploaded("plate.gcode"))   # printed: the listing's file from now on
-        self.run_cmd("file_print", name="plate.gcode")
+        self.print_listed("plate.gcode")
         self.assertEqual(self.orders[-1]["data"]["file_id"], 11)
+
+    def test_a_missing_temporary_upload_never_prints_a_same_size_cloud_namesake(self):
+        pending = self.upload_plate()
+        self.conn.cloud_uploads.clear()   # the original session or upload expired
+        self.api.answers["/work/index/files"] = {"code": 1, "data": [{"id": 11, "old_filename": "plate.gcode",
+                                                                     "size": 4, "time": 5}]}
+        self.assertIn("error", self.run_cmd("bridge_start", id=pending))
+        self.assertEqual(self.orders, [])
+        self.assertIsNone(self.svc.bridge_pending_for("cloud:52074"))
 
     def test_the_bridge_starts_a_temporary_upload_the_list_does_not_show(self):
         """Review r1 (Gemini): Upload and Print over the cloud checked the pending file against the storage list, which
         leaves out temporary uploads, so Start always refused."""
-        self.upload_plate()
-        self.svc.bridge_pending = {"cloud:52074": {"id": "p1", "name": "plate.gcode", "size": 4, "host": "cloud:52074",
-                                                   "task": {k: False for k in jobs.PRINT_OPTIONS}, "at": time.time()}}
-        self.assertEqual(self.run_cmd("bridge_start", id="p1")["result"], {"started": "plate.gcode"})
+        pending = self.upload_plate()
+        self.assertEqual(self.run_cmd("bridge_start", id=pending)["result"], {"started": "plate.gcode"})
         self.assertEqual(self.orders[-1]["data"]["file_id"], 101639520)
         self.assertNotIn("/work/index/files", [c["path"] for c in self.api.calls])
         self.assertEqual(self.svc.bridge_pending, {})
@@ -926,18 +1102,15 @@ class CloudConnectionTests(unittest.TestCase):
         later = time.monotonic() + cloud.UPLOAD_TTL + 1
         with mock.patch.object(cloud.time, "monotonic", lambda: later):
             self.assertFalse(self.conn.printer.uploaded("plate.gcode"))
-        self.run_cmd("file_print", name="plate.gcode")
+        self.print_listed("plate.gcode")
         self.assertEqual(self.orders[-1]["data"]["file_id"], 11)
 
     def test_files_print_never_starts_a_cancelled_upload(self):
         """Review r3 (GPT): a temporary upload whose pending print was cancelled overrode the namesake picked in Files."""
-        self.upload_plate()
-        self.svc.bridge_pending = {"cloud:52074": {"id": "p1", "name": "plate.gcode", "size": 4, "host": "cloud:52074",
-                                                   "task": {k: False for k in jobs.PRINT_OPTIONS}, "at": time.time()}}
-        self.run_cmd("bridge_cancel", id="p1")
+        pending = self.upload_plate()
+        self.run_cmd("bridge_cancel", id=pending)
         self.api.answers["/work/index/files"] = {"code": 1, "data": [{"id": 11, "old_filename": "plate.gcode", "size": 4, "time": 5}]}
-        self.run_cmd("files")
-        self.assertEqual(self.run_cmd("file_print", name="plate.gcode")["result"], {"started": "plate.gcode"})
+        self.assertEqual(self.print_listed("plate.gcode")["result"], {"started": "plate.gcode"})
         self.assertEqual(self.orders[-1]["data"]["file_id"], 11)
         self.assertTrue(self.conn.printer.uploaded("plate.gcode"))   # a print picked in Files changes no upload
 
@@ -952,9 +1125,13 @@ class CloudConnectionTests(unittest.TestCase):
         self.conn.printer.upload("plate.gcode", path, "cloud", size=4, keep=True)
         self.assertFalse(self.conn.printer.uploaded("plate.gcode"))
         self.api.answers["/work/index/delFiles"] = {"code": 1, "data": None}
-        self.conn.printer.delete_files(["plate.gcode"])
+        self.api.answers["/work/index/files"] = {"code": 1, "data": [
+            {"id": 101639520, "old_filename": "plate.gcode", "size": 4, "time": 9}]}
+        row = self.run_cmd("files")["result"]["files"][0]
+        self.conn.printer.delete_files(["plate.gcode"], cloud_refs={"plate.gcode": row["cloud_ref"]})
+        self.assertEqual(self.api.calls[-1]["body"], {"idArr": [101639520]})
         self.api.answers["/work/index/files"] = {"code": 1, "data": [{"id": 10, "old_filename": "plate.gcode", "size": 4, "time": 5}]}
-        self.run_cmd("file_print", name="plate.gcode")
+        self.print_listed("plate.gcode")
         self.assertEqual(self.orders[-1]["data"]["file_id"], 10)
 
     def test_send_stores_a_normal_file_and_print_a_temporary_one(self):
@@ -976,7 +1153,7 @@ class CloudConnectionTests(unittest.TestCase):
             {"id": 11, "old_filename": "a.gcode", "size": 4, "time": 5}, {"id": 12, "old_filename": "a.gcode", "size": 6, "time": 9}]}
         rows = self.run_cmd("files")["result"]["files"]
         self.assertEqual([(r["name"], r["size"]) for r in rows], [("a.gcode", 6)])
-        self.run_cmd("file_print", name="a.gcode")
+        self.print_listed("a.gcode")
         self.assertEqual(self.orders[-1]["data"]["file_id"], 12)
 
     def test_a_long_print_behind_many_newer_jobs_is_still_found(self):

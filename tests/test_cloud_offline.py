@@ -21,7 +21,7 @@ import kobra  # noqa: E402
 import mqtt  # noqa: E402
 import service  # noqa: E402
 from fake_kobra import FakeKobra  # noqa: E402
-from test_cloud import ACCESS, PRINTER, FakeApi  # noqa: E402
+from test_cloud import ACCESS, PRINTER, FakeApi, jwt  # noqa: E402
 from test_service import FakeCamera, FakeSpoolman, wait  # noqa: E402
 
 
@@ -284,6 +284,9 @@ class CloudOffline(unittest.TestCase):
             time.sleep(0.5)
         self.assertLessEqual(len(self.fake.client_ids), 2, "the first token and one renewal, nothing on a timer")
         self.assertIn("did not accept this sign-in for the printer's live status (code 5). Sign in again", conn.error)
+        state = self.svc.cmd_cloud_state()
+        self.assertTrue(state["expired"])
+        self.assertFalse(state["signed_in"], "the UI must offer sign-in again after a second broker refusal")
         self.assertFalse(conn.offline)
         self.assertEqual(sum("Sign in again" in line for line in logs), 1, "said once")
         self.assertFalse([m for m in self.published if m.get("type") == "offline" and not m.get("quiet")][1:],
@@ -308,6 +311,84 @@ class CloudOffline(unittest.TestCase):
         self.fake.connack_code = None
         with mock.patch.object(cloud, "mqtt_login", lambda token, email: ("pcf_" + token, self.fake.username, "pw")):
             wait(lambda: conn.connected, timeout=6)
+
+    def test_another_window_signs_out_then_signs_back_in_without_manual_retry(self):
+        conn = self.start()
+        wait(lambda: conn.connected)
+        peer = cloud.Account(self.account.store.path, http=self.api)
+        printer = conn.printer
+        conn.cloud_files["old.gcode"] = 17
+        conn.cloud_uploads["old.gcode"] = (18, time.monotonic())
+        peer.sign_out()
+        conn.poll_now()
+        wait(lambda: conn.held and not conn.connected, timeout=4)
+        wait(lambda: self.fake.disconnects == 1)
+        self.assertEqual(self.fake.client_ids, ["pcf_x"])
+        peer.sign_in(ACCESS)
+        wait(lambda: conn.connected, timeout=5)
+        self.assertEqual(self.fake.client_ids, ["pcf_x", "pcf_x"])
+        self.assertEqual((conn.cloud_uploads, conn.cloud_files), ({}, {}))
+        before = self.api.paths()
+        with self.assertRaises(cloud.CloudError):
+            printer.delete_files(["old.gcode"])
+        self.assertEqual(self.api.paths(), before)
+
+    def test_a_peer_replaces_the_sign_in_while_the_first_status_request_is_in_flight(self):
+        peer = cloud.Account(self.account.store.path, http=self.api)
+        current = self.api.answers["/work/printer/getPrinters"]
+        def replace(_):
+            self.api.answers["/work/printer/getPrinters"] = current
+            peer.sign_in(jwt({"email": "someone@example.com", "exp": 4102444799}))
+            return {"code": 1, "data": []}   # the stale account had no printer
+        self.api.answers["/work/printer/getPrinters"] = replace
+        conn = self.start()
+        wait(lambda: conn.connected, timeout=4)
+        self.assertFalse(conn.held)
+        self.assertEqual(self.fake.client_ids, ["pcf_x"])
+        self.assertIs(conn._owner, self.account.identity)
+        self.assertNotIn("/work/operation/sendOrder", self.api.paths())
+
+    def test_a_successful_manual_retry_clears_the_broker_refusal(self):
+        self.fake.connack_code = 5
+        conn = self.start()
+        wait(lambda: conn.held)
+        self.assertTrue(self.account.expired)
+        self.fake.connack_code = None
+        conn.retry()
+        wait(lambda: conn.connected)
+        self.assertTrue(self.svc.cmd_cloud_state()["signed_in"])
+        self.assertFalse(self.account.expired)
+
+    def test_a_network_failure_renewing_the_first_rest_call_reconnects_on_its_own(self):
+        http = self.account.http
+        down = threading.Event()
+        def fail_first(method, host, path, *args, **kwargs):
+            if not down.is_set():
+                if path.endswith("/getPrinters"):
+                    return 200, b'{"code":10001}'
+                if path.endswith("/loginWithAccessToken"):
+                    down.set()
+                    raise cloud.CloudError("temporarily offline", code="unreachable")
+            return http(method, host, path, *args, **kwargs)
+        self.account.http = fail_first
+        conn = self.start()
+        self.assertTrue(down.wait(3))
+        wait(lambda: conn.connected, timeout=4)
+        self.assertFalse(conn.held)
+        self.assertFalse(self.account.expired)
+        self.assertEqual(len(self.fake.client_ids), 1)
+
+    def test_a_definitive_refusal_during_the_first_poll_never_shows_connected(self):
+        def first(_):
+            self.api.answers["/work/printer/getPrinters"] = {"code": cloud.INVALID_TOKEN}
+            return {"code": 1, "data": self.api.printers}
+        self.api.answers["/work/printer/getPrinters"] = first
+        self.api.answers["/v3/public/loginWithAccessToken"] = {"code": 0, "msg": "expired"}
+        conn = self.start()
+        wait(lambda: conn.held or conn.connected, timeout=3)
+        self.assertTrue(conn.held)
+        self.assertFalse(conn.connected)
+        self.assertTrue(self.account.expired)
 
     def test_signing_out_ends_the_account_session_cleanly(self):
         conn = self.start()
@@ -374,16 +455,20 @@ class ReviewR4Cloud(unittest.TestCase):
         self.account.control(52074, "pause")   # the job is found, so pause reaches it
         self.assertEqual(self.api.calls[-1]["body"]["project_id"], 8)
 
-    def test_a_print_from_the_printers_own_files_keeps_the_ace_and_asks_once(self):
-        # busy with no account job (a print started on the printer): ACE orders still go, prints are refused, and the
-        # printing jobs are not asked again on every poll
+    def test_a_print_from_the_printers_own_files_blocks_feed_and_asks_once(self):
+        # No account job does not mean idle. Keep the backoff for printer-local jobs.
         self.api.printers[0]["is_printing"] = cloud.BUSY
         self.api.answers["/work/project/getProjects?page=1&limit=%d&print_status=1" % cloud.PROJECTS] = {"code": 1, "data": []}
-        self.assertTrue(self.account.order(52074, cloud.FEED_ORDER, {}))
+        with self.assertRaises(cloud.CloudError):
+            self.account.order(52074, cloud.FEED_ORDER, {})
         with self.assertRaises(cloud.CloudError):
             self.account.start_print(52074, 1)
         self.account.active_project(52074, self.account._fresh(52074))
         self.assertEqual(sum("print_status=" in p for p in self.api.paths()), 1)
+        self.assertNotIn("/work/operation/sendOrder", self.api.paths())
+        self.api.printers[0]["is_printing"] = 1
+        self.assertTrue(self.account.order(52074, cloud.FEED_ORDER, {}))
+        self.assertEqual(self.api.calls[-1]["body"]["order_id"], cloud.FEED_ORDER)
 
     def test_an_idle_printer_asks_nothing_more(self):
         self.account.active_project(52074, self.account._fresh(52074))

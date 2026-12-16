@@ -36,7 +36,10 @@ async function settle() {
 }
 async function until(test, what, ms = 15000) { const end = performance.now() + ms; while (!test()) { if (performance.now() > end) throw new Error('timed out: ' + (what || test)); await sleep(20); } }
 function assert(c, what) { if (!c) throw new Error('assertion failed: ' + what); }
-function eq(a, b, what) { const x = JSON.stringify(a), y = JSON.stringify(b); if (x !== y) throw new Error(what + ': ' + x + ' !== ' + y); }
+// Every DOM node serializes to {}, so any two elements would be equal: give each node its own name, to compare the real ones.
+const __nodes = new WeakMap(); let __node = 0;
+const nodeKey = (k, v) => { if (!(v instanceof Node)) return v; if (!__nodes.has(v)) __nodes.set(v, ++__node); return 'node ' + __nodes.get(v) + ' ' + (v.outerHTML || v.nodeName).slice(0, 120); };
+function eq(a, b, what) { const x = JSON.stringify(a, nodeKey), y = JSON.stringify(b, nodeKey); if (x !== y) throw new Error(what + ': ' + x + ' !== ' + y); }
 const sent = () => __t.sent;
 const last = (type, cmd) => [...__t.sent].reverse().find(m => m.type === type && (cmd === undefined || m.cmd === cmd));
 const cmds = name => __t.sent.filter(m => m.type === 'cmd' && m.cmd === name);
@@ -45,10 +48,12 @@ const reply = (msg, result) => post({ type: 'reply', id: msg.id, result });
 const fail = (msg, error, extra) => post({ type: 'reply', id: msg.id, error, ...(extra || {}) });
 const q = (sel, root = document) => root.querySelector(sel);
 const qa = (sel, root = document) => [...root.querySelectorAll(sel)];
+// An overlay is settled when no animation is running on it (foundation 6 animates with CSS, it has no enter-active class).
+const settled = el => !!el && !(el.getAnimations?.().length);
 const byTest = name => document.querySelector('[data-test="' + name + '"]');
 const text = el => (el ? el.textContent.replace(/\\s+/g, ' ').trim() : '');
 const btn = (label, root = document) => qa('button', root).find(b => text(b) === label || b.getAttribute('aria-label') === label);
-const dialogEl = () => document.querySelector('.p-dialog');
+const dialogEl = () => document.querySelector('.oui-dialog');
 const dialogOpen = () => !!dialogEl();
 // Settings show one section at a time (OuiSettings tabs): acting on a field in another section opens its tab first, as a user would.
 async function reveal(el) { const sec = el && el.closest && el.closest('.oui-settings-body [hidden]'); if (!sec) return;

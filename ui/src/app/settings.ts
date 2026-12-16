@@ -65,9 +65,20 @@ const differing = (): string[] => {
 /** The settings typed here and not saved yet, by their plugin names (the save bar's; a switch is never among them). */
 export const changed = computed(() => differing().filter(k => !INSTANT.has(k)));
 export const dirty = computed(() => changed.value.length > 0);
+const printerFields = ['host', 'name', 'cameraUrl'] as const;
+const printerKeys = new Set(['host', 'printer_name', 'camera_url']);
+const printerId = (c: Config) => String(c.settings.active_printer ?? '');
+type Draft = { values: Partial<Pick<Form, typeof printerFields[number]>>; guard: Config['printer_guard'] };
+const drafts = new Map<string, Draft>();
+let guard: Config['printer_guard'];
 /** Back to the saved values (the save bar's Discard). */
 export function discard(): void {
-  if (config.value && !saving.value) Object.assign(form, fromSettings(config.value.settings));
+  const c = config.value;
+  if (!c || saving.value) return;
+  drafts.delete(printerId(c));
+  guard = c.printer_guard;
+  invalid.value = [];
+  Object.assign(form, fromSettings(c.settings));
 }
 
 let flushing = false;
@@ -92,11 +103,30 @@ async function saveSwitches(): Promise<void> {
 }
 
 function fill(m: Config): void {
-  const before = config.value && !saving.value ? fromSettings(config.value.settings) : null;
+  const old = config.value, before = old && fromSettings(old.settings);
+  const next = fromSettings(m.settings);
+  const merged = keepEdits({ ...form }, before, next);
+  if (old && before && printerId(old) !== printerId(m)) {
+    // Keep only the dirty fields. Untouched fields must reflect any update from another window.
+    const changedHere = printerFields.filter(k => form[k] !== before[k]);
+    if (changedHere.length) {
+      drafts.set(printerId(old), { values: Object.fromEntries(changedHere.map(k => [k, form[k]])), guard });
+    }
+    const draft = drafts.get(printerId(m));
+    drafts.delete(printerId(m));
+    for (const k of printerFields) merged[k] = draft?.values[k] ?? next[k];
+    guard = draft?.guard ?? m.printer_guard;
+    invalid.value = invalid.value.filter(k => !printerKeys.has(k));
+    const saved = new Set((m.settings.printers ?? []).map((p: { id: string }) => p.id));
+    for (const id of drafts.keys()) if (id && !saved.has(id)) drafts.delete(id);
+  } else if (printerFields.every(k => merged[k] === next[k])) {
+    guard = m.printer_guard;
+  }
   config.value = m;
   if (!cameraApplied) { cameraApplied = true; s.camOn = m.settings.camera_enabled === true; }
-  // Only what is typed and not saved yet stays: after a printer switch its address and name are the new printer's.
-  if (!flushing) Object.assign(form, keepEdits({ ...form }, before, fromSettings(m.settings)));
+  // Keep any further switch changes made while the previous switch request was in flight.
+  if (flushing) Object.assign(merged, Object.fromEntries((Object.keys(SWITCHES) as (keyof Form)[]).map(k => [k, form[k]])));
+  Object.assign(form, merged);
 }
 
 export async function save(): Promise<void> {
@@ -106,7 +136,10 @@ export async function save(): Promise<void> {
   try {
     // only what differs from what is saved: an untouched field never overwrites the printer in use (review r4)
     const now = toSettings(form), keys = differing();
-    const r = await bridge.request({ type: 'save_settings', settings: Object.fromEntries(keys.map(k => [k, now[k]])) });
+    const r = await bridge.request({ type: 'save_settings', ...(keys.some(k => printerKeys.has(k)) ? { printer_guard: guard } : {}),
+      settings: Object.fromEntries(keys.map(k => [k, now[k]])) });
+    if (config.value && printerId(config.value) === printerId(c)) guard = config.value.printer_guard;
+    else drafts.delete(printerId(c));
     invalid.value = [];
     if (r?.connect_error) tracker.notify('error', t('settings.savedBut', { error: r.connect_error }));
     else tracker.notify('success', t('ok.settings'));

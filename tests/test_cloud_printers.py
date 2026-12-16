@@ -153,7 +153,7 @@ class Guide(unittest.TestCase):
             raise OSError("no multicast route")
         a = guide.actions(self.store, search=search, account=self.account, on_cloud=lambda: None)
         a["save_connection"]({"values": {"how": "cloud"}})
-        a["sign_in"]({"values": {"token": ""}})
+        a["sign_in"]({"values": {"token": "https://login/?code=example"}})
         out = a["find_printers"]({})
         self.assertEqual([i["id"] for i in out["data"]["items"]], ["cloud:52074", "cloud:60001"])
 
@@ -164,7 +164,9 @@ class Guide(unittest.TestCase):
         a["save_connection"]({"values": {"how": "cloud"}})
         self.assertTrue(self.store.effective()["cloud_enabled"])
         self.assertEqual(cloud_on, [1])
-        self.assertTrue(a["sign_in"]({"values": {"token": ""}})["ok"])   # Anycubic Slicer Next's sign-in first
+        self.assertFalse(a["sign_in"]({"values": {"token": ""}})["ok"])
+        self.assertFalse(self.account.signed_in)
+        self.assertTrue(a["sign_in"]({"values": {"token": "https://login/?code=example"}})["ok"])
         items = a["find_printers"]({})["data"]["items"]
         self.assertEqual([i["id"] for i in items], ["192.0.2.10", "cloud:52074", "cloud:60001"])
         self.assertEqual(items[1]["detail"], "Anycubic Kobra 2 Pro · Anycubic Cloud")

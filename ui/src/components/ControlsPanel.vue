@@ -1,9 +1,9 @@
 <script setup lang="ts">
 import { computed, ref } from 'vue';
-import Button from 'primevue/button';
-import InputNumber from 'primevue/inputnumber';
-import Select from 'primevue/select';
-import ToggleSwitch from 'primevue/toggleswitch';
+import Button from '@orca-plugins/ui-foundation/src/ui/Button.vue';
+import InputNumber from '@orca-plugins/ui-foundation/src/ui/InputNumber.vue';
+import Select from '@orca-plugins/ui-foundation/src/ui/Select.vue';
+import ToggleSwitch from '@orca-plugins/ui-foundation/src/ui/ToggleSwitch.vue';
 import { OuiControlRow, OuiEmpty, OuiPanel } from '@orca-plugins/ui-foundation/src/components';
 import { fan, light, speed, thermometer } from '@orca-plugins/ui-foundation/src/icons';
 import HeaterControl from './HeaterControl.vue';
@@ -12,7 +12,7 @@ import { t, tMaybe, fmt, locale } from '../core/i18n';
 import { acceptDot } from '../core/decimal-input';
 import { parseWhole } from '../core/logic';
 
-// '.' and the locale's own sign both type a decimal (PrimeVue alone reads only the locale's; '100.4' became 1004).
+// '.' and the locale's own sign both type a decimal (InputNumber alone reads only the locale's; '100.4' became 1004).
 const dot = computed(() => acceptDot(locale.value));
 
 // One Controls module, grouped by task: Temperature (the two heaters) and Machine (fan, speed mode, light), every row
@@ -66,7 +66,7 @@ const setLight = (on: boolean) => run({ key: 'light', label: t('act.light'), cmd
         <HeaterControl v-if="st.chamber_temp != null && s.limits.chamber_max" id="chamber" :off="heatOff" :why-id="whyId(busy.heat)" />
       </div>
 
-      <div class="oui-controls-group">
+      <div class="oui-controls-group kc-machine">
         <p class="oui-label">{{ t('controls.machine') }}</p>
         <OuiControlRow :label="t('fan.label')" :icon="fan" tone="sky" for="fan">
           <template #value><span v-if="fanDraft != null && fanValue == null" id="fan-why" class="kc-err" role="status">{{ t('fan.invalid') }}</span><template v-else>{{ fanNow }}</template></template>
@@ -102,5 +102,11 @@ const setLight = (on: boolean) => run({ key: 'light', label: t('act.light'), cmd
 
 <style>
 .kc-speed { min-width: 124px; }
+.kc-machine { container: kc-machine / inline-size; }
+@container kc-machine (max-width: 360px) {
+  .kc-machine .oui-control-row { grid-template-columns: max-content minmax(0, 1fr); padding-block: var(--oui-s2); }
+  .kc-machine .oui-control-row-value { white-space: normal; overflow-wrap: anywhere; }
+  .kc-machine .oui-control-row-control { grid-column: 1 / -1; min-width: 0; flex-wrap: wrap; }
+}
 .kc-light-note { margin: 0; }
 </style>

@@ -6,7 +6,6 @@ import json
 import os
 import pkgutil
 import re
-import socket
 import secrets
 import sys
 import threading
@@ -800,7 +799,33 @@ def sync_reads():
     project = [{"preset": n, "colour": colours[i] if i < len(colours) else ""}
                for i, n in enumerate(bundle.current_filament_preset_names())]
     return {"presets": presets, "label": label, "users": _user_presets_safe(), "own": _own_ofd_presets(),
-            "available": available, "project": project}
+            "available": available, "project": project,
+            "virtual": printsetup.virtual_slots(clean(bundle.full_config_value("filament_is_mixed")))}
+
+
+def plan_physical(printer, project, available, virtual):
+    """projectsync.plan over the project's physical slots only: a virtual (mixed) slot is no printer slot's, so its preset
+    and colour stay. Steps use the project's slot numbers. filament_add (Sidebar::add_custom_filament) puts a new physical
+    slot right after the last physical one and moves the mixed ones, kept last, to the end: so the slots to add are P+1.. (P
+    physical now) and `count` is P, never past a slot that was not added. Mixed slots not last would be moved with the
+    physical ones after them: nothing is added then, `short` is how many loaded slots have no project slot."""
+    virtual = {v for v in virtual if 0 <= v < len(project)}
+    own = [n for n in range(1, len(project) + 1) if n - 1 not in virtual]
+    planned = projectsync.plan(printer, [project[n - 1] for n in own], available)
+    tail = sorted(virtual) == list(range(len(own), len(project)))
+    steps = [{**s, "slot": own[s["slot"] - 1] if s["slot"] <= len(own) else s["slot"]}
+             for s in planned["steps"] if tail or s["slot"] <= len(own)]
+    if tail:
+        return {**planned, "steps": steps, "count": len(own)}
+    return {"steps": steps, "count": len(project), "add": 0, "short": planned["add"]}
+
+
+def apply_physical(planned, orca_module, log=print):
+    """projectsync.apply, with the loaded slots plan_physical left without a project slot reported as one to add."""
+    done, problems = projectsync.apply(planned, orca_module, log=log)
+    if planned.get("short"):
+        problems.append(["add_slots", planned["short"]])
+    return done, problems
 
 
 def sync_to_project(svc, reads):
@@ -825,8 +850,8 @@ def sync_to_project(svc, reads):
         held = as_loaded(slot, spool)
         printer.append({"type": held["type"], "colour": spooler_bridge._slot_colour(held), "loaded": True,
                         "preset": spooler_bridge.slot_match(ctx, held, spool)["name"]})
-    planned = projectsync.plan(printer, reads["project"], reads["available"])
-    done, problems = projectsync.apply(planned, orca, log=log)
+    planned = plan_physical(printer, reads["project"], reads["available"], reads.get("virtual", ()))
+    done, problems = apply_physical(planned, orca, log=log)
     return projectsync.summary(done, problems, i18n.language())
 
 
@@ -907,14 +932,6 @@ def _make_bridge(port, folder):
 
 
 # ---------------------------------------------------------------------- the page in OrcaSlicer's Device tab
-
-class InvalidSettings(ValueError):
-    """save_settings refused: `keys` (the plugin's names) go to the page with the reply, which names its fields."""
-
-    def __init__(self, keys):
-        super().__init__(tr("not a valid setting: %s; nothing was saved") % ", ".join(keys))
-        self.keys = list(keys)
-
 
 class TabOnly(Exception):
     """A page message that needs OrcaSlicer's UI thread, sent by the page in the Device tab while OrcaSlicer gave no
@@ -1888,7 +1905,7 @@ def other_agent(target, browser=False):
 
 # ====================================================================== plugin mesh and start wizard
 
-FOUNDATION = "5.27.0"   # the ui-foundation tag mesh.py and wizard.py come from
+FOUNDATION = "6.0.0"   # the ui-foundation tag mesh.py and wizard.py come from
 _mesh = None
 _guide = None
 _fresh = False   # nothing of Kobra Control's in its storage folder when it was activated: a new install
@@ -1971,7 +1988,7 @@ def guide_before():
         if values.get("how") == guide.CLOUD:
             get_store().update({"cloud_enabled": True})
             sync_cloud(service(), ask=True)
-    def sign_in_page(args):   # review r5: the browser only starts from the UI thread; guide.sign_in then says it is open
+    def sign_in_page(args):   # review r5: the browser only starts from the UI thread
         args.pop("sign_in_page", None)   # only ever this hook's answer, never the page's
         values = args.get("values") if isinstance(args.get("values"), dict) else {}
         if str(values.get("token") or "").strip() or not get_store().effective()["cloud_enabled"] \
@@ -1980,12 +1997,26 @@ def guide_before():
         try:
             svc = service()
             state = svc.cmd_cloud_state()
-            if not state["signed_in"] and not state.get("slicer_log"):   # else signed in, or Slicer Next's sign-in first
+            if not state["signed_in"]:
                 args["sign_in_page"] = svc.cmd_cloud_open_sign_in()
         except Exception as e:   # the action still offers the address to open by hand
-            log("guide: Anycubic's sign-in page not opened (%s)" % e)
-    return {"use_printer": lambda args: ask(guide.chosen_host(args)),
-            "check_printer": lambda args: ask(_guide_host()), "save_connection": cloud_on, "sign_in": sign_in_page}
+            args["sign_in_page"] = {"opened": False}
+            log("guide: Anycubic's sign-in page not opened (%s)" % e.__class__.__name__)
+    def open_page(args):   # the Open button: one browser start per click, only from here, never an address from the page
+        args.pop("sign_in_page", None)
+        if not get_store().effective()["cloud_enabled"] or chosen.get("how") == guide.LAN:
+            return
+        try:
+            svc = service()
+            state = svc.cmd_cloud_state()
+            url = state.get("login_url")
+            if not state["signed_in"] and isinstance(url, str) and url.startswith(guide.SIGN_IN):
+                args["sign_in_page"] = {"opened": svc.cmd_cloud_open_sign_in().get("opened") is True}
+        except Exception as e:   # the action says so and keeps the link to copy; the address is never logged
+            args["sign_in_page"] = {"opened": False}
+            log("guide: Anycubic's sign-in page not opened (%s)" % e.__class__.__name__)
+    return {"use_printer": lambda args: ask(guide.chosen_host(args)), "check_printer": lambda args: ask(_guide_host()),
+            "save_connection": cloud_on, "sign_in": sign_in_page, "open_sign_in": open_page}
 
 
 def make_guide():
@@ -2019,7 +2050,8 @@ def publish_printers(printers):
     m = _mesh
     if m is None:
         return
-    lan = [{"host": p["host"], "name": str(p.get("name") or ""), "family": "kobra-lan", "connected": bool(p.get("connected"))}
+    lan = [{"host": p["host"], "name": str(p.get("name") or ""), "family": "kobra-lan", "connected": bool(p.get("connected")),
+            **{key: p[key] for key in ("boxes", "boxes_reported", "holder") if key in p}}
            for p in printers if p.get("host") and not cloud.printer_id(p["host"])]
     try:
         m.update(printers=lan)
@@ -2043,7 +2075,7 @@ def _mesh_beat():
     svc, cfg = _service, get_store().effective()
     names = {host_of(p.get("host")): p.get("name") for p in cfg["printers"] if p.get("host")}
     held = svc.shared_printers() if svc is not None else []
-    publish_printers([{"host": p.get("host"), "connected": p.get("connected"),
+    publish_printers([{**p,
                        "name": names.get(p.get("host")) or settings.printer_label(cfg.get("printer_name"))} for p in held])
 
 
@@ -2067,6 +2099,14 @@ class SetUpKobraControl(orca.script.ScriptPluginCapabilityBase):
 
 
 # ====================================================================== Kobra Control tab
+
+def check_cloud_selection(svc, data):
+    """Only the account list carries this guard. Saved printers, including LAN entries, stay independently usable."""
+    if "account_revision" in data:
+        state = svc.cmd_cloud_state(with_revision=True)
+        if not state["signed_in"] or not data["account_revision"] or state.get("account_revision") != data["account_revision"]:
+            raise ValueError(tr(guide.CLOUD_CHANGED))
+
 
 class KobraControlPage(orca.pages.PagesPluginCapabilityBase):
     def get_name(self):
@@ -2173,8 +2213,11 @@ class KobraControlPage(orca.pages.PagesPluginCapabilityBase):
             elif kind == "cmd":
                 svc.touch(page=page_name(browser, data))
                 gen = data.get("gen")
-                svc.submit(data.get("id"), data.get("cmd"), data.get("args") or {},
-                           gen if isinstance(gen, int) and not isinstance(gen, bool) else None)
+                cmd, args = data.get("cmd"), data.get("args") or {}
+                if cmd in ("pause", "resume", "stop", "objects", "skip_objects"):
+                    if type(gen) is not int or not isinstance(args, dict) or not args.get("job_id"):
+                        raise ValueError(tr(kobra.JOB_CHANGED))
+                svc.submit(data.get("id"), cmd, args, gen if type(gen) is int else None)
             elif kind == "allow_hosts":   # UI thread: OrcaSlicer's dialog for a printer the search found
                 if browser:   # OrcaSlicer's permission dialogs answer the user in OrcaSlicer's own tab
                     raise TabOnly()
@@ -2225,12 +2268,18 @@ class KobraControlPage(orca.pages.PagesPluginCapabilityBase):
                     changes = browser_camera_urls(changes, before)
                 bad = settings.invalid(changes)
                 if bad:
-                    raise InvalidSettings(bad)
+                    raise settings.InvalidSettings(bad)
                 if browser and any(k in changes and changes[k] != before[k] for k in BROWSER_LOCKED):
                     raise TabOnly()
                 if browser and changes.get("cloud_enabled") and not before["cloud_enabled"]:   # OrcaSlicer asks about
                     raise TabOnly()   # Anycubic's hosts on its UI thread, which only the tab's messages run on
-                after = get_store(self).update(changes)
+                guard = None
+                if settings.PER_PRINTER.keys() & changes.keys() or "printers" in changes:
+                    # A single-printer caller can predate revision-bearing pages. Bind it to this read.
+                    guard = data.get("printer_guard") or ({} if before["printers"] else
+                                                         settings.printer_guard(before, full="printers" in changes))
+                check_cloud_selection(svc, data)
+                after = get_store(self).update(changes, guard=guard)
                 set_raw_reports(svc, after["raw_reports"])
                 renames = settings.renames(before, after)
                 if not browser:
@@ -2264,8 +2313,10 @@ class KobraControlPage(orca.pages.PagesPluginCapabilityBase):
                 self._requirements(svc, self._post_config(browser), force=True, browser=browser)   # a Settings save checks again too
                 self._post({"type": "reply", "id": data.get("id"), "result": result})
         except Exception as e:
-            extra = {"invalid": e.keys} if isinstance(e, InvalidSettings) else {}
+            extra = {"invalid": e.keys} if isinstance(e, settings.InvalidSettings) else {}
             self._post({"type": "reply", "id": data.get("id"), "error": str(e), **extra})
+            if isinstance(e, settings.PrinterChanged):
+                self._post_config(browser)
 
     def _fleet(self, svc, data, browser):
         """The Printers tab's ask: hidden lets go of the LAN printers held for it; use makes the saved printer `printer`
@@ -2283,12 +2334,14 @@ class KobraControlPage(orca.pages.PagesPluginCapabilityBase):
                     tab.let_go(page)
                     result = {}
                 elif data.get("use") is True:   # Open: only the printer in use changes (use_printer), never the list
+                    check_cloud_selection(svc, data)
                     if not use_printer(str(data.get("printer") or "")):
                         raise ValueError(tr(fleet.NOT_LISTED))
                     result = {"id": data.get("printer")}
                 elif data.get("action") is not None:
                     log("fleet: %s on %s" % (data.get("action"), data.get("printer")))
-                    result = tab.act(rows, str(data.get("printer") or ""), data.get("action"))
+                    result = tab.act(rows, str(data.get("printer") or ""), data.get("action"),
+                                     data.get("job_id") or "", data.get("host") or "")
                 else:
                     result = {"printers": tab.summary(rows, data.get("camera") is not False, page, data.get("have"))}
                 self._post({"type": "reply", "id": data.get("id"), "result": result})
@@ -2366,6 +2419,7 @@ class KobraControlPage(orca.pages.PagesPluginCapabilityBase):
                    "preset_agent": target.preset_agent, "other_agent": other_agent(target, browser),
                    "spoolman_url": target.spoolman_url, "spoolman_source": target.spoolman_source} if target else None
         return {"type": "config", "settings": cfg, "certificate": certificate_state(), "spooler": spooler, "setup": dict(_last_setup),
+                "printer_guard": settings.printer_guard(cfg), "printers_guard": settings.printer_guard(cfg, full=True),
                 "version": VERSION, "limits": dict(LIMITS), "located": located, "agent_id": AGENT_ID,
                 "bridge": {**bridge_state(), **({"key": ""} if browser else {})},   # the Device tab never holds the key
                 "web": web_state()}
@@ -2432,13 +2486,17 @@ def job_filaments(params):
     trays = [int(t) if isinstance(t, (int, float)) and not isinstance(t, bool) else -1
              for t in _parse_json(getattr(params, "ams_mapping", ""), [])]
     v1 = _parse_json(getattr(params, "ams_mapping2", ""), [])
+    info = _parse_json(getattr(params, "ams_mapping_info", ""), [])
     for i, t in enumerate(trays):
         item = v1[i] if i < len(v1) and isinstance(v1[i], dict) else {}
-        if t < 0 and item.get("ams_id") == bambu.VIRTUAL_TRAY:
+        note = info[i] if i < len(info) and isinstance(info[i], dict) else {}
+        # an index the plate doesn't use (a virtual one too) is also -1 / 255 there (SelectMachine.cpp get_ams_mapping_result),
+        # but with no type, colour or id in ams_mapping_info: not the external spool
+        unused = bool(note) and not any(note.get(k) for k in ("filamentType", "sourceColor", "filamentId"))
+        if t < 0 and item.get("ams_id") == bambu.VIRTUAL_TRAY and not unused:
             trays[i] = bambu.VIRTUAL_TRAY
     if trays.count(bambu.VIRTUAL_TRAY) > 1:   # one external spool can't print several filaments: no choice made
         trays = [-1 if t == bambu.VIRTUAL_TRAY else t for t in trays]
-    info = _parse_json(getattr(params, "ams_mapping_info", ""), [])
     filaments = []
     for i in range(len(trays)):
         item = info[i] if i < len(info) and isinstance(info[i], dict) else {}
@@ -2474,9 +2532,8 @@ _open_dialogs_lock = threading.Lock()
 
 
 def print_features(host, data):
-    """The print options the printer at `host` takes: the cloud's print order takes none of them (cloud.start_print),
-    so over Anycubic Cloud each shows as not supported rather than chosen and then dropped."""
-    if cloud.printer_id(host or ""):
+    """Neither Anycubic Cloud nor Rinkhals forwards the print setup switches."""
+    if cloud.printer_id(host or "") or data.get("transport") == "rinkhals":
         return {feature: False for feature in printsetup.FEATURES.values()}
     return data.get("features")
 
@@ -2503,13 +2560,13 @@ def ask_print(name, plate_index, plate, host, trays, filaments, task, cancel_fn,
         remembered = printsetup.remembered_for(cfg["print_memory"], at) if cfg["remember_print_options"] else {}
         options = printsetup.offered_options(cfg, print_features(at, data), task, remembered)
         units = data.get("ace_units") or []
-        auto_feed = all(u.get("auto_feed") for u in units) if units else None
+        auto_feed = all(u.get("auto_feed") for u in units) if units and data.get("transport") != "rinkhals" else None
         ctx.update(host=at, id=cfg["active_printer"], start=start, options=options, auto_feed=auto_feed)
         # upload_only: Kobra print setup before OrcaSlicer's upload offers storing the file while the printer is busy
         ctx["upload_only"] = upload_only and not data["can"]["print"]
         printer = {"name": settings.printer_label(cfg.get("printer_name")), "host": at, "state": data["state"],
                    "can_print": data["can"]["print"], "upload_only": ctx["upload_only"], "model": model_of(data),
-                   "id": cfg["active_printer"],
+                   "id": cfg["active_printer"], "rinkhals": data.get("transport") == "rinkhals",
                    "choices": [{"id": p["id"], "name": p["name"], "address": p["host"] or ("Anycubic Cloud" if p["cloud"] else "")}
                                for p in cfg["printers"]] if settings.active(cfg) else []}
         return printsetup.page_data(printer, job, fils, data, names, start, options, auto_feed,
@@ -2528,10 +2585,11 @@ def ask_print(name, plate_index, plate, host, trays, filaments, task, cancel_fn,
     choice = printsetup.read_answer(answer, fils, data["slots"], data["mode"], start, options, auto_feed)
     ids, described = printsetup.tray_list(choice["trays"], fils, len(trays))
     feed = choice["auto_feed"] if auto_feed is not None and choice["auto_feed"] != auto_feed else None
-    args = [host, choice["remember"], {o["key"]: choice["task"][o["key"]] for o in options if not o["lock"]}]
+    args = None if data.get("transport") == "rinkhals" else [
+        host, choice["remember"], {o["key"]: choice["task"][o["key"]] for o in options if not o["lock"]}]
     return {"host": host, "trays": ids, "filaments": described, "task": choice["task"], "auto_feed": feed,
             "name": printsetup.task_name(choice["name"], job["name"]),
-            "remember": lambda: remember_choice(*args),
+            "remember": (lambda: remember_choice(*args)) if args is not None else (lambda: None),
             # the same, as data: a choice another OrcaSlicer window takes (keep_setup)
             "remember_args": args}
 
@@ -2551,9 +2609,10 @@ def use_printer(printer_id):
     """Any thread: make the saved printer printer_id the one in use (the tab and the printer agents follow).
     False when there is no such printer."""
     store = get_store()
-    if not any(p["id"] == printer_id for p in store.effective()["printers"]):
+    try:
+        store.update({"active_printer": printer_id}, select=True)
+    except settings.PrinterChanged:
         return False
-    store.update({"active_printer": printer_id})
     svc = service()
 
     def on_ui():   # the presets, OrcaSlicer's permission dialog and the agents belong to the UI thread
@@ -2636,12 +2695,16 @@ def _show_print_dialog(page, host, cancel_fn, data, rebuild=None):
             try:
                 fresh, names = service().print_snapshot(at[0])
                 last = shown[0]
-                if asked or offline[0] or fresh["slots"] != last["slots"] or fresh["state"] != last["state"]:
+                slots = printsetup.page_slots(fresh, names)   # stock can change without an ACE change
+                if (asked or offline[0] or slots != current[0].get("slots", []) or
+                        fresh["slots"] != last["slots"] or fresh["state"] != last["state"] or
+                        fresh["can"]["print"] != last["can"]["print"]):
+                    update = {"slots": slots, "state": fresh["state"], "can_print": fresh["can"]["print"],
+                              "colour_far": printsetup.colour_far(current[0].get("filaments") or [], fresh["slots"])}
                     shown[0] = fresh
                     offline[0] = False
-                    window.post({"slots": printsetup.page_slots(fresh, names), "state": fresh["state"],
-                                 "can_print": fresh["can"]["print"],   # the colour hints of the slots now (review r5)
-                                 "colour_far": printsetup.colour_far(current[0].get("filaments") or [], fresh["slots"])})
+                    current[0] = {**current[0], **update}
+                    window.post(update)
             except Exception as e:   # unreachable meanwhile: the window locks Start print until it answers again
                 log("print dialog: slots not refreshed (%s)" % e)
                 try:
@@ -2712,6 +2775,7 @@ class KobraAgent(pa.PrinterAgentBase):
         self._pusher = None
         self._camera_key = None
         self._camera_refused = set()
+        self._job_checks = {}
 
     def get_name(self):
         return AGENT_NAME
@@ -3077,6 +3141,18 @@ class KobraAgent(pa.PrinterAgentBase):
         connected printer for a job that names another."""
         return selected_host() or host_of(getattr(params, "dev_ip", "")) or self.host
 
+    def _job_check(self, params, verified=None):
+        """PrintJob and SendJob call twice on the same native worker with different filenames.
+        Consume its check once, without applying a check-only request to another machine."""
+        worker = threading.get_ident()
+        address = getattr(params, "dev_id", ""), getattr(params, "dev_ip", "")
+        with self._lock:
+            if verified is not None:
+                self._job_checks[worker] = address, verified
+                return None
+            prior = self._job_checks.pop(worker, None)
+        return prior[1] if prior and prior[0] == address else None
+
     @staticmethod
     def _progress(update_fn):
         last = [-1]
@@ -3098,13 +3174,23 @@ class KobraAgent(pa.PrinterAgentBase):
     def start_send_gcode_to_sdcard(self, params, update_fn, cancel_fn, wait_fn):
         sync_language()
         host = self._job_host(params)
+        checked = self._job_check(params)
         if getattr(params, "project_name", "") == "verify_job":   # PrintJob.cpp: a connectivity check only
             try:
+                if cancel_fn and cancel_fn():
+                    return ERR_CANCELED
                 service().ready(host)
+                if cancel_fn and cancel_fn():
+                    return ERR_CANCELED
+                self._job_check(params, host)
                 return OK
+            except kobra.Cancelled:
+                return ERR_CANCELED
             except Exception as e:
                 log("verify: %s" % e)
                 return ERR_CONNECT
+        if checked is not None and checked != host:
+            return self._fail(update_fn, ERR_SG_UPLOAD, tr("the selected printer changed; nothing was sent to it"))
         if update_fn:
             update_fn(STAGE_CREATE, 0, tr("Preparing..."))
         # A .3mf member is deflated: reaching its tail decompresses all of it once (about 0.1 s for 72 MB on a laptop).
@@ -3125,23 +3211,31 @@ class KobraAgent(pa.PrinterAgentBase):
 
     def start_local_print(self, params, update_fn, cancel_fn):
         sync_language()
+        checked = self._job_check(params)
         if update_fn:
             update_fn(STAGE_CREATE, 0, tr("Preparing..."))
         if cancel_fn and cancel_fn():
             return ERR_CANCELED
         host = self._job_host(params)
+        options = get_store().effective()
+        if checked is not None and checked != host and not options["print_dialog"]:
+            return self._fail(update_fn, ERR_LP_PUBLISH, tr("the selected printer changed; nothing was sent to it"))
         path = params.dst_file if getattr(params, "dst_file", "") and os.path.exists(params.dst_file) else params.filename
         trays, filaments = job_filaments(params)
+        plate_index = getattr(params, "plate_index", 1)
+        plate = printsetup.plate_summary(path, plate_index)
+        try:   # a mixed project's virtual slots have no tray, and with no dialog every physical one the slice used needs one
+            trays = printsetup.physical_trays(trays, plate, not options["print_dialog"])
+        except kobra.KobraError as e:
+            return self._fail(update_fn, ERR_LP_PUBLISH, e)
         trays = self._external_trays(host, trays)
         name = clean(params.project_name) or clean(params.task_name)
-        task = job_task(params, get_store().effective())
-        if get_store().effective()["print_dialog"]:
+        task = job_task(params, options)
+        if options["print_dialog"]:
             try:
                 if update_fn:
                     update_fn(STAGE_CREATE, 0, tr("Choose the slots and options in the Kobra Control window..."))
-                plate_index = getattr(params, "plate_index", 1)
-                choice = ask_print(name, plate_index, printsetup.plate_summary(path, plate_index), host, trays, filaments,
-                                   task, cancel_fn)
+                choice = ask_print(name, plate_index, plate, host, trays, filaments, task, cancel_fn)
             except printsetup.Cancelled:
                 return ERR_CANCELED
             except Exception as e:
@@ -3185,32 +3279,50 @@ class KobraAgent(pa.PrinterAgentBase):
         return self.start_local_print(params, update_fn, cancel_fn)
 
     def start_print(self, params, update_fn, cancel_fn, wait_fn):
-        return bambu.UNSUPPORTED   # cloud printing: Kobra Control drives the printer over the LAN only
+        return bambu.UNSUPPORTED   # Both LAN and Anycubic Cloud use OrcaSlicer's local-print callback.
 
     def start_sdcard_print(self, params, update_fn, cancel_fn):
         """A file already on the printer (OrcaSlicer's file manager). With "Show print setup before sending" on, Kobra
         print setup asks which slot each filament prints from, as for Print; else the loaded slots, as before."""
         sync_language()
+        if cancel_fn and cancel_fn():
+            return ERR_CANCELED
         name = os.path.basename(clean(getattr(params, "dst_file", "")) or clean(params.filename))
         host = self._job_host(params)
+        svc = service()
+        original, generation = host, svc.generation
+        on_cloud = bool(cloud.printer_id(host))
+
+        def cancelled():
+            if cancel_fn and cancel_fn():
+                return True
+            if on_cloud and (svc.generation != generation or self._job_host(params) != original):
+                raise kobra.KobraError(tr("the selected printer changed; nothing was sent to it"))
+            return False
+
         trays, filaments = job_filaments(params)
         trays = self._external_trays(host, trays)
         task = job_task(params, get_store().effective())
         choice = None
-        if get_store().effective()["print_dialog"]:
-            try:
+        try:
+            # OrcaSlicer gives us a name only. Bind the account, printer and unique file before asking.
+            revision = svc.ready(host).printer.file_reference(name) if on_cloud else None
+            if cancelled():
+                return ERR_CANCELED
+            if get_store().effective()["print_dialog"]:
                 if update_fn:
                     update_fn(STAGE_CREATE, 0, tr("Choose the slots and options in the Kobra Control window..."))
                 choice = ask_print(name, getattr(params, "plate_index", 1), self._file_plate(host, name), host, trays,
                                    filaments, task, cancel_fn)
-            except printsetup.Cancelled:
+                trays, filaments, task, host = choice["trays"], choice["filaments"], choice["task"], choice["host"]
+            if cancelled():
                 return ERR_CANCELED
-            except Exception as e:
-                return self._fail(update_fn, ERR_LP_PUBLISH, e)
-            trays, filaments, task, host = choice["trays"], choice["filaments"], choice["task"], choice["host"]
-        chosen = {"trays": trays, "filaments": filaments} if choice else {}   # without it, the loaded slots as before
-        try:
-            service().call(host, "file_print", name=name, **chosen, **task)
+            if host != original and (on_cloud or cloud.printer_id(host)):
+                raise kobra.KobraError(tr("the selected printer changed; nothing was sent to it"))
+            chosen = {"trays": trays, "filaments": filaments} if choice else {}   # without it, the loaded slots as before
+            svc.call(host, "file_print", name=name, revision=revision, cancelled=cancelled, **chosen, **task)
+        except (printsetup.Cancelled, kobra.Cancelled):
+            return ERR_CANCELED
         except Exception as e:
             return self._fail(update_fn, ERR_LP_PUBLISH, e)
         if choice:

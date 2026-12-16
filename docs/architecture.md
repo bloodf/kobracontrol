@@ -66,6 +66,27 @@ matching.
 Linking clears the slot's location from every other spool, in either form. Spooler sends nothing to
 the printer.
 
+Kobra Control shares up to 200 completed prints with Spooler in `kobracontrol/prints.json`.
+A version 1 record with `confirmed_slots: true` grows as Spoolman confirms each linked slot.
+A retry adds a slot only after a successful booking or a verified earlier booking. Checking off an
+unresolved entry does not count as confirmation. Slots with no spool are informational. The original
+finish time and printer model stay with the job across restarts. An older pending job with no time
+uses the time of its next booking attempt.
+
+If a file lock or write temporarily fails, Kobra Control holds up to 200 confirmed receipts in memory.
+The tracker retries only the local history write, without sending another request to Spoolman. Closing
+OrcaSlicer before the next successful write can leave that receipt out of Statistics.
+
+Both plugins need this update to show late confirmations in Statistics. An older Spooler may retain
+only the first slots it read for the print. History sharing never requests an extra inventory update.
+
+Each held LAN printer reserves its connection while connecting, waiting for slot reports and online.
+Both the plugin mesh and the presence file publish `boxes_reported` with `boxes`. An empty list is
+inconclusive until three empty reports arrive in succession. After that, an optional `holder` carries
+the material and colour the user saved locally for an external spool. A reported head stays in
+`boxes` with ID −1. Only slot indices, materials, colours, status and remaining percentages are shared.
+Disconnecting clears these readings while the reservation remains.
+
 **One rule for both sides:** the spool's Spoolman location is the only record of which spool is on a
 slot. Neither plugin keeps links of its own, so a slot linked from both sides holds whichever location
 was written last, and both tabs show that after their next read. The tab re-reads spools and links
@@ -97,11 +118,6 @@ once when it moved; Spooler does the same with Kobra Control's.
 | `connection.py` | One connection and one state per printer address, with the reconnect loop; certificate search | no |
 | `locate.py` | Where the printer is: Settings address, remembered printer, preset address, SSDP search; the address book (`addresses.json`) | no |
 | `locating.py` | The service side: locate threads, printer switch on a new address, identity and certificate checks, relocation limits | no |
-
-Filament use (`usage.py`) is booked by Kobra Control in its Spoolman, which is Spooler's when none is set
-here. Spooler 0.26 never books a Kobra X print: its Kobra link reads only slots (`kx_report` gives no print
-state, so `usage_track` never runs for it). A Spooler that does must list `"anycubic"` in its presence
-`provides.books`; Kobra Control then does not book in that same Spoolman (`Target.spoolman_report_usage`).
 | `gcode_check.py` | Read-only checks of the plate G-code (settings block, PNG preview) and of the printer preset | no |
 | `jobs.py` | Print and Send: plate G-code streamed from the sliced `.3mf` to the printer, then print start | no |
 | `printsetup.py` | The print dialog after OrcaSlicer's Print: slot matching, warnings, options, checking the answer. With saved printers the page carries `printer.choices` and `printer.id`; a pick posts `{printer: id}`, the plugin makes it the printer in use and posts `{page}` (that printer's slots and options), and the job goes there (`plugin.ask_print`) | no |
@@ -110,9 +126,18 @@ state, so `usage_track` never runs for it). A Spooler that does must list `"anyc
 | `pagehost.py` | From ui-foundation (copied by `ui/scripts/emit.mjs`): the bridge's `GET /` page and `/orca/message`, `/orca/poll` channel for OrcaSlicer's Device tab; same-origin and loopback only, API key from OrcaSlicer's fetch wrapper; replies routed per page | no |
 | `service.py` | The connections, shared by the printer agent and the tab; command worker; monitor | no |
 | `plugin.py` | OrcaSlicer glue: printer agent, tab, scripts | yes |
-| `ui/app.html` | The Kobra Control tab: one compiled Vue 3 + PrimeVue page, built from `ui/` | - |
+| `ui/app.html` | The Kobra Control tab: one compiled Vue 3 + Tailwind CSS 4 + Reka UI page, built from `ui/` | - |
 
 Only `plugin.py` imports `orca`, so everything else is tested without OrcaSlicer.
+
+Filament use (`usage.py`) is booked by Kobra Control in its Spoolman, which is Spooler's when none is set
+here. Spooler 0.26 never books a Kobra X print: its Kobra link reads only slots (`kx_report` gives no print
+state, so `usage_track` never runs for it). A Spooler that does must list `"anycubic"` in its presence
+`provides.books`. Kobra Control then skips booking in that Spoolman (`Target.spoolman_report_usage`).
+
+The ledger retains a use until it is resolved. The `usage` response shows up to 20 unresolved entries
+and reports their full count in `unconfirmed_total`. Resolving an entry brings the next one into view.
+The separate history of acknowledged entries retains 50 records.
 
 ## Capabilities
 
@@ -160,7 +185,7 @@ Page to plugin:
 | `video_ack` | | the page took one fragment of the built-in player's stream (Relay drops to the next keyframe while 30 are unacknowledged) |
 | `video_reset` | | the page's player (re)attached or got a fragment without an init segment: Relay sends the current init again |
 | `video_error` | | the page's player can't play this stream: the plugin uses `ffmpeg` for it for 60 s, or until the camera is turned off |
-| `save_settings` | `id`, `settings` | validate and store settings; `printers` (`[{id, name, host, cloud, camera_url?}]`, names made unique, a repeated address or cloud id dropped, a blank `camera_url` omitted) and `active_printer` are Settings > Printers: the printer in use stands for `host`, `printer_name`, `cloud_printer` and `camera_url` (`settings.Store.effective`, and an edit of those goes to it), the tab switches to it (`set_target`: new generation, old connection released once no print sent there is still tracked, camera stopped) and the printer agents re-attach (`plugin.follow_selection`); Print and Send go to it (`plugin.selected_host`). An empty list is one printer, as before. `camera_url` (`""` or an http, https or rtsp URL) replaces the stream the printer announces; a new host is asked for on the UI thread |
+| `save_settings` | `id`, `settings`, `printer_guard` for printer edits | validate and store settings; `printers` (`[{id, name, host, cloud, camera_url?}]`, names made unique, a repeated address or cloud id dropped, a blank `camera_url` omitted) and `active_printer` are Settings > Printers: the printer in use stands for `host`, `printer_name`, `cloud_printer` and `camera_url` (`settings.Store.effective`, and an edit of those goes to it), the tab switches to it (`set_target`: new generation, old connection released once no print sent there is still tracked, camera stopped) and the printer agents re-attach (`plugin.follow_selection`); Print and Send go to it (`plugin.selected_host`). An empty list is one printer, as before. `camera_url` (`""` or an http, https or rtsp URL) replaces the stream the printer announces; a new host is asked for on the UI thread |
 | `ui_language` | `value` | store the page's language choice |
 | `bridge_new_key` | `id` | replace the upload bridge's API key; answers `{renewed}` and a new `config` |
 | `check_requirements` | | look for ffmpeg and Anycubic Slicer Next again (Settings > Requirements > Check again); answered with `requirements` |
@@ -174,7 +199,7 @@ Plugin to page:
 | `status` | `data` (below), `gen` |
 | `video` | `codec` and `init` (base64 init segment: a new stream, the player starts over), else `data` (base64 fragment, one frame) and `key` (it starts with a keyframe) |
 | `frame` | `image` (JPEG data URL, the `ffmpeg` fallback) |
-| `camera_error` | `error`, `reason` (`no_ffmpeg`, `no_stream`, `failed`) |
+| `camera_error` | `error`, `reason` (`no_ffmpeg`, `no_stream`, `no_flv`, `bad_input`, `failed`) |
 | `config` | `settings`, `certificate` (`{found, source}`), `spooler`, `version`, `limits` (`{nozzle_max, bed_max}`), `bridge` (`{enabled, running, port, host, key, error}`). The Device tab's copy has an empty `key` and camera URLs without a user name or password (`[hidden]@`); a save from it keeps the stored camera URLs |
 | `requirements` | `checking`, `items` (`[{id, state, details}]`: `id` `ffmpeg`, `anycubic_slicer`, `printer_agents`, `spoolman`, `certificate`, `spooler` (the last two as the config just read them); `state` `ok`, `missing`, `unknown` = not checked yet; for `printer_agents` `missing` means not detected), `copies` (`[{path, version}]`: other installed Kobra Control copies, copies.py, looked for with the file checks). Sent after `hello`, `save_settings` and `check_requirements` (each also sends `config` first), and when a check finishes. The file checks run once on their own thread (requirements.py) and are cached until Check again or a Settings save; without ffmpeg the monitor never starts the camera |
 | `notice` | `text` |
@@ -201,11 +226,30 @@ user-set Camera stream URL when one is set, otherwise the printer's own URL. Plu
 
 ### Commands
 
+A simple printer switch sends `fleet` with `use` and the saved printer ID. An edit sends the
+`printer_guard` returned in `config` for the active record or `printers_guard` for a list edit.
+The store compares the ID and revision inside the write lock. Each printer keeps a separate draft.
+The revision hides the original values, including camera credentials.
+
+The page sends the original generation with each file and spool write. Run-specific controls also carry
+`job_id`, which changes even if firmware reuses the filename and task ID after a stop. Fleet controls include
+the displayed host. A change of run expires pending object lists and confirmations. The Files tab tracks
+`job_place` if the printer reports its file type. Without that signal it protects a matching active filename.
+Cloud printer and USB deletion orders additionally require an idle printer.
+
+Cloud storage reads pages of 100 raw entries until a short page, including an empty last page.
+The listing stays on the original sign-in through token renewal. Overlapping page IDs, an unreadable
+page, a page past the 2,000-entry limit or an exhausted request budget invalidate the listing.
+The tab keeps the newest G-code row per name and carries an opaque `cloud_ref` for that exact file.
+A refreshed listing must match the confirmed references for the whole selection. Cloud storage
+deletion and native name-only print requests require unambiguous names. A pending upload uses
+its own file reference and cannot be replaced by a stored file with the same name.
+
 | `cmd` | `args` | Asks first in the UI |
 |---|---|---|
 | `connect` | | |
-| `pause`, `resume` | | |
-| `stop` | | yes |
+| `pause`, `resume` | `job_id` | cloud |
+| `stop` | `job_id` | yes |
 | `set_temp` | `nozzle`, `bed` (either may be absent; 0 turns off) | yes when heating |
 | `set_fan` | `pct` 0-100 (`fan/setSpeed`; while printing also `print/update`) | |
 | `set_light` | `on` | |
@@ -214,8 +258,8 @@ user-set Camera stream URL when one is set, otherwise the printer's own URL. Plu
 | `home` | `axes` (`xy`, `z` or `xyz`) | yes |
 | `motors_off` | | yes |
 | `console` | `script`: G-code lines (`gconsole.check`: only while Settings `console_enabled` is on, through Rinkhals, idle; moves, the fan, motors off and status commands only, never heating or a macro). Answers `{lines, error}`: Klipper's response lines after the send and Moonraker's error | |
-| `objects` | | |
-| `skip_objects` | `names` (each must be an object of the running file) | yes |
+| `objects` | `job_id` | |
+| `skip_objects` | `job_id`, `names` (each must be an object of the running file) | yes |
 | `slot_set` | `slot` (global index), `type`, `colour` (`#RRGGBB`) | |
 | `slot_feed`, `slot_retract` | `slot` | yes |
 | `auto_feed` | `ace` (unit id), `on` | |
@@ -226,8 +270,8 @@ user-set Camera stream URL when one is set, otherwise the printer's own URL. Plu
 | `rename` | `name` (1-32 UTF-8 bytes, no quotes, backslashes or angle brackets); idle printer only | yes |
 | `files` | | |
 | `file_details` | `name` | |
-| `file_print` | `name`, `auto_leveling`, `vibration_compensation`, `flow_calibration`, `timelapse`; `trays` and `filaments` (indexed by project filament, `-1` unused, `{colour, type}`) once a slot is picked in the Files tab, checked like the print setup (`printsetup.chosen_mapping`: another material family is refused) | yes |
-| `file_delete` | `names` | yes |
+| `file_print` | `name`, `revision` (listed size and timestamp, plus `cloud_ref` for cloud storage), `auto_leveling`, `vibration_compensation`, `flow_calibration`, `timelapse`; `trays` and `filaments` (indexed by project filament, `-1` unused, `{colour, type}`) once a slot is picked in the Files tab, checked like the print setup (`printsetup.chosen_mapping`: another material family is refused) | yes |
+| `file_delete` | `names`, optional `place`. Cloud storage also requires `cloud_refs` keyed by each exact selected name. The whole batch is refused if it includes the active or paused file. | yes |
 | `bridge_start`, `bridge_cancel` | `id` (of `status.data.bridge_pending`); Start runs `file_print` with the Print defaults, idle printer only | the banner's Start is the confirmation |
 | `videos` | (the time-lapse videos; also while printing) | |
 | `video_delete` | `name` (one video's file name: a plain name ending `.mp4`, at most 255 characters); also while printing | yes |
@@ -235,7 +279,8 @@ user-set Camera stream URL when one is set, otherwise the printer's own URL. Plu
 | `printers_found` | Settings > Printers' quick adds, read-only: `[{host, name, cloud}]` from the address in use, the address book, an SSDP search and (signed in) the cloud's printer list; nothing is probed | |
 | `checkup` | Settings > Requirements > Check again, read-only (checkup.py): one login attempt and the read-only status queries, Spoolman's `/health`, Anycubic Cloud's printer list | |
 | `spools` | | |
-| `bind`, `unbind` | `slot`, `spool_id` | |
+| `bind`, `unbind` | `slot`, `spool_id` for bind, `link_token` for Undo | |
+| `remember_tag` | `slot`, `spool_id`, `tag`, `link_token` | yes |
 | `stock` | `refresh` (optional) | |
 | `stock_assign` | `slot`, `spool_id`, `key` (the row's key from the `stock` reply) | yes |
 | `usage`, `usage_ack`, `usage_retry` | the ledger of filament use still to be booked in Spoolman (`usage`), marking an unconfirmed use as checked by hand (`usage_ack`, `id`), and Try again on a failed booking (`usage_retry`, `id`: reads the spool's used weight first and sends nothing when the earlier call landed) | |
@@ -244,15 +289,17 @@ Replies:
 
 | `cmd` | `result` |
 |---|---|
-| `files` | `{files: [{name, size, timestamp, thumbnail}]}`; storage is in `status.data.storage` |
+| `files` | `{files: [{name, size, timestamp, thumbnail, cloud_ref?}]}`; storage is in `status.data.storage` |
 | `file_details` | `{name, thumbnail, info, materials}`: thumbnail is a PNG data URL or `null`; `info` is `{estimated_s, layers, filament_g, layer_height, nozzle_temp, bed_temp, nozzle, printer_model, model_ok}` (numbers `null` when the file does not say); `materials` is one `{paint_index, material, colour, grams, slot, slot_type, slot_colour, check}` per filament, where `slot` is the `global_index` a print from the Files page would use (the same auto mapping as `file_print`, `null` when none) and `check` is `ok`, `differs` or `missing` (`files.plan`); `pick` is the slot picker's rows (`files.slot_choice`): `{filaments, slots, trays, colour_far}` in the print setup's shapes, `trays` starting on the slots the automatic mapping uses, one filament per loaded tool over Anycubic Cloud (no file details there), and `null` through Rinkhals (its print start takes only the file) |
+| `file_delete` | A fresh `files` list, or `{unverified: true, acknowledged: names}` after a successful delete whose verification failed. Only the list can be retried automatically. |
 | `file_print` | `{started: name}`; uses the slots picked (`trays`), else the automatic slot mapping from the loaded slots |
 | `videos` | `{videos: [{filename, name, created, duration, size, empty}]}`, newest first: `name` is the print, `created` unix seconds, `duration` seconds, `size` bytes, `empty` true when nothing was recorded (duration 0). No cover picture and no download: the printer has no known LAN route for either |
 | `video_delete` | `{deleted: name}`; the page then asks for `videos` again |
-| `objects` | `{filename, objects: [name], skipped: [name], shapes: {name: {center: [x, y] or null, polygon: [[x, y], ...]}}, bed: [[x, y], ...]}` for the running print; an error when none runs. `shapes` and `bed` (mm, printer coordinates) come from the G-code this plugin sent in this session (`gcode_check.objects`, kept in memory per printer and file name, the last 50); `{}` and `[]` otherwise. `status.data.can.skip` is false over Anycubic Cloud and through Rinkhals |
+| `objects` | `{filename, objects: [name], skipped: [name], shapes: {name: {center: [x, y] or null, polygon: [[x, y], ...]}}, bed: [[x, y], ...]}` for the running print; an error when none runs. `shapes` and `bed` (mm, printer coordinates) come from the G-code this plugin sent in this session (`gcode_check.objects`, kept in memory per printer and file name, the last 50); `{}` and `[]` otherwise. `status.data.can.skip` is false for unsupported models, over Anycubic Cloud and through Rinkhals |
 | `find_certificate` | `{found, source}` |
 | `checkup` | `[{id, state, reason, detail, action}]`: `id` `printer`, `login`, `certificate`, `printer_agents`, `spoolman`, `cloud`; `state` `pass`, `fail`, `off` (not configured); `reason` picks the page's fix text; `action` `allow_printer` / `allow_spoolman` when OrcaSlicer's permission is missing |
 | `spools` | `{spools, bindings}` |
+| `bind`, `unbind`, `stock_assign` | `bindings` and an opaque `link_token` when the user can undo the change. The service checks the original printer, server, slot and current Spoolman locations before Undo or Remember. |
 | `stock` | the stock list plus `available` and `reason` (`null`, `absent`, `stale`, `waiting`, `unsupported`); rows carry `bound_slot` |
 
 A command ends in one of three ways, from the printer's reply (`Service._answer`): confirmed

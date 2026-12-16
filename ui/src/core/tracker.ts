@@ -16,10 +16,14 @@ export interface RunOptions {
   label: string;
   cmd: string;
   args?: Record<string, unknown>;
+  /** A batch stays on the printer selected when it began. */
+  generation?: number;
   okText?: string;
   /** Shown instead of okText when the plugin answers {confirmed: false}: the command was sent, the printer has not reported yet. */
   sentText?: string;
   timeoutMs?: number;
+  /** Reconcile a late success with a fresh read. Never replay the original request. */
+  onLateSuccess?: () => void;
   /** E-stop: a second press is allowed while the first is still unanswered. */
   allowRepeat?: boolean;
   /** Errors reported by the caller itself (e.g. inline next to a form). */
@@ -34,12 +38,12 @@ export const DEFAULT_TIMEOUT_MS = 20_000;
 export class Tracker {
   readonly pending = reactive(new Map<string, Pending>());
 
-  private readonly send: (cmd: string, args: Record<string, unknown>) => Promise<any>;
+  private readonly send: (cmd: string, args: Record<string, unknown>, generation?: number) => Promise<any>;
   private readonly text: Text;
   private readonly show: Show;
   private readonly clock: Clock;
 
-  constructor(send: (cmd: string, args: Record<string, unknown>) => Promise<any>, text: Text, show: Show,
+  constructor(send: Tracker['send'], text: Text, show: Show,
     clock: Clock = { now: () => Date.now(), setTimeout: (fn, ms) => setTimeout(fn, ms) }) {
     this.send = send; this.text = text; this.show = show; this.clock = clock;
   }
@@ -55,7 +59,7 @@ export class Tracker {
     const done = () => { if (this.pending.get(o.key) === mine) this.pending.delete(o.key); };
     const timeoutMs = o.timeoutMs ?? DEFAULT_TIMEOUT_MS;
     let timedOut = false;
-    const sent = this.send(o.cmd, o.args ?? {});
+    const sent = this.send(o.cmd, o.args ?? {}, o.generation);
     const timeout = new Promise<'timeout'>(res => this.clock.setTimeout(() => res('timeout'), timeoutMs));
     try {
       const first = await Promise.race([sent.then(r => ({ r })), timeout]);
@@ -64,7 +68,10 @@ export class Tracker {
         done();
         this.notify('unknown', this.text('msg.unknown', { action: o.label, seconds: Math.round(timeoutMs / 1000) }), o.key);
         sent.then(
-          () => this.notify('info', this.text('msg.lateOk', { action: o.label }), o.key),
+          () => {
+            this.notify('info', this.text('msg.lateOk', { action: o.label }), o.key);
+            o.onLateSuccess?.();
+          },
           e => this.notify('error', this.text('msg.lateError', { action: o.label, error: message(e) }), o.key),
         );
         return { ok: false, reason: 'timeout' };

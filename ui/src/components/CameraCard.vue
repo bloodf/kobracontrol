@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue';
-import Button from 'primevue/button';
+import Button from '@orca-plugins/ui-foundation/src/ui/Button.vue';
 import { OuiCamera, OuiEmpty, OuiIcon, OuiPanel, OuiWidgetMaximize } from '@orca-plugins/ui-foundation/src/components';
 import { camera, cameraOff, settings } from '@orca-plugins/ui-foundation/src/icons';
 import * as bridge from '../core/bridge';
@@ -48,6 +48,8 @@ async function toggle() {
 const msg = computed(() => {
   if (!s.camError) return t('cam.starting');
   if (s.camReason === 'no_ffmpeg') return t('cam.reason.no_ffmpeg');
+  if (s.camReason === 'no_flv') return t('cam.reason.no_flv');
+  if (s.camReason === 'bad_input') return t('cam.reason.bad_input');
   if (s.camReason === 'no_stream') return t('cam.reason.no_stream');
   return t('cam.reason.failed', { error: s.camError });
 });
@@ -151,7 +153,7 @@ const alt = computed(() => t('cam.alt', { printer: printerName.value }));
         <video ref="vid" class="oui-camera-picture" :class="{ 'cam-hidden': !s.video }" muted autoplay playsinline disablepictureinpicture data-test="cam-video" :aria-label="alt"></video>
         <img v-if="!s.video && s.frame" class="oui-camera-picture" :src="s.frame" :alt="alt" draggable="false" @load="bridge.post({ type: 'frame_ack' })">
         <OuiEmpty v-else-if="!s.video" class="cam-empty" :state="s.camError ? 'error' : 'loading'" :icon="cameraOff" :title="msg" role="status" :data-reason="s.camReason">
-          <template v-if="s.camReason === 'no_ffmpeg' && !remote" #actions>
+          <template v-if="['no_ffmpeg', 'no_flv', 'bad_input'].includes(s.camReason) && !remote" #actions>
             <Button size="small" severity="secondary" :label="t('cam.ffmpegSettings')" data-test="cam-settings" @click="openSettings('cam-s-h')"><template #icon><OuiIcon :icon="settings" :size="14" /></template></Button>
           </template>
         </OuiEmpty>

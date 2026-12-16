@@ -116,7 +116,7 @@ class Base(unittest.TestCase):
 
     def run_cmd(self, cmd, timeout=8.0, **args):
         rid = "r%d" % len(self.published) + cmd + str(time.monotonic())
-        self.svc.submit(rid, cmd, args)
+        self.svc.submit(rid, cmd, args, self.svc.generation)
         return wait(lambda: next((m for m in self.published if m.get("type") == "reply" and m.get("id") == rid), None),
                     timeout)
 
@@ -228,6 +228,15 @@ class Connect(Base):
         reply = wait(lambda: next((m for m in self.published if m.get("id") == "x"), None))
         self.assertEqual(reply["error"], service.STALE)
 
+    def test_destructive_file_commands_never_default_to_the_current_printer(self):
+        for cmd, args in (("video_delete", {"name": "a.mp4"}), ("file_delete", {"names": ["a.gcode"]}),
+                          ("file_print", {"name": "a.gcode"})):
+            with mock.patch.object(self.svc, "cmd_" + cmd) as command:
+                self.svc.submit(cmd, cmd, args)
+                reply = wait(lambda: next((m for m in self.published if m.get("id") == cmd), None))
+                self.assertEqual(reply.get("error"), service.STALE)
+                command.assert_not_called()
+
     def test_unknown_command(self):
         self.assertIn("unknown command", self.run_cmd("__class__")["error"])
 
@@ -237,6 +246,43 @@ class LateAce(unittest.TestCase):
     connect's getInfo, before its ACE was there. Not a capture from that firmware (none exists yet): this fake
     answers the first getInfo with no boxes and later ones with the ACE and the spool holder, as KX-Bridge and
     Kobralink would see them by asking every poll."""
+
+    def test_spooler_distinguishes_waiting_holder_late_ace_and_disconnect(self):
+        state = kobra.State("Kobra X")
+        state.set_model("20030", "Kobra X")
+        held = {"type": "PLA", "color": [5, 4, 3], "private": "omit"}
+        conn = types.SimpleNamespace(connected=True, view=lambda: {**state.view(), "holder": held})
+        svc = types.SimpleNamespace(connections={"192.0.2.11:8000": conn})
+
+        def shared():
+            return service.Service.shared_printers(svc)[0]
+
+        def report(boxes):
+            state.apply("multiColorBox/report", {"state": "success", "data": {"multi_color_box": boxes}})
+
+        for _ in range(kobra.EMPTY_BOX_REPORTS):
+            report([None])
+        for _ in range(kobra.EMPTY_BOX_REPORTS):
+            self.assertFalse(shared()["boxes_reported"])
+            self.assertNotIn("holder", shared())
+            report([])
+        self.assertEqual(shared(), {"host": "192.0.2.11:8000", "device": "", "connected": True,
+                                    "boxes_reported": True, "boxes": [],
+                                    "holder": {"type": "PLA", "color": [5, 4, 3]}})
+        report([HOLDER_BOX, {**ACE0, "private": "omit", "slots": [
+            {"index": 2, "type": "PETG", "color": [1, 2, 3], "status": 5, "consumables_percent": 67,
+             "rfid": "private", "sku": "private", "url": "https://example.org/private"},
+            {"index": 3, "type": "https://example.org/private", "color": ["private"] * 3}]}])
+        row = shared()
+        self.assertNotIn("holder", row)
+        self.assertEqual([b["id"] for b in row["boxes"]], [-1, 0])
+        self.assertEqual(row["boxes"][1]["slots"][0], {"index": 2, "type": "PETG", "color": [1, 2, 3],
+                                                       "status": 5, "consumables_percent": 67})
+        self.assertNotIn("private", json.dumps(row))
+        conn.connected = False
+        self.assertFalse(shared()["boxes_reported"])
+        self.assertEqual(shared()["boxes"], [])
+        self.assertNotIn("holder", shared())
 
     def test_held_printers_and_their_slots_are_shared_with_spooler(self):
         fake = FakeKobra().start()
@@ -565,12 +611,38 @@ class PrintingCommands(Base):
         self.assertFalse(self.kinds() & {("axis", "move"), ("axis", "turnOff"), ("multiColorBox", "feedFilament"),
                                          ("print", "start"), ("print", "resume")})
 
+    def test_new_job_rejects_controls_confirmed_for_the_previous_run(self):
+        old = self.conn.view()["job_id"]
+        self.set_state("free")
+        self.set_state("printing")
+        for cmd in ("pause", "stop", "objects", "skip_objects"):
+            args = {"names": ["B"]} if cmd == "skip_objects" else {}
+            self.assertIn("print changed", self.run_cmd(cmd, job_id=old, **args)["error"])
+        self.assertFalse(self.kinds() & {("print", "pause"), ("print", "stop"), ("skip", "start"), ("file", "fileDetails")})
+
+    def test_skip_rechecks_job_after_object_lookup(self):
+        old = self.conn.view()["job_id"]
+
+        def changed(name):
+            self.set_state("free")
+            self.set_state("printing")
+            return {"objects_skip_parts": ["B"]}
+
+        with mock.patch.object(self.conn.printer, "file_details", changed):
+            self.assertIn("print changed", self.run_cmd("skip_objects", job_id=old, names=["B"])["error"])
+        self.assertFalse(self.sent("skip", "start"))
+
+    def test_unknown_printer_refuses_skip_before_asking_for_details(self):
+        self.conn.state.set_model("29999", "Unlisted")
+        self.assertIn("error", self.run_cmd("skip_objects", names=["B"]))
+        self.assertFalse(self.kinds() & {("skip", "start"), ("file", "fileDetails")})
+
     def test_pause_and_stop_carry_task_id(self):
         self.fake.reply("print", "pause", {}, state="paused")
         self.assertEqual(self.run_cmd("pause")["result"], {"confirmed": True})
         self.assertEqual(self.sent("print", "pause")[0]["data"], {"taskid": "42"})
         self.fake.reply("print", "stop", {}, state="stoped")
-        self.assertEqual(self.run_cmd("stop")["result"], {"confirmed": True})
+        self.assertEqual(self.run_cmd("stop", job_id=self.conn.view()["job_id"])["result"], {"confirmed": True})
 
     def test_printer_settings_refused_while_printing(self):
         """Print Assist and the printer's name change only on an idle printer."""
@@ -865,6 +937,16 @@ def start_mapping(test):
 
 
 class Files(Base):
+    def test_active_print_protects_the_whole_batch_before_the_lan_request(self):
+        self.fake.reply("file", "listLocal", {"records": []}, code=200)
+        self.fake.reply("file", "deleteBatch", {}, code=200)
+        for state in ("printing", "paused"):
+            self.set_state(state)
+            self.assertIn("a.gcode", self.run_cmd("file_delete", names=["b.gcode", "a.gcode"])["error"])
+            self.assertFalse(self.sent("file", "deleteBatch"))
+        self.assertIn("files", self.run_cmd("file_delete", names=["b.gcode"])["result"])
+        self.assertEqual(len(self.sent("file", "deleteBatch")), 1)
+
     def test_list_details_delete_print(self):
         records = [{"filename": "a.gcode", "size": 10, "timestamp": 2}, {"filename": "b.gcode", "size": 5, "timestamp": 1}]
         self.fake.reply("file", "listLocal", {"records": records}, code=200)
