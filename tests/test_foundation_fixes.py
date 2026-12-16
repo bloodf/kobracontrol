@@ -20,12 +20,8 @@ import wizard  # noqa: E402
 
 class VendoredVersion(unittest.TestCase):
     def test_kobra_reports_the_foundation_it_vendors(self):
-        """ui/package.json pins the foundation it vendors from: the published GitHub tag (orca-ui-foundation#vX) or, until
-        that tag is pushed, the packed tarball of the same version (orca-plugins-ui-foundation-X.tgz, 6.0.0 before its push)."""
         with open(os.path.join(ROOT, "ui", "package.json"), encoding="utf-8") as f:
-            text = f.read()
-        tag, tarball = "orca-ui-foundation#v%s\"" % plugin.FOUNDATION, "orca-plugins-ui-foundation-%s.tgz\"" % plugin.FOUNDATION
-        self.assertTrue(tag in text or tarball in text, "ui/package.json pins neither %s nor %s" % (tag, tarball))
+            self.assertIn("orca-ui-foundation#v%s\"" % plugin.FOUNDATION, f.read())
 
 
 class MeshUpdates(unittest.TestCase):
