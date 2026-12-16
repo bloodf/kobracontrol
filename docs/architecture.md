@@ -108,8 +108,8 @@ once when it moved; Spooler does the same with Kobra Control's.
 | `kobra.py` | Credential recovery, printer commands, upload, print start, `State` (reports folded into one view) | no |
 | `ace.py` | ACE and print-head slot model, slot mapping for a print, drying | no |
 | `bambu.py` | Translates the view to the Device tab's status JSON and Device tab commands to printer commands | no |
-| `fmp4.py` | The printer's HTTP-FLV (H.264) as fragmented MP4 for the page's player | no |
-| `camera.py` | For the tab: `Relay` (the stream, through `fmp4.py`, to the page's player) and the `ffmpeg` to JPEG fallback | no |
+| `fmp4.py` | The printer's HTTP-FLV (H.264) as fragmented MP4 for the page's player; splits the fragmented MP4 ffmpeg writes; joins fragments into about 15 messages a second | no |
+| `camera.py` | For the tab, one reader at a time (`Service._camera_tick` picks it): `MjpegRelay` (plain HTTP MJPEG, no ffmpeg), `Relay` (HTTP-FLV through `fmp4.py` to the page's player, no ffmpeg), `FfmpegRelay` (RTSP, HTTPS or a login: ffmpeg copies the H.264 to the same player) and `Camera` (the fallback: ffmpeg to JPEG). Pictures are capped at 30 a second | no |
 | `cloud_camera.py` | Anycubic Cloud camera: per-printer features (the printers list's `features`, else `/v5/printer/home` `data.printer.features`), order 1001 for an Agora ticket, the bundled Agora Web SDK (`agora-rtc.min.js`) in parts; the page plays it (`ui/src/core/cloudCamera.ts`). Never a `stopCapture` | no |
 | `files.py` | Printer file list, details, delete, print; time-lapse video list and delete | no |
 | `spoolman.py`, `peers.py`, `spooler_bridge.py`, `stockview.py`, `usage.py` | Spoolman, Spooler presence and stock, filament use | no |
@@ -179,12 +179,12 @@ Page to plugin:
 | type | fields | effect |
 |---|---|---|
 | `hello` | `id`, `retry` | resolve the printer, connect, send `config`; a connection that already failed answers its last error at once and keeps its retry delay, unless `retry` is `true` (the page's Retry button), which tries again now and answers at that attempt's result; the result carries `source` (`override`, `remembered`, `preset`, `discovered`) and `note` (one line when the preset's address was not the printer); when no Kobra X is found the error reply has `no_target: true` and `candidates` (`[{ip, name, model}]`, when several answered: the page offers them and sends `cmd choose_printer {host}`) and `pending` (addresses found that OrcaSlicer does not let the plugin reach yet: the page sends `allow_hosts {id, hosts}` once, which the plugin handles on the UI thread so OrcaSlicer's dialog shows at once and a Yes is saved, then says hello again); `cmd search_printer` searches again; with no certificate it has `no_certificate: true`. The `offline` message carries `retry_at` (unix s of the next automatic attempt, 0 when none is planned) |
-| `lease` | `camera`, `stock`, `mse`, `hidden` | keep status updates coming (sent when one of these changes and renewed every 10 s while the page shows, lapses after 25 s; `hidden`: the page is hidden, the lease ends at once); camera on or off; `stock`: the Stock tab or the Dashboard is on screen (the slot cards and the printer picture show the linked spools); `mse`: the page plays H.264 itself (Media Source Extensions), so the camera uses `Relay`, else `ffmpeg` |
+| `lease` | `camera`, `stock`, `mse`, `hidden` | keep status updates coming (sent when one of these changes and renewed every 10 s while the page shows, lapses after 25 s; `hidden`: the page is hidden, the lease ends at once); camera on or off; `stock`: the Stock tab or the Dashboard is on screen (the slot cards and the printer picture show the linked spools); `mse`: the page plays H.264 itself (Media Source Extensions), so the camera uses `Relay` or `FfmpegRelay`, else pictures |
 | `cmd` | `id`, `cmd`, `args`, `gen` | run `Service.cmd_<cmd>(**args)` for printer generation `gen` |
 | `frame_ack` | | the page has shown the last camera frame |
-| `video_ack` | | the page took one fragment of the built-in player's stream (Relay drops to the next keyframe while 30 are unacknowledged) |
-| `video_reset` | | the page's player (re)attached or got a fragment without an init segment: Relay sends the current init again |
-| `video_error` | | the page's player can't play this stream: the plugin uses `ffmpeg` for it for 60 s, or until the camera is turned off |
+| `video_ack` | | the page took one `video` message of the built-in player's stream (the reader drops to the next keyframe while 45 are unacknowledged) |
+| `video_reset` | | the page's player (re)attached or got a fragment without an init segment: the reader sends the current init again |
+| `video_error` | | the page's player can't play this stream: the plugin sends it as pictures (`ffmpeg`) for 60 s, or until the camera is turned off; a Camera stream URL stays so for the session |
 | `save_settings` | `id`, `settings`, `printer_guard` for printer edits | validate and store settings; `printers` (`[{id, name, host, cloud, camera_url?}]`, names made unique, a repeated address or cloud id dropped, a blank `camera_url` omitted) and `active_printer` are Settings > Printers: the printer in use stands for `host`, `printer_name`, `cloud_printer` and `camera_url` (`settings.Store.effective`, and an edit of those goes to it), the tab switches to it (`set_target`: new generation, old connection released once no print sent there is still tracked, camera stopped) and the printer agents re-attach (`plugin.follow_selection`); Print and Send go to it (`plugin.selected_host`). An empty list is one printer, as before. `camera_url` (`""` or an http, https or rtsp URL) replaces the stream the printer announces; a new host is asked for on the UI thread |
 | `ui_language` | `value` | store the page's language choice |
 | `bridge_new_key` | `id` | replace the upload bridge's API key; answers `{renewed}` and a new `config` |
@@ -197,8 +197,8 @@ Plugin to page:
 |---|---|
 | `reply` | `id`, `result` or `error` |
 | `status` | `data` (below), `gen` |
-| `video` | `codec` and `init` (base64 init segment: a new stream, the player starts over), else `data` (base64 fragment, one frame) and `key` (it starts with a keyframe) |
-| `frame` | `image` (JPEG data URL, the `ffmpeg` fallback) |
+| `video` | `codec` and `init` (base64 init segment: a new stream, the player starts over), else `data` (base64, one to four fragments of one frame each) and `key` (it starts with a keyframe; a keyframe is never inside another message) |
+| `frame` | `image` (JPEG data URL: an MJPEG stream, or the `ffmpeg` fallback) |
 | `camera_error` | `error`, `reason` (`no_ffmpeg`, `no_stream`, `no_flv`, `bad_input`, `failed`) |
 | `config` | `settings`, `certificate` (`{found, source}`), `spooler`, `version`, `limits` (`{nozzle_max, bed_max}`), `bridge` (`{enabled, running, port, host, key, error}`). The Device tab's copy has an empty `key` and camera URLs without a user name or password (`[hidden]@`); a save from it keeps the stored camera URLs |
 | `requirements` | `checking`, `items` (`[{id, state, details}]`: `id` `ffmpeg`, `anycubic_slicer`, `printer_agents`, `spoolman`, `certificate`, `spooler` (the last two as the config just read them); `state` `ok`, `missing`, `unknown` = not checked yet; for `printer_agents` `missing` means not detected), `copies` (`[{path, version}]`: other installed Kobra Control copies, copies.py, looked for with the file checks). Sent after `hello`, `save_settings` and `check_requirements` (each also sends `config` first), and when a check finishes. The file checks run once on their own thread (requirements.py) and are cached until Check again or a Settings save; without ffmpeg the monitor never starts the camera |
@@ -402,7 +402,8 @@ is written around that:
   compares one host per entry, and the Plugins dialog refuses wildcards (docs/HLSD/plugin-permissions.md,
   "Persistence and editing"). There is no CIDR or "local network" grant, so the found printer's address
   cannot be declared at load before it is known.
-- When the page's player can't play the camera, the tab starts `ffmpeg`, which OrcaSlicer matches by its full command line.
+- RTSP, HTTPS and whatever the built-in readers can't play start `ffmpeg`, which OrcaSlicer matches by its full command
+  line: copying a stream and turning it into pictures are two commands, so a fallback between them can ask twice.
 
 `tests/audit_guard.py` models these checks so the tests run Print, Send, Find certificate and
 connect under them. It is a model: only a real OrcaSlicer shows the real behaviour.

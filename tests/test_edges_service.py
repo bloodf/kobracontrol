@@ -186,7 +186,7 @@ def bare_service(case, **kw):
     def no_fetch(host, port=18910):
         raise kobra.KobraError("no network in this test")
     args = dict(cert_dir=_tmpdir(case), tls=lambda: None, http_port=1, mqtt_port=1, fetch=no_fetch,
-                camera_factory=ts.FakeCamera, relay_factory=ts.FakeCamera, spoolman_factory=FakeSm,
+                camera_factory=ts.FakeCamera, relay_factory=ts.FakeCamera, spoolman_factory=FakeSm, **ts.MORE_READERS,
                 search=lambda: [])
     args.update(kw)
     svc = service.Service(published.append, logs.append, **args)

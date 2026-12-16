@@ -638,24 +638,41 @@ def same_printer_host(stream_host, printer_host, resolve=None):
     return False
 
 
-def stream_needs_ffmpeg(url):
-    """True when the page's player cannot take this stream (RTSP, HTTPS, or MJPEG). "" does not: with no URL,
-    Relay says there is no stream, and ffmpeg is not required for that. ui/src/core/stream.ts matches this."""
+def mjpeg_shape(url):
+    """True when the URL names an MJPEG stream (mjpg-streamer's action=stream, a .mjpeg or .mjpg path), whatever its
+    scheme or login: pictures, never H.264 to copy."""
     text = (url or "").strip().lower()
-    if not text:
-        return False
-    if text.startswith(("rtsp://", "https://")) or "action=stream" in text:
-        return True
     try:
-        parts = urllib.parse.urlsplit(text)
+        return "action=stream" in text or urllib.parse.urlsplit(text).path.endswith((".mjpeg", ".mjpg"))
     except ValueError:
+        return False
+
+
+def _has_login(text):
+    try:
+        return "@" in urllib.parse.urlsplit(text).netloc
+    except ValueError:   # "http://[hidden]@host" (public_url) among them
         return True
-    return "@" in parts.netloc or parts.path.endswith((".mjpeg", ".mjpg"))   # Relay sends no user name or password
+
+
+def is_mjpeg_url(url):
+    """True for an MJPEG stream camera.MjpegRelay reads itself: plain HTTP, no user name or password.
+    ui/src/core/stream.ts matches this."""
+    text = (url or "").strip().lower()
+    return text.startswith("http://") and mjpeg_shape(text) and not _has_login(text)
+
+
+def stream_needs_ffmpeg(url):
+    """True when only ffmpeg can open this stream: RTSP, HTTPS, or a user name and password (the plugin's own readers
+    send none). "" does not: with no URL, Relay says there is no stream, and ffmpeg is not required for that.
+    ui/src/core/stream.ts matches this."""
+    text = (url or "").strip().lower()
+    return bool(text) and (text.startswith(("rtsp://", "https://")) or _has_login(text))
 
 
 def relay_candidate(url):
-    """Relay reads HTTP FLV, and "" (it then reports no stream). RTSP, HTTPS and MJPEG go to ffmpeg."""
-    return not stream_needs_ffmpeg(url)
+    """Relay reads HTTP FLV, and "" (it then reports no stream). MJPEG has its own reader, the rest goes to ffmpeg."""
+    return not stream_needs_ffmpeg(url) and not is_mjpeg_url(url)
 
 
 def camera_override(target, host):

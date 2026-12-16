@@ -1,7 +1,15 @@
-"""The Kobra Control tab's camera: ffmpeg turns the printer's RTSP (or HTTP-FLV) stream into MJPEG on its
-stdout (a pipe read with os.read, never a file object on a descriptor), split here into JPEG frames. Free of the `orca` module. Ported in spirit from Kobralink's
-camera.ts and KX-Bridge's camera.py (both GPL-3.0): the same low-latency input flags, restart with
-backoff, and a restart when the printer rotates the stream token (`State.view()["camera_url_rev"]`).
+"""The Kobra Control tab's camera: four readers, one running at a time (service.Service._camera_tick picks it).
+Free of the `orca` module.
+
+    Relay         the printer's HTTP-FLV as fragmented MP4 for the page's own player; no ffmpeg
+    FfmpegRelay   RTSP, HTTPS or a stream with a login, its H.264 copied (not decoded) by ffmpeg into the same player
+    MjpegRelay    plain HTTP MJPEG (Rinkhals' mjpg-streamer, go2rtc) as JPEG frames; no ffmpeg
+    Camera        the fallback for anything else: ffmpeg decodes it and encodes JPEG frames
+
+Camera: ffmpeg turns the stream into MJPEG on its stdout (a pipe read with os.read, never a file object on a
+descriptor), split here into JPEG frames. Ported in spirit from Kobralink's camera.ts and KX-Bridge's camera.py (both
+GPL-3.0): the same low-latency input flags, restart with backoff, and a restart when the printer rotates the stream
+token (`State.view()["camera_url_rev"]`).
 
     cam = Camera(get_url, on_frame, ffmpeg_path, on_error)
     cam.start()   # while the tab wants the camera; call again to renew (it stops itself after idle_s)
@@ -14,9 +22,9 @@ on_error(reason, text): "no_ffmpeg", "no_flv", "bad_input", "no_stream" or "fail
 Called again only when the reason or text changes. "no_ffmpeg" ends the reader:
 it is reported once, not looked up again every second (the service marks ffmpeg missing and stops asking).
 
-Relay is the default without ffmpeg: it reads the printer's HTTP-FLV itself and hands fragmented MP4 to the
-page's own player (fmp4.py). Same start/stop/close; on_video({"codec", "init"}) then on_video({"data"}); its
-on_error adds "unsupported" (the stream is not FLV/H.264: use ffmpeg instead).
+The others have the same start/stop/close. Relay and FfmpegRelay call on_video({"codec", "init"}), then
+on_video({"data", "key"}) with the fragments fmp4.py makes; MjpegRelay calls on_frame as Camera does. Their on_error adds
+"unsupported": this reader can't play the stream, use the next one.
 """
 
 import http.client
@@ -35,7 +43,7 @@ import diagnostics
 import fmp4
 from i18n import tr
 
-MAX_FPS = 5.0
+MAX_FPS = 30.0
 # Windows: ffmpeg is a console program; started from OrcaSlicer (a GUI app) it would flash a console window each time
 NO_WINDOW = {"creationflags": subprocess.CREATE_NO_WINDOW} if sys.platform == "win32" else {}
 ACK_TIMEOUT = 5.0
@@ -43,10 +51,11 @@ EXTRA_DIRS = ("/opt/homebrew/bin", "/usr/local/bin", "/usr/bin")   # a GUI app's
 MAX_FRAME = 4 * 1024 * 1024
 SOI, EOI = b"\xff\xd8", b"\xff\xd9"
 POLL = 0.1
+PACE = (0.002, 0.05)   # s the frame sender sleeps towards the next frame's due time, at least and at most
 
 
-def argv(url, ffmpeg="ffmpeg"):
-    """The exact command line (a list, never a shell string; OrcaSlicer matches it verbatim)."""
+def _input_args(url):
+    """ffmpeg's low-latency options and `-i url`; ValueError when it is not a stream URL."""
     if not isinstance(url, str) or not url.lower().startswith(("rtsp://", "http://", "https://")) \
             or "://" in url and not url.split("://", 1)[1]:
         raise ValueError(tr("not a camera stream URL"))
@@ -58,8 +67,23 @@ def argv(url, ffmpeg="ffmpeg"):
     else:
         base += ["-protocol_whitelist", "http,https,tcp,tls",
                  "-use_wallclock_as_timestamps", "1", "-probesize", "500000", "-analyzeduration", "500000"]
-    return [ffmpeg, "-nostdin", "-hide_banner", "-loglevel", "warning", *base, "-i", url, "-an",
-            "-vf", "fps=10,scale=640:-2", "-f", "image2pipe", "-vcodec", "mjpeg", "-q:v", "5",
+    return ["-nostdin", "-hide_banner", "-loglevel", "warning", *base, "-i", url]
+
+
+def argv(url, ffmpeg="ffmpeg"):
+    """The exact command line (a list, never a shell string; OrcaSlicer matches it verbatim)."""
+    return [ffmpeg, *_input_args(url), "-an", "-vf", "fps=30,scale='min(1280,iw)':-2", "-f", "image2pipe",
+            "-vcodec", "mjpeg", "-q:v", "5", "-flush_packets", "1", "pipe:1"]
+
+
+# frag_every_frame: with frag_keyframe alone ffmpeg holds a fragment until the next keyframe, so the picture would come
+# in bursts of a whole GOP (1 to 10 s on usual cameras) instead of frame by frame.
+MOVFLAGS = "frag_keyframe+empty_moov+default_base_moof+omit_tfhd_offset+frag_every_frame"
+
+
+def argv_fmp4(url, ffmpeg="ffmpeg"):
+    """FfmpegRelay's command line: the same input, its video copied as it is into fragmented MP4."""
+    return [ffmpeg, *_input_args(url), "-an", "-c:v", "copy", "-f", "mp4", "-movflags", MOVFLAGS,
             "-flush_packets", "1", "pipe:1"]
 
 
@@ -83,27 +107,35 @@ def missing_flv(text):
     return bool(_NO_FLV.search(text))
 
 
+def _launch(popen, cmd):
+    """(process, read end of its stdout): pipes as Camera._session makes them, its error output dropped. Whatever the
+    launch raises (OSError when ffmpeg can't start) leaves no pipe open."""
+    out_r, out_w = os.pipe()
+    try:
+        return popen(cmd, stdin=subprocess.DEVNULL, stdout=out_w, stderr=subprocess.DEVNULL, **NO_WINDOW), out_r
+    except BaseException:
+        os.close(out_r)
+        raise
+    finally:
+        os.close(out_w)   # the child has its copy: EOF comes when ffmpeg ends
+
+
 SNAPSHOT_S = 8.0   # s one picture may take: ffmpeg is killed after that
 
 
 def snapshot(url, ffmpeg, timeout=SNAPSHOT_S, popen=subprocess.Popen):
-    """One JPEG from the stream (ffmpeg stops after the first frame), or None (no stream URL, ffmpeg not started or no
-    frame in time). Pipes as Camera._session makes them, each closed on every path."""
+    """One JPEG from the stream for a Printers card, 640 px wide (ffmpeg stops after the first frame), or None (no
+    stream URL, ffmpeg not started or no frame in time). The pipe is closed on every path."""
     try:
         cmd = argv(url, ffmpeg)
     except ValueError:
         return None
+    cmd[cmd.index("-vf") + 1] = "scale=640:-2"
     cmd[-1:-1] = ["-frames:v", "1"]
-    out_r, out_w = os.pipe()
     try:
-        proc = popen(cmd, stdin=subprocess.DEVNULL, stdout=out_w, stderr=subprocess.DEVNULL, **NO_WINDOW)
-    except BaseException as e:   # the read end too, whatever the launch raised
-        os.close(out_r)
-        if isinstance(e, OSError):
-            return None
-        raise
-    finally:
-        os.close(out_w)
+        proc, out_r = _launch(popen, cmd)
+    except OSError:
+        return None
     killer = threading.Timer(timeout, Camera._kill, (proc,))
     killer.daemon = True
     killer.start()
@@ -127,7 +159,8 @@ class FrameSplitter:
     """Cuts a byte stream into JPEGs at SOI/EOI markers; bytes before the first SOI are dropped."""
 
     def __init__(self, limit=MAX_FRAME):
-        self.buf, self.limit = b"", limit
+        self.buf, self.limit = bytearray(), limit
+        self.scanned = 0   # an unfinished frame's bytes already searched for EOI: never searched twice
 
     def feed(self, chunk):
         self.buf += chunk
@@ -135,14 +168,16 @@ class FrameSplitter:
         while True:
             start = self.buf.find(SOI)
             if start < 0:
-                self.buf = self.buf[-1:] if self.buf.endswith(SOI[:1]) else b""
+                self.buf = bytearray(SOI[:1] if self.buf.endswith(SOI[:1]) else b"")
                 return frames
-            end = self.buf.find(EOI, start + 2)
+            end = self.buf.find(EOI, max(start + 2, self.scanned))
             if end < 0:
-                self.buf = self.buf[start:] if len(self.buf) - start <= self.limit else b""
+                del self.buf[:start if len(self.buf) - start <= self.limit else len(self.buf)]
+                self.scanned = max(0, len(self.buf) - 1)
                 return frames
-            frames.append(self.buf[start:end + 2])
-            self.buf = self.buf[end + 2:]
+            frames.append(bytes(self.buf[start:end + 2]))
+            del self.buf[:end + 2]
+            self.scanned = 0
 
 
 class Camera:
@@ -159,7 +194,7 @@ class Camera:
         self._closed = False
         self._touched = 0.0
         self._latest = None
-        self._awaiting, self._sent_at = False, 0.0
+        self._awaiting, self._sent_at, self._due = False, 0.0, 0.0
         self._last_error = None
 
     def set_ffmpeg(self, path):
@@ -366,18 +401,21 @@ class Camera:
         return got[0], diagnostics.mask(tail[0])[:512], changed
 
     def _send(self):
-        stop = self._stop
+        stop, period = self._stop, 1.0 / MAX_FPS
         while not stop.is_set():
             with self._cond:
                 now = self.clock()
-                due = self._sent_at + 1.0 / MAX_FPS
                 held = self._awaiting and now - self._sent_at < ACK_TIMEOUT
-                if self._latest is None or held or now < due:
-                    wait = POLL if self._latest is None or held else due - now
-                    self._cond.wait(min(wait, POLL))
+                if self._latest is None or held:   # a new frame or an ack ends the wait at once
+                    self._cond.wait(POLL)
+                    continue
+                if now < self._due:
+                    self._cond.wait(min(max(PACE[0], self._due - now), PACE[1]))
                     continue
                 frame, self._latest = self._latest, None
                 self._awaiting, self._sent_at = True, now
+                # From the due time, not from now: waking a little late each time must not add up to a lower rate.
+                self._due = max(self._due, now - period / 2) + period
             try:
                 self.on_frame(frame)
             except Exception as e:
@@ -387,7 +425,8 @@ class Camera:
 STALL_S = 10.0   # no bytes for this long: the stream is dead, reconnect
 RECONNECT_S = 0.5
 STEADY_S = 5.0   # a connection that played this long resets the backoff; a shorter one counts as a failure
-MAX_UNACKED = 30   # fragments the page has not acknowledged (3 s at 10 fps): drop to the next keyframe
+START_S = 15.0   # FfmpegRelay: an ffmpeg that copies nothing for this long is given up on
+MAX_UNACKED = 45   # messages the page has not acknowledged (3 s of batches at 30 fps): drop to the next keyframe
 
 
 class Relay(Camera):
@@ -395,8 +434,11 @@ class Relay(Camera):
     Reconnects when the stream drops, starts over when the printer rotates the stream token (a new URL), and
     sends nothing before the first keyframe. resend_init(): a page player that (re)attached gets the current
     stream's init segment again (it then skips fragments up to the next keyframe). ack(): the page took a
-    fragment; while MAX_UNACKED are outstanding, fragments are dropped up to the next keyframe. stop() and close()
-    return at once (the threads wind down on their own), so the UI thread never waits on the network."""
+    message (fmp4.FragmentBatch: up to four frames); while MAX_UNACKED are outstanding, they are dropped up to the next
+    keyframe. stop() and close() return at once (the threads wind down on their own), so the UI thread never waits on
+    the network."""
+
+    FINAL = ()   # the errors that end the reader instead of a retry
 
     def __init__(self, get_url, on_video, on_error=None, connect=http.client.HTTPConnection, backoff=(2.0, 60.0),
                  idle_s=15.0, log=print, clock=time.monotonic):
@@ -426,6 +468,9 @@ class Relay(Camera):
     def _send(self):   # Camera's frame pacing is not needed: every fragment goes out, the decoder needs them all
         self._stop.wait()
 
+    def _readable(self, url):
+        return isinstance(url, str) and url.lower().startswith("http://") and bool(url[7:])
+
     def _run(self):
         stop, fails = self._stop, 0
         try:
@@ -433,7 +478,7 @@ class Relay(Camera):
                 if self.clock() - self._touched > self.idle_s:
                     return
                 url = self.get_url()
-                if not isinstance(url, str) or not url.lower().startswith("http://") or not url[7:]:
+                if not self._readable(url):
                     self._fail("no_stream", tr("the printer has not announced a camera stream"))
                     stop.wait(0.5)
                     continue
@@ -447,6 +492,8 @@ class Relay(Camera):
                     continue
                 if not got:   # a stream that plays a moment and drops backs off quietly, without an error
                     self._fail(reason, text or tr("the camera stream ended"))
+                    if reason in self.FINAL:
+                        return
                 fails += 1
                 stop.wait(min(self.backoff[0] * 2 ** (fails - 1), self.backoff[1]))
         finally:
@@ -460,6 +507,9 @@ class Relay(Camera):
         self._sgen += 1
         gen = self._sgen
 
+        def over():   # stopped, or a newer connection took over
+            return done.is_set() or gen != self._sgen
+
         def pump():
             conn = None
             try:
@@ -472,22 +522,9 @@ class Relay(Camera):
                 resp = conn.getresponse()
                 if resp.status not in (200, 206):
                     raise fmp4.FlvError("HTTP %d" % resp.status)
-                remux = fmp4.Remuxer()
-                if done.is_set() or gen != self._sgen:   # a newer connection took over: its init segment stays
-                    return
-                self._init = None
-                while not done.is_set():
-                    chunk = resp.read1(65536)
-                    if not chunk:
-                        return
-                    for event in remux.feed(chunk):
-                        if done.is_set():
-                            return
-                        if not box["got"]:
-                            box["got"], self._last_error = True, None
-                        if gen != self._sgen:   # a newer connection took over
-                            return
-                        self._emit(event)
+                if not over():   # else the newer connection's init segment stays
+                    self._init = None
+                    self._read(resp, over, lambda: self._played(box))
             except fmp4.Unsupported as e:
                 box.update(reason="unsupported", error=str(e))
             except (OSError, ValueError, struct.error, http.client.HTTPException) as e:   # FlvError is a ValueError
@@ -498,14 +535,7 @@ class Relay(Camera):
 
         worker = threading.Thread(target=pump, daemon=True, name="kobracontrol-camera-relay")
         worker.start()
-        changed = False
-        while not stop.is_set() and worker.is_alive():
-            if self.clock() - self._touched > self.idle_s:
-                stop.set()
-            elif self.get_url() != url:
-                changed = True
-                break
-            stop.wait(POLL)
+        changed = self._attend(worker, url, stop)
         done.set()
         if box["sock"] is not None:
             try:
@@ -514,6 +544,40 @@ class Relay(Camera):
                 pass
         worker.join(2)
         return box["got"], box["reason"], box["error"], changed
+
+    def _attend(self, worker, url, stop, give_up=lambda: False):
+        """Wait while the worker reads: until it ends, we stop, nobody watches, give_up() says so, or the URL changes
+        (True then)."""
+        while not stop.is_set() and worker.is_alive() and not give_up():
+            if self.clock() - self._touched > self.idle_s:
+                stop.set()
+            elif self.get_url() != url:
+                return True
+            stop.wait(POLL)
+        return False
+
+    def _played(self, box):
+        if not box["got"]:
+            box["got"], self._last_error = True, None
+
+    def _read(self, resp, over, played):
+        self._pour(lambda: resp.read1(65536), fmp4.Remuxer(), over, played)
+
+    def _pour(self, read, parser, over, played):
+        """The stream's chunks through the parser (its init and fragments) to the page, until it ends or over()."""
+        batch = fmp4.FragmentBatch(self._emit, self.clock)
+        while not over():
+            chunk = read()
+            if not chunk:
+                break
+            for event in parser.feed(chunk):
+                if over():
+                    return
+                if event[0] == "media":
+                    played()
+                batch.add(event)
+        if not over():
+            batch.flush()
 
     def _emit(self, event):
         if event[0] == "init":
@@ -539,3 +603,96 @@ class Relay(Camera):
             self.on_frame(message)
         except Exception as e:
             self.log("kobracontrol camera: on_video raised %r" % (e,))
+
+
+class FfmpegRelay(Relay):
+    """A stream only ffmpeg can open (RTSP, HTTPS, a login), its H.264 copied as it is into fragmented MP4 for the
+    page's player: the stream's own frame rate, and next to no CPU because nothing is decoded. "unsupported" (not
+    H.264, or an ffmpeg that ends or copies nothing before the first frame) ends it: Camera takes the stream then. A
+    URL that played before is retried instead ("failed"): that camera is only away for a moment."""
+
+    FINAL = ("unsupported", "no_ffmpeg")
+
+    def __init__(self, get_url, on_video, ffmpeg_path="", on_error=None, popen=subprocess.Popen, backoff=(2.0, 60.0),
+                 idle_s=15.0, log=print, clock=time.monotonic):
+        super().__init__(get_url, on_video, on_error, backoff=backoff, idle_s=idle_s, log=log, clock=clock)
+        self.ffmpeg_path, self.popen = ffmpeg_path, popen
+        self._good_url = None   # the last URL that played
+
+    _join = Camera._join   # waits for the run thread, which kills ffmpeg: none is left behind
+
+    def _readable(self, url):
+        try:
+            return bool(argv_fmp4(url))
+        except ValueError:
+            return False
+
+    def _session(self, url, stop):
+        """As Relay._session, with ffmpeg's stdout for the connection."""
+        exe = find_ffmpeg(self.ffmpeg_path)
+        if exe is None:
+            return False, "no_ffmpeg", tr("ffmpeg was not found"), False
+        try:
+            proc, out_r = _launch(self.popen, argv_fmp4(url, exe))
+        except OSError as e:
+            return False, "unsupported", str(e), False
+        self._proc, self._init = proc, None
+        done, began = threading.Event(), self.clock()
+        box = {"got": False, "reason": "failed", "error": tr("ffmpeg ended")}
+
+        def pump():
+            try:
+                self._pour(lambda: os.read(out_r, 65536), fmp4.Mp4FragmentSplitter(), done.is_set,
+                           lambda: self._played(box))
+            except fmp4.Unsupported as e:
+                box.update(reason="unsupported", error=str(e))
+            except (OSError, ValueError, struct.error) as e:
+                box["error"] = str(e) or type(e).__name__
+
+        worker = threading.Thread(target=pump, daemon=True, name="kobracontrol-camera-io")
+        worker.start()
+        changed = self._attend(worker, url, stop, lambda: not box["got"] and self.clock() - began > START_S)
+        done.set()
+        self._kill(proc)
+        worker.join(2)
+        try:
+            os.close(out_r)
+        except OSError:
+            pass
+        self._proc = None
+        if box["got"]:
+            self._good_url = url
+        elif url != self._good_url:
+            box["reason"] = "unsupported"
+        return box["got"], box["reason"], box["error"], changed
+
+
+class MjpegRelay(Relay):
+    """A plain HTTP MJPEG stream (Rinkhals' mjpg-streamer, go2rtc) read here, no ffmpeg: its JPEG pictures go to the
+    page as they are, paced and acknowledged as Camera's. "unsupported" when the answer is not MJPEG."""
+
+    _send, ack = Camera._send, Camera.ack
+
+    def _join(self):
+        super()._join()
+        with self._cond:
+            self._latest, self._awaiting = None, False
+            self._cond.notify_all()
+
+    def _read(self, resp, over, played):
+        if not (resp.getheader("Content-Type") or "").strip().lower().startswith("multipart/x-mixed-replace"):
+            raise fmp4.Unsupported("not an MJPEG stream")
+        splitter, unread = FrameSplitter(), 0   # unread: bytes since the last picture
+        while not over():
+            chunk = resp.read1(65536)
+            if not chunk:
+                return
+            frames, unread = splitter.feed(chunk), unread + len(chunk)
+            if frames and not over():
+                unread = 0
+                played()
+                with self._cond:
+                    self._latest = frames[-1]   # only the newest of a burst matters
+                    self._cond.notify_all()
+            elif unread > MAX_FRAME:
+                raise fmp4.Unsupported("no JPEG pictures in the stream")

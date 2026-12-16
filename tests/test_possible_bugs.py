@@ -69,7 +69,8 @@ class OpenDropRace(unittest.TestCase):
 
 
 class HttpsCamera(test_service.Base):
-    """3: an https stream with the page's player on goes to ffmpeg (Relay reads http only) instead of looping."""
+    """3: an https stream with the page's player on goes to ffmpeg (Relay reads http only) instead of looping: copied
+    for the player, decoded to pictures when that can't be done."""
 
     def test_https_goes_to_ffmpeg(self):
         url = "https://127.0.0.1:18088/live/t"
@@ -77,6 +78,8 @@ class HttpsCamera(test_service.Base):
                                          "data": {"urls": {"rtspUrl": url}}})
         wait(lambda: self.conn.view()["camera_url"] == url)
         self.svc.touch(camera=True, mse=True)
+        wait(lambda: "start" in self.svc.ffmpeg_relay.calls)
+        self.svc._on_ffmpeg_relay_error("unsupported", "the camera stream is not H.264")
         wait(lambda: "start" in self.svc.camera.calls)
         self.assertNotIn("start", self.svc.relay.calls)
 

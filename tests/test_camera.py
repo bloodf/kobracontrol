@@ -194,6 +194,11 @@ class ArgvTests(unittest.TestCase):
         self.assertEqual(camera.argv(url)[0], "ffmpeg")
         self.assertTrue(all(isinstance(x, str) for x in a))
 
+    def test_thirty_fps_at_up_to_hd_width(self):
+        a = camera.argv("rtsp://h/x", "f")
+        self.assertEqual(a[a.index("-vf") + 1], "fps=30,scale='min(1280,iw)':-2")
+        self.assertEqual(camera.MAX_FPS, 30.0)
+
     def test_rtsp_uses_tcp_and_http_does_not(self):
         rtsp = camera.argv("rtsp://h/x", "f")
         http = camera.argv("http://h/x.flv", "f")
@@ -234,6 +239,15 @@ class FindTests(Base):
         self.assertEqual(out, [b"\xff\xd8AB\xff\xd9", b"\xff\xd8CD\xff\xd9"])
         self.assertEqual(sp.feed(b"\xff\xd9"), [b"\xff\xd8EF\xff\xd9"])
 
+    def test_frame_splitter_searches_each_byte_once(self):
+        """A large picture in many small reads; its end marker may fall across two of them."""
+        sp, frame, out = camera.FrameSplitter(), b"\xff\xd8" + b"\xff\x00" * 50000 + b"\xff\xd9", []
+        for i in range(0, len(frame) * 2, 1001):
+            out += sp.feed((frame * 2)[i:i + 1001])
+        self.assertEqual(out, [frame, frame])
+        sp.feed(frame[:60000])
+        self.assertEqual(sp.scanned, 59999)
+
     def test_frame_splitter_drops_a_runaway_frame(self):
         sp = camera.FrameSplitter(limit=100)
         self.assertEqual(sp.feed(b"\xff\xd8" + b"x" * 500), [])
@@ -260,15 +274,39 @@ class RunTests(Base):
         time.sleep(0.4)
         self.assertEqual(len(self.frames), 2)
 
-    def test_at_most_about_five_frames_a_second(self):
-        cam = self.make()
+    def test_about_thirty_frames_a_second_and_no_more(self):
+        """The fake writes about 40 to 50 a second."""
         times = []
-        cam2 = self.make(on_frame=lambda f: (times.append(time.monotonic()), cam2.ack()))
-        cam2.start()
-        self.assertTrue(wait_for(lambda: len(times) >= 4))
-        gaps = [b - a for a, b in zip(times, times[1:])]
-        self.assertGreaterEqual(min(gaps), 0.15)
-        cam.close()
+        cam = self.make(on_frame=lambda f: (times.append(time.monotonic()), cam.ack()))
+        cam.start()
+        self.assertTrue(wait_for(lambda: len(times) > 75, 15))
+        rate = 65 / (times[75] - times[10])
+        self.assertGreater(rate, 22)   # 30 on an idle machine; a loaded runner gets some room
+        self.assertLess(rate, 32)
+
+    def test_waking_late_does_not_lower_the_rate(self):
+        """Every wait overshoots by 4 ms: still 30 frames a second, and no burst after a pause."""
+        now, sent, waits = [1000.0], [], []
+        cam = self.make(clock=lambda: now[0])
+
+        def on_frame(frame):
+            sent.append(now[0])
+            cam._awaiting, cam._latest = False, b"next"
+            if len(sent) == 100:
+                now[0] += 2.0    # no picture for a while
+            elif len(sent) == 110:
+                cam._stop.set()
+
+        def late(seconds):
+            waits.append(seconds)
+            now[0] += seconds + 0.004
+        cam.on_frame, cam._latest = on_frame, b"first"
+        with mock.patch.object(cam._cond, "wait", late):
+            cam._send()
+        self.assertAlmostEqual(99 / (sent[99] - sent[0]), 30.0, delta=0.5)
+        self.assertGreater(min(b - a for a, b in zip(sent, sent[1:])), 0.49 / camera.MAX_FPS)
+        self.assertGreaterEqual(min(waits), 0.002)
+        self.assertLessEqual(max(waits), 0.05)
 
     def test_no_stream_reason_then_starts_when_url_appears(self):
         self.url = ""

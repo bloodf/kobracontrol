@@ -3,6 +3,7 @@ The printer's own URL is still refused when it names anywhere else. No network: 
 Run: python3 -m unittest tests/test_camera_url.py -v"""
 
 import ipaddress
+import json
 import os
 import sys
 import threading
@@ -287,15 +288,23 @@ class TheUiThreadNeverWaitsForDns(unittest.TestCase):
 
 
 class WhichPlayer(unittest.TestCase):
-    def test_mjpeg_and_https_and_rtsp_need_ffmpeg_and_http_flv_does_not(self):
-        for url in (MJPEG, HTTPS, GO2RTC, "rtsp://10.0.0.8/live", "http://cam/stream.mjpg"):
-            self.assertTrue(connection.stream_needs_ffmpeg(url), url)
-            self.assertFalse(connection.relay_candidate(url), url)
-        for url in ("http://u:p@10.0.0.8:1984/api/stream.flv", "http://[hidden]@10.0.0.8/flv"):   # Relay sends no login
-            self.assertTrue(connection.stream_needs_ffmpeg(url), url)
-        for url in ("", "http://10.0.0.8:18088/flv", "http://10.0.0.8:18088/live/token"):
-            self.assertFalse(connection.stream_needs_ffmpeg(url), url)
-            self.assertTrue(connection.relay_candidate(url), url)
+    def test_the_rules_the_page_shares(self):
+        """ui/tests/unit/stream.test.ts checks ui/src/core/stream.ts against the same cases."""
+        with open(os.path.join(ROOT, "ui", "tests", "unit", "stream-cases.json"), encoding="utf-8") as f:
+            cases = json.load(f)
+        self.assertGreater(len(cases), 10)
+        for case in cases:
+            with self.subTest(case["url"]):
+                self.assertIs(connection.stream_needs_ffmpeg(case["url"]), case["ffmpeg"])
+                self.assertIs(connection.is_mjpeg_url(case["url"]), case["mjpeg"])
+                # exactly one of the three ways to read it
+                self.assertIs(connection.relay_candidate(case["url"]), not case["ffmpeg"] and not case["mjpeg"])
+
+    def test_an_mjpeg_address_is_known_whatever_its_scheme_or_login(self):
+        for url in (MJPEG, HTTPS, GO2RTC, "http://u:p@cam/x.MJPG", "http://[hidden]@10.0.0.8/?action=stream"):
+            self.assertTrue(connection.mjpeg_shape(url), url)
+        for url in ("", None, "rtsp://10.0.0.8/live", "https://cam/live.flv", "http://[::1/x.mjpg"):
+            self.assertFalse(connection.mjpeg_shape(url), url)
 
 
 class SavedPrinterStream(unittest.TestCase):

@@ -91,6 +91,10 @@ before.
   `camera_url_for` follows that URL when its host is the printer (the same name, or the IP the printer's
   hostname resolves to). When Rinkhals `mjpg-streamer` holds the camera, set Settings > Camera > Camera
   stream URL to that stream instead (`http://<printer>:8080/?action=stream`, or a go2rtc / HTTPS proxy).
+  The plain HTTP one needs no ffmpeg.
+- Camera frame rate: Kobra Control shows up to 30 frames a second, but stock firmware encodes the `:18088` LAN stream
+  itself and sets its rate: about 10 measured on a Kobra X (firmware 2.0.2.8), often 10 to 15. See
+  [Camera stream](setup.md#camera-stream).
 
 ## What a tester should check
 

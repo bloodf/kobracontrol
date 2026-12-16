@@ -7,16 +7,23 @@ the camera needs no ffmpeg. Pure Python, no I/O, free of the `orca` module.
 
 A frame goes out when the next one arrives (its duration is the gap between them), one frame of latency. Decode
 times are the running sum of those durations, so a printer clock that jumps (back or far ahead) never makes two
-samples overlap.
-Raises Unsupported for anything but FLV with AVC video (the caller falls back to ffmpeg) and FlvError for a
-broken stream.
+samples overlap. FragmentBatch joins those fragments into about 15 messages a second for the page.
+
+    split = Mp4FragmentSplitter()     # the same events from a fragmented MP4 ffmpeg wrote (`-c:v copy -f mp4`)
+
+Both raise Unsupported for anything but H.264 in the expected container (the caller falls back to ffmpeg's JPEG
+pictures) and FlvError for a broken stream.
 """
 
 import struct
 
 MAX_TAG = 4 * 1024 * 1024
 TIMESCALE = 1000            # FLV timestamps are milliseconds
-DEFAULT_DURATION = 100      # a frame whose gap to the next one is not believable (first frame, a jump)
+DEFAULT_DURATION = 33       # 30 fps: a first frame whose gap to the next one is not believable
+MIN_DURATION, MAX_DURATION = 16, 1000   # the last believable gap, as far as it stands in for one that is not
+MAX_BOX = 16 * 1024 * 1024  # one MP4 box (a keyframe's mdat)
+NOT_SYNC = 0x10000          # sample_is_non_sync_sample in a fragment's sample flags
+BATCH_S, BATCH_FRAMES = 0.05, 4   # FragmentBatch: how long, and how many, fragments are held for one message
 SYNC, NON_SYNC = 0x02000000, 0x01010000   # trun sample flags: depends on nothing / depends on others, not sync
 HIGH_PROFILES = (100, 110, 122, 244, 44, 83, 86, 118, 128, 138, 139, 134, 135)
 MATRIX = struct.pack(">9I", 0x10000, 0, 0, 0, 0x10000, 0, 0, 0, 0x40000000)
@@ -180,6 +187,7 @@ class Remuxer:
         self.pending = None      # (ts, cts, key, data): the frame waiting for the next one's timestamp
         self.next_dts = None     # decode time of the next frame sent; None until the first keyframe
         self.seq = 0
+        self.last_duration = DEFAULT_DURATION   # the stream's cadence, for a gap that is not believable
 
     def feed(self, chunk):
         events = []
@@ -214,9 +222,139 @@ class Remuxer:
         if self.pending is not None:
             ts, cts, key, data = self.pending
             gap = frame[0] - ts
-            duration = gap if 0 < gap <= 5000 else DEFAULT_DURATION
+            believable = 0 < gap <= 5000
+            duration = gap if believable else self.last_duration
+            if believable:
+                self.last_duration = min(max(gap, MIN_DURATION), MAX_DURATION)
             dts = self.next_dts or 0
             self.next_dts = dts + duration
             self.seq += 1
             events.append(("media", media_segment(self.seq, dts, duration, cts, key, data), key))
         self.pending = frame
+
+
+def mp4_boxes(data, start, end):
+    """(kind, body start, body end) of each box in data[start:end]."""
+    while start < end:
+        if end - start < 8:
+            raise FlvError("broken MP4 box")
+        size, kind = struct.unpack(">I4s", data[start:start + 8])
+        if size < 8 or start + size > end:
+            raise FlvError("broken MP4 box")
+        yield kind, start + 8, start + size
+        start += size
+
+
+def find_box(data, start, end, *path):
+    """(body start, body end) of the first box at path, or None."""
+    for kind, a, b in mp4_boxes(data, start, end):
+        if kind == path[0]:
+            found = (a, b) if len(path) == 1 else find_box(data, a, b, *path[1:])
+            if found:
+                return found
+    return None
+
+
+def uint32(data, at, end):
+    if at + 4 > end:
+        raise FlvError("broken MP4 box")
+    return struct.unpack(">I", data[at:at + 4])[0]
+
+
+class Mp4FragmentSplitter:
+    """Remuxer's events from a fragmented MP4 byte stream, however it is chunked: ("init", codec, ftyp+moov), then
+    ("media", moof+mdat, keyframe). ffmpeg writes it with default_base_moof, so each fragment stands on its own."""
+
+    def __init__(self):
+        self.buf = bytearray()
+        self.ftyp = self.moof = None
+        self.default_flags = 0   # trex: the sample flags of a fragment that names none
+
+    def feed(self, chunk):
+        self.buf += chunk
+        events = []
+        while len(self.buf) >= 8:
+            size, kind = struct.unpack(">I4s", self.buf[:8])
+            if self.ftyp is None and kind != b"ftyp":
+                raise Unsupported("not an MP4 stream")
+            if not 8 <= size <= MAX_BOX:
+                raise FlvError("bad MP4 box size")
+            if len(self.buf) < size:
+                break
+            data = bytes(self.buf[:size])
+            del self.buf[:size]
+            if kind == b"ftyp":
+                self.ftyp = data
+            elif kind == b"moov":
+                events.append(("init", self._codec(data), self.ftyp + data))
+            elif kind == b"moof":
+                self.moof = data
+            elif kind == b"mdat":
+                if self.moof is None:
+                    raise FlvError("MP4 data without its fragment header")
+                events.append(("media", self.moof + data, self._key(self.moof)))
+                self.moof = None
+        return events
+
+    def _codec(self, moov):
+        trex = find_box(moov, 8, len(moov), b"mvex", b"trex")
+        self.default_flags = uint32(moov, trex[0] + 20, trex[1]) if trex else 0
+        for kind, a, b in mp4_boxes(moov, 8, len(moov)):
+            stsd = kind == b"trak" and find_box(moov, a, b, b"mdia", b"minf", b"stbl", b"stsd")
+            if not stsd:
+                continue
+            avc1 = find_box(moov, stsd[0] + 8, stsd[1], b"avc1")     # after the version and the entry count
+            avcc = avc1 and find_box(moov, avc1[0] + 78, avc1[1], b"avcC")   # after the visual sample entry's fields
+            if avcc and avcc[1] - avcc[0] >= 4:
+                return "avc1.%02x%02x%02x" % tuple(moov[avcc[0] + 1:avcc[0] + 4])
+        raise Unsupported("the camera stream is not H.264")
+
+    def _key(self, moof):
+        """Whether the fragment's first sample is a keyframe: trun's own flags, else tfhd's default, else trex's."""
+        tfhd = find_box(moof, 8, len(moof), b"traf", b"tfhd")
+        trun = find_box(moof, 8, len(moof), b"traf", b"trun")
+        if not tfhd or not trun:
+            raise FlvError("MP4 fragment without samples")
+        at, end = trun
+        has = uint32(moof, at, end)
+        at += 8 + (4 if has & 0x1 else 0)              # version and flags, sample count, data offset
+        if has & 0x4:                                  # first_sample_flags
+            return not uint32(moof, at, end) & NOT_SYNC
+        if has & 0x400:                                # the first sample's own, after its duration and size
+            return not uint32(moof, at + 4 * bool(has & 0x100) + 4 * bool(has & 0x200), end) & NOT_SYNC
+        at, end = tfhd
+        has = uint32(moof, at, end)
+        if not has & 0x20:
+            return not self.default_flags & NOT_SYNC
+        at += 8 + sum(n for flag, n in ((0x1, 8), (0x2, 4), (0x8, 4), (0x10, 4)) if has & flag)
+        return not uint32(moof, at, end) & NOT_SYNC
+
+
+class FragmentBatch:
+    """Joins fragments into one message for about BATCH_S, so 30 frames a second are about 15 messages on
+    OrcaSlicer's UI thread. A fragment after a quiet BATCH_S (the first one, a 10 fps stream) goes out at once, and a
+    keyframe always starts a message, so every key message can start a decoder. The one held goes out with the
+    next frame; no timer: without a next frame the stream has ended anyway."""
+
+    def __init__(self, emit, clock):
+        self.emit, self.clock = emit, clock
+        self.held, self.key, self.sent_at = [], False, None
+
+    def add(self, event):
+        if event[0] == "init":
+            self.held, self.key, self.sent_at = [], False, None   # the old stream's: no decoder for it any more
+            self.emit(event)
+            return
+        _, data, key = event
+        if key:
+            self.flush()
+            self.key = True
+        self.held.append(data)
+        if self.sent_at is None or len(self.held) >= BATCH_FRAMES or self.clock() - self.sent_at >= BATCH_S:
+            self.flush()
+
+    def flush(self):
+        if self.held:
+            event = ("media", b"".join(self.held), self.key)
+            self.held, self.key, self.sent_at = [], False, self.clock()
+            self.emit(event)

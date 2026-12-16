@@ -477,13 +477,13 @@ class Review(unittest.TestCase):
     # re-review (a): a page playing the camera itself (MSE/Relay) leaves no frame: no picture, and no second client
     def test_the_printer_in_use_is_not_opened_twice_while_its_camera_plays_without_a_frame(self):
         self.svc.target = types.SimpleNamespace(host="192.0.2.5", ffmpeg_path="")
-        self.svc.camera_on, self.svc.camera_mse, self.svc.last_frame = True, True, b"\xff\xd8OLD\xff\xd9"   # left by ffmpeg before
+        self.svc.camera_on, self.svc.camera_mse, self.svc.last_frame = True, True, None   # service._on_video clears it
         self.fleet.summary(self.rows)
         self.assertTrue(wait_for(lambda: self.fleet.summary(self.rows)[1].get("image")))
         self.assertTrue(wait_for(lambda: not self.fleet._grabbing))
         self.assertNotIn(LAN_VIEW["camera_url"], self.snaps)
-        self.assertIsNone(self.fleet.summary(self.rows)[0]["image"], "an old ffmpeg frame is not shown while the page plays")
-        self.svc.camera_mse, self.svc.last_frame = False, None   # ffmpeg, no frame yet: still no second client
+        self.assertIsNone(self.fleet.summary(self.rows)[0]["image"])
+        self.svc.camera_mse = False   # ffmpeg, no frame yet: still no second client
         self.clock.t += fleet.SNAP_EVERY
         self.fleet.summary(self.rows)
         self.assertTrue(wait_for(lambda: not self.fleet._grabbing))
@@ -594,6 +594,7 @@ class Snapshot(unittest.TestCase):
             return subprocess.Popen([sys.executable, "-c", script], **kw)
         self.assertEqual(camera.snapshot("http://192.0.2.5/flv", "ffmpeg", popen=popen), b"\xff\xd8A\xff\xd9")
         self.assertEqual(seen[0][-3:], ["-frames:v", "1", "pipe:1"])
+        self.assertIn("scale=640:-2", seen[0])   # a card's picture stays small, whatever the live one's size
 
     def pipes(self):
         """The pipe fds snapshot() makes, to check each is closed (a count of every fd would race other threads)."""
