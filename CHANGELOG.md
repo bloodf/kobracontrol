@@ -10,6 +10,7 @@ All notable changes are listed here, in the [Keep a Changelog](https://keepachan
 
 ### Fixed
 
+- Turning off the Upload bridge in Settings > Printing no longer clears the Printer Agent on presets that still point at 127.0.0.1:8765.
 - Local camera playback diagnoses FFmpeg builds missing FLV demuxer support (for example inside Flatpak sandboxes) and guides choosing a compatible build or stream inside the sandbox (#214, thanks @kobra-orca).
 - Anycubic Cloud sign-in and renewal work from the browser with Anycubic Slicer Next closed. Switching accounts invalidates pending printer choices, camera requests and file confirmations.
 - Cloud storage checks beyond the first 100 entries. Incomplete lists and ambiguous names block deletion and native name-only printing. Confirmed prints and deletions follow the selected files across refreshes.
