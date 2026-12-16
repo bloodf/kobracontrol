@@ -281,6 +281,7 @@ onBeforeUnmount(() => document.removeEventListener('keydown', onKey, true));
 .pd-bar-in { display: flex; flex-wrap: wrap; gap: var(--oui-s2); align-items: center; max-width: 720px; margin: 0 auto; padding: var(--oui-s2) var(--oui-s4); }
 .pd-bar-in > .pd-note { flex: 1 1 100%; }
 .pd-settings.oui-btn { padding-inline: 0; color: var(--oui-primary-text); }   /* the link colour reads on the bar in both themes */
+.pd-settings.oui-btn:not(:disabled):is(:hover, :active) { color: var(--oui-primary); }   /* hover and press as 5.x drew them */
 .pd-actions { display: flex; gap: var(--oui-s2); margin-inline-start: auto; }
 @container oui-page (max-width: 460px) {
   .pd-opts { grid-template-columns: minmax(0, 1fr); }

@@ -4,12 +4,14 @@ import { installOrcaUI } from '@orca-plugins/ui-foundation/src';
 import { boot } from './core/boot';
 import { locale, setHostLanguage } from './core/i18n';
 import { followHostTheme } from './core/theme';
+import { layerHostStyles } from './core/host-styles';
 import './styles.css';
 import App from './App.vue';
 import PrintApp from './print/PrintApp.vue';
 
 document.body.classList.add('orca-ui');
 setHostLanguage(boot.lang);
+layerHostStyles();
 followHostTheme();
 const app = createApp(boot.mode === 'print' ? PrintApp : App);
 installOrcaUI(app, 'en', 'violet');
