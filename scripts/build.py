@@ -130,7 +130,7 @@ def dist_info(project, files):
         di + "top_level.txt": "kobracontrol\n",
     }
     meta = {k: v.encode("utf-8") for k, v in meta.items()}
-    # the Vue page bundles Vue, Reka UI, Tailwind CSS, tailwind-merge, clsx, Lucide icons (MIT, ISC) and the Manrope font (OFL): their notices (ui-foundation 6's seven) travel with the wheel, next to our LICENSE
+    # the Vue page bundles Vue, Reka UI, Tailwind CSS, tailwind-merge, clsx, Lucide icons (MIT, ISC) and the Manrope font (OFL) and what Reka UI bundles: ui-foundation 6's twelve notices travel with the wheel, next to our LICENSE
     meta[di + "licenses/LICENSE"] = (ROOT / "LICENSE").read_bytes()
     licences = sorted((ROOT / "ui" / "node_modules" / "@orca-plugins" / "ui-foundation" / "licenses").glob("*.txt"))
     if not licences:
