@@ -17,7 +17,7 @@ import kobra  # noqa: E402
 import rinkhals  # noqa: E402
 import service  # noqa: E402
 from fake_moonraker import LAN_WARNING, FakeMoonraker  # noqa: E402
-from test_service import FakeCamera, FakeSpoolman, wait  # noqa: E402
+from test_service import MORE_READERS, FakeCamera, FakeSpoolman, wait  # noqa: E402
 
 # Happy-Hare style /server/mmu-ace answer (mmu_ace.py:1138-1235 get_status, 1270-1300 units): one ACE, gate 1 loaded.
 MMU = {"status": {
@@ -242,7 +242,7 @@ class Commands(unittest.TestCase):
         self.published = []
         self.svc = service.Service(self.published.append, lambda *_: None, cert_dir=tempfile.mkdtemp(), tls=lambda: None,
                                    http_port=self.fake.port, mqtt_port=closed_port(), camera_factory=FakeCamera,
-                                   relay_factory=FakeCamera, spoolman_factory=FakeSpoolman)
+                                   relay_factory=FakeCamera, spoolman_factory=FakeSpoolman, **MORE_READERS)
         self.addCleanup(self.svc.close)
         self.svc.set_target(service.Target(self.fake.host))
         self.conn = self.svc.connections[self.fake.host]
@@ -445,12 +445,15 @@ class Commands(unittest.TestCase):
     def test_camera_is_the_printers_mjpeg(self):
         self.assertEqual(connection.camera_url_for(self.conn.view(), self.conn.host), "http://127.0.0.1/webcam/?action=stream")
 
-    def test_the_mjpeg_camera_goes_to_ffmpeg_not_the_flv_relay(self):
-        self.svc.camera_mse = True
-        self.svc.requirements.ffmpeg = lambda: "/usr/bin/ffmpeg"
-        self.svc._camera_tick(self.svc.target)
-        self.assertIn("start", self.svc.camera.calls)
-        self.assertNotIn("start", self.svc.relay.calls)
+    def test_the_mjpeg_camera_needs_no_ffmpeg_and_no_player(self):
+        self.svc.requirements.ffmpeg = lambda: ""
+        for mse in (True, False):
+            self.svc.camera_mse = mse
+            self.svc.mjpeg.calls.clear()
+            self.svc._camera_tick(self.svc.target)
+            self.assertIn("start", self.svc.mjpeg.calls)
+        for other in (self.svc.camera, self.svc.relay, self.svc.ffmpeg_relay):
+            self.assertNotIn("start", other.calls)
 
     def test_a_cloud_printer_without_rinkhals_runs_no_lan_camera(self):
         """Review r4 (Gemini): a pure cloud printer ran Relay on "" (no_stream) or said no_ffmpeg."""
@@ -458,8 +461,8 @@ class Commands(unittest.TestCase):
         real = self.conn.view
         self.conn.view = lambda: {**real(), "transport": "cloud", "rinkhals_host": ""}
         self.svc._camera_tick(self.svc.target)
-        self.assertNotIn("start", self.svc.camera.calls)
-        self.assertNotIn("start", self.svc.relay.calls)
+        for reader in (self.svc.camera, self.svc.relay, self.svc.ffmpeg_relay, self.svc.mjpeg):
+            self.assertNotIn("start", reader.calls)
 
 
     def test_a_cloud_printer_plays_a_camera_url_set_in_settings(self):
@@ -470,13 +473,13 @@ class Commands(unittest.TestCase):
         real = self.conn.view
         self.conn.view = lambda: {**real(), "transport": "cloud", "rinkhals_host": ""}
         self.svc._camera_tick(self.svc.target)
-        self.assertIn("start", self.svc.camera.calls)
+        self.assertIn("start", self.svc.mjpeg.calls)
         self.assertEqual(self.svc._camera_url(), "http://10.42.20.240:8080/?action=stream")
-        self.svc.camera.calls.clear()
+        self.svc.mjpeg.calls.clear()
         self.conn.view = lambda: {**real(), "transport": "cloud", "rinkhals_host": "", "connected": False}
         with mock.patch.object(type(self.conn), "connected", property(lambda _: False)):
             self.svc._camera_tick(self.svc.target)
-        self.assertIn("start", self.svc.camera.calls)
+        self.assertIn("start", self.svc.mjpeg.calls)
         self.assertEqual(self.svc._camera_url(), "http://10.42.20.240:8080/?action=stream")
 
 if __name__ == "__main__":

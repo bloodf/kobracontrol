@@ -65,8 +65,15 @@ class FakeCamera:
     def ack(self):
         self.calls.append("ack")
 
+    def resend_init(self):
+        self.calls.append("resend")
+
     def close(self):
         self.calls.append("close")
+
+
+# The two readers Service makes itself besides camera_factory and relay_factory's
+MORE_READERS = {"ffmpeg_relay_factory": FakeCamera, "mjpeg_factory": FakeCamera}
 
 
 class FakeSpoolman:
@@ -108,7 +115,7 @@ class Base(unittest.TestCase):
         self.published, self.logs = [], []
         self.svc = service.Service(self.published.append, self.logs.append, cert_dir=self.tmp, tls=lambda: None,
                                    http_port=f.http_port, mqtt_port=f.mqtt_port, camera_factory=FakeCamera,
-                                   relay_factory=FakeCamera, spoolman_factory=FakeSpoolman)
+                                   relay_factory=FakeCamera, spoolman_factory=FakeSpoolman, **MORE_READERS)
         self.addCleanup(self.svc.close)
         self.svc.set_target(service.Target(f.host, spoolman_url="http://spoolman.invalid"))
         self.conn = self.svc.connections[f.host]
@@ -1380,8 +1387,22 @@ class CameraTurnedOn(Base):
 
 
 class CameraPlayer(Base):
-    """The page plays H.264 itself (lease mse): Relay streams the printer's HTTP-FLV and ffmpeg is not run. RTSP,
-    a page without the player, or a stream Relay cannot read go to ffmpeg."""
+    """Which reader runs. The page plays H.264 itself (lease mse): Relay streams the printer's HTTP-FLV without ffmpeg,
+    FfmpegRelay copies RTSP, HTTPS or what Relay cannot read. Plain HTTP MJPEG has its own reader. ffmpeg's pictures
+    (Camera) are for a page without the player and whatever the others refused."""
+
+    def started(self):
+        """The readers running: their last start or stop was a start."""
+        out = []
+        for name in ("camera", "relay", "ffmpeg_relay", "mjpeg"):
+            calls = [c for c in getattr(self.svc, name).calls if c in ("start", "stop")]
+            out += [name] if calls and calls[-1] == "start" else []
+        return out
+
+    def custom(self, url, *readers):
+        """With this Settings stream, the monitor runs exactly these readers."""
+        self.svc.target.camera_url = url
+        wait(lambda: self.started() == list(readers))
 
     def use(self, url, mse):
         self.fake.report("info/report", {"type": "info", "action": "update", "state": "success",
@@ -1394,16 +1415,85 @@ class CameraPlayer(Base):
         wait(lambda: "start" in self.svc.relay.calls)
         self.assertNotIn("start", self.svc.camera.calls)
 
-    def test_a_custom_mjpeg_or_https_stream_goes_to_ffmpeg(self):
+    def test_each_custom_stream_gets_its_reader_and_only_that_one(self):
+        self.svc.touch(camera=True, mse=True)
+        for url, reader in (("http://10.42.20.240:8080/?action=stream", "mjpeg"),
+                            ("http://10.42.20.240:18088/flv", "relay"),
+                            ("http://127.0.0.1:1984/api/stream.mjpeg?src=cam", "mjpeg"),
+                            ("rtsp://10.42.20.240/live", "ffmpeg_relay"),
+                            # MJPEG has no H.264 to copy: no ffmpeg started in vain
+                            ("https://cam.example/webcam/?action=stream", "camera"),
+                            ("https://cam.example/live.flv", "ffmpeg_relay"),
+                            ("http://u:p@10.42.20.240/?action=stream", "camera"),
+                            ("http://u:p@10.42.20.240/live.flv", "ffmpeg_relay")):
+            with self.subTest(url):
+                self.custom(url, reader)
+        self.svc.touch(camera=True, mse=False)   # a page without H.264: pictures only
+        for url, reader in (("http://10.42.20.240:8080/?action=stream", "mjpeg"),
+                            ("http://10.42.20.240:18088/flv", "camera"),
+                            ("http://127.0.0.1:1984/api/stream.mjpeg?src=cam", "mjpeg"),
+                            ("rtsp://10.42.20.240/live", "camera")):
+            with self.subTest(url, mse=False):
+                self.custom(url, reader)
+
+    def test_a_refusing_reader_hands_the_stream_to_the_next_one(self):
+        self.svc.touch(camera=True, mse=True)
+        mjpeg, flv = "http://10.42.20.240:8080/?action=stream", "http://10.42.20.240/stream"
+        self.custom(mjpeg, "mjpeg")
+        self.svc._on_mjpeg_error("unsupported", "not an MJPEG stream")
+        self.custom(mjpeg, "camera")
+        self.custom(flv, "relay")
+        self.svc._on_relay_error("unsupported", "not an FLV stream")
+        self.custom(flv, "ffmpeg_relay")
+        self.svc._on_ffmpeg_relay_error("unsupported", "the camera stream is not H.264")
+        self.custom(flv, "camera")
+        with mock.patch.object(service.time, "monotonic", return_value=time.monotonic() + 100000):
+            self.assertTrue(self.svc._refused(flv, service.COPY))   # a playing fallback is never interrupted for a retry
+        self.assertEqual([m for m in self.published if m.get("type") == "camera_error"], [])   # nothing to tell the user
+        self.svc.touch(camera=False)   # Turn off: the copy may only have met a camera that was off
+        wait(lambda: self.started() == [])
+        self.svc.touch(camera=True, mse=True)
+        self.custom(flv, "ffmpeg_relay")
+        self.custom(mjpeg, "camera")     # what is not MJPEG stays so
+
+    def test_a_page_that_cannot_play_a_copied_stream_gets_pictures(self):
+        self.svc.touch(camera=True, mse=True)
+        self.custom("rtsp://10.42.20.240/live", "ffmpeg_relay")
+        self.svc.video_error()
+        self.custom("rtsp://10.42.20.240/live", "camera")
+
+    def test_without_ffmpeg_only_the_streams_that_need_it_say_so(self):
+        errors = lambda: [m["reason"] for m in self.published if m.get("type") == "camera_error"]
+        self.svc.requirements.ffmpeg = lambda: ""
         self.svc.target.camera_url = "http://10.42.20.240:8080/?action=stream"
-        self.use("http://127.0.0.1:18088/live/t", True)
-        wait(lambda: "start" in self.svc.camera.calls)
-        self.assertNotIn("start", self.svc.relay.calls)
-        self.svc.camera.calls.clear()
-        self.svc.target.camera_url = "https://cam.example/webcam/?action=stream"
-        self.svc._camera_tick(self.svc.target)
-        self.assertIn("start", self.svc.camera.calls)
-        self.assertNotIn("start", self.svc.relay.calls)
+        self.svc.touch(camera=True, mse=True)
+        self.custom("http://10.42.20.240:8080/?action=stream", "mjpeg")
+        self.custom("http://10.42.20.240:18088/flv", "relay")
+        self.assertEqual(errors(), [])
+        self.custom("rtsp://10.42.20.240/live")
+        wait(errors)
+        time.sleep(0.4)
+        self.assertEqual(errors(), ["no_ffmpeg"])   # once
+
+    def test_stop_acks_and_close_reach_every_reader(self):
+        readers = [self.svc.camera, self.svc.relay, self.svc.ffmpeg_relay, self.svc.mjpeg]
+        for r in readers:
+            r.calls.clear()
+        self.svc.stop_cameras()
+        self.svc.ack_frame()
+        self.svc.video_ack()
+        self.svc.video_reset()
+        self.svc.close()
+        for r in readers:
+            self.assertIn("stop", r.calls)
+            self.assertIn("ack", r.calls)
+            self.assertIn("close", r.calls)
+        self.assertEqual(["resend" in r.calls for r in readers], [False, True, True, False])
+
+    def test_video_leaves_no_old_picture_for_the_printers_tab(self):
+        self.svc._on_frame(b"\xff\xd8A\xff\xd9")
+        self.svc._on_video({"data": b"\xff", "key": True})
+        self.assertIsNone(self.svc.last_frame)
 
     def test_ffmpeg_without_the_page_player_or_for_rtsp(self):
         self.use("http://127.0.0.1:18088/live/t", False)
@@ -1411,14 +1501,16 @@ class CameraPlayer(Base):
         self.assertNotIn("start", self.svc.relay.calls)
         self.svc.camera.calls.clear()
         self.use("rtsp://127.0.0.1/live", True)
-        wait(lambda: "start" in self.svc.camera.calls)
+        wait(lambda: self.started() == ["ffmpeg_relay"])
         self.assertNotIn("start", self.svc.relay.calls)
 
     def test_a_stream_the_relay_cannot_read_falls_back_to_ffmpeg(self):
         self.use("http://127.0.0.1:18088/live/t", True)
         wait(lambda: "start" in self.svc.relay.calls)
         self.svc._on_relay_error("unsupported", "not an FLV stream")
-        wait(lambda: "start" in self.svc.camera.calls)
+        wait(lambda: self.started() == ["ffmpeg_relay"])
+        self.svc._on_ffmpeg_relay_error("unsupported", "ffmpeg ended")
+        wait(lambda: self.started() == ["camera"])
         self.assertNotIn({"type": "camera_error", "reason": "unsupported", "error": "not an FLV stream"}, self.published)
 
     def test_a_non_flv_answer_from_the_printer_goes_to_ffmpeg_with_the_real_relay(self):
@@ -1438,7 +1530,7 @@ class CameraPlayer(Base):
         self.addCleanup(real.close)
         self.svc.relay = real
         self.use("http://127.0.0.1:%d/live/t" % server.server_port, True)
-        wait(lambda: "start" in self.svc.camera.calls)
+        wait(lambda: "start" in self.svc.ffmpeg_relay.calls)
         self.assertFalse([m for m in self.published if m.get("type") in ("camera_error", "video")])
 
     def test_a_custom_stream_the_relay_refused_is_not_tried_again(self):
@@ -1487,7 +1579,6 @@ class CameraPlayer(Base):
         self.assertIn("stop", self.svc.relay.calls)
 
     def test_video_reset_asks_relay_for_the_init_again(self):
-        self.svc.relay.resend_init = lambda: self.svc.relay.calls.append("resend")
         self.svc.video_reset()
         self.assertIn("resend", self.svc.relay.calls)
 

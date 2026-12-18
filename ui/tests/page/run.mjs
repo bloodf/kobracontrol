@@ -1524,6 +1524,42 @@ test('camera: the page plays the printer stream itself (no ffmpeg) and says it c
   assert(q('.cam-empty') && v.classList.contains('cam-hidden'), 'an error replaces the picture');
 `);
 
+// The same stream retimed to 30 fps and batched by fmp4.FragmentBatch, posted at the pace Relay would send it.
+const CAMERA30 = JSON.parse(execFileSync('python3', ['-c', `import base64, json, sys
+sys.path.insert(0, "src/kobracontrol")
+import fmp4
+remux, events, out, now = fmp4.Remuxer(), [], [], [0.0]
+for n, (kind, ts, body) in enumerate(t for _ in range(3) for t in fmp4.FlvReader().feed(open("tests/kobra_x_camera.flv", "rb").read()) if t[0] == 9 and (t[2][1] == 1 or _ == 0)):
+    cts = int.from_bytes(body[2:5], "big", signed=True)
+    remux._config(body[5:], events) if body[1] == 0 else remux._frame((n * 100 // 3, cts, body[0] >> 4 == 1, body[5:]), events)
+batch = fmp4.FragmentBatch(lambda e: out.append((now[0], e)), lambda: now[0])
+for n, e in enumerate(events):
+    now[0] = n / 30
+    batch.add(e)
+b = lambda x: base64.b64encode(x).decode()
+print(json.dumps({"codec": out[0][1][1], "init": b(out[0][1][2]), "frames": len(events) - 1,
+                  "media": [{"at": at * 1000, "data": b(e[1]), "key": e[2]} for at, e in out[1:]]}))`], { cwd: repo, encoding: 'utf8', maxBuffer: 64 << 20 }));
+
+test('camera: 30 frames a second in batches play smoothly and stay live', `
+  await ready(VIEW());
+  await click(byTest('camera'));
+  await until(() => last('video_reset'), 'player attached');
+  const cam = ${JSON.stringify(CAMERA30)};
+  assert(cam.media.length < cam.frames * 0.6, 'batched: ' + cam.media.length + ' messages for ' + cam.frames + ' frames');
+  await post({type: 'video', codec: cam.codec, init: cam.init});
+  const v = q('[data-test="cam-video"]'), began = performance.now();
+  for (const m of cam.media) {
+    await new Promise(r => setTimeout(r, Math.max(0, began + m.at - performance.now())));
+    await post({type: 'video', data: m.data, key: m.key});
+  }
+  await until(() => v.currentTime > 2.5, 'played: ' + v.currentTime);
+  const shown = v.getVideoPlaybackQuality();
+  assert(shown.totalVideoFrames > cam.frames * 0.8, 'frames decoded: ' + shown.totalVideoFrames + ' of ' + cam.frames);
+  const end = v.buffered.end(v.buffered.length - 1);
+  assert(end > 3 && end - v.currentTime <= 1.1, 'live: ' + v.currentTime + ' of ' + end);
+  assert(!last('video_error') && !v.error, 'no failure');
+`);
+
 test('camera: a stream the page cannot decode is handed back to the plugin (video_error)', `
   await ready(VIEW());
   await click(byTest('camera'));
@@ -1675,6 +1711,10 @@ test('requirements: no ffmpeg keeps the built-in player; a page without it turns
   await post({type: 'status', data: VIEW()});
   await post(REQS());
   assert(q('.cam-view') && last('lease').mse === true, 'the built-in player needs no ffmpeg');
+  await post({type: 'status', data: VIEW({camera_url: 'http://192.168.1.50:8080/?action=stream'})});
+  assert(q('.cam-view'), 'plain HTTP MJPEG needs no ffmpeg either');
+  await post({type: 'frame', image: PNG});
+  await until(() => q('.cam-view img.oui-camera-picture') && last('frame_ack'), 'its pictures show');
   await post({type: 'status', data: VIEW({camera_url: 'rtsp://192.168.1.50/live'})});   // only ffmpeg plays RTSP
   assert(!q('.cam-view'), 'no camera picture area without ffmpeg');
   assert(text(byTest('cam-why')).includes('ffmpeg isn’t installed'), 'one-line reason: ' + text(byTest('cam-why')));

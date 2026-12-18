@@ -175,13 +175,29 @@ The tab plays the stream the printer announces. Leave **Settings > Camera > Came
 Set it when another program holds the camera, so the printer's own stream has no pictures: Rinkhals with
 `mjpg-streamer` (Mainsail, Fluidd, OctoApp, print-watch), or go2rtc or nginx in front of it. The URL is
 `http://<printer>:8080/?action=stream`, an `https://` proxy, or `rtsp://`. Each saved printer has its own.
-A printer you reach by name still accepts the stream it announces on its IP. MJPEG and HTTPS play through
-ffmpeg; the printer's HTTP-FLV stream still plays in the page. The field is edited in the Kobra Control tab
+A printer you reach by name still accepts the stream it announces on its IP. The field is edited in the Kobra Control tab
 (the Device tab's page cannot ask OrcaSlicer about the stream's host). When you save a new stream on another host,
 OrcaSlicer asks whether Kobra Control may reach that host; the next start asks again with the other addresses.
 The permission prompt can include the full stream address. Kobra Control hides credentials in displayed errors
 and diagnostics. A stream set here also works for a printer reached through Anycubic Cloud and while the
 printer is off or out of reach.
+
+Kobra Control shows up to 30 frames a second on every one of these paths:
+
+| Stream | How it plays | ffmpeg |
+|---|---|---|
+| HTTP-FLV: the printer's own (`:18088/flv`, `/live/...`) | the page's built-in player, at the stream's own rate | not needed |
+| MJPEG over plain HTTP: Rinkhals `mjpg-streamer` (`http://<printer>:8080/?action=stream`), go2rtc `.mjpeg`, `.mjpg` | pictures read by the plugin, up to 30 a second | not needed |
+| H.264 over RTSP, HTTPS, or with a user name and password | ffmpeg copies the video into the built-in player without decoding it: the stream's own rate, next to no CPU | needed |
+| Anything else: MJPEG over HTTPS or with a login, H.265, a system without H.264 playback | ffmpeg turns it into pictures, up to 30 a second and 1280 pixels wide. This one uses the CPU | needed |
+
+When one way can't play the stream, Kobra Control goes on to the next by itself. OrcaSlicer may then ask about ffmpeg
+twice, because the two ffmpeg commands differ.
+
+**30 is the most Kobra Control shows, not what every camera sends.** On stock firmware in LAN mode the printer encodes
+its `:18088` stream itself and decides its frame rate, often about 10 to 15 frames a second on a Kobra X. Kobra Control
+shows every frame that arrives and can't add any. For more, use a source that sends more, such as Rinkhals with
+`mjpg-streamer` set to 30.
 
 **If playback fails in Flatpak**, check which FFmpeg build is available inside the sandbox. Requirements
 only checks whether the executable exists. On supported systems the built-in player can show HTTP-FLV with

@@ -4,6 +4,21 @@ All notable changes are listed here, in the [Keep a Changelog](https://keepachan
 
 ## [Unreleased]
 
+### Added
+
+- Rinkhals `mjpg-streamer` and other plain HTTP MJPEG cameras (`http://<printer>:8080/?action=stream`, `.mjpeg`, `.mjpg`) play without ffmpeg, at up to 30 frames a second. Not tried on a printer yet.
+- RTSP, HTTPS and password-protected H.264 cameras play in the built-in player at their own frame rate. ffmpeg copies the video instead of decoding it, so it takes next to no CPU. Another codec, or a system without H.264 playback, still gets pictures without any setting to change. Not tried on a printer yet.
+
+### Changed
+
+- The camera shows up to 30 frames a second on every path. The ffmpeg picture fallback went from 5 frames a second at 640 pixels to 30 at up to 1280 pixels, and uses more CPU for it.
+- The printer's own stream reaches the page in about half as many messages at 30 frames a second, and stays closer to live. A wrong timestamp no longer slows it to 10 frames a second for a moment.
+- This does not change what the printer sends: stock firmware sets the frame rate of its LAN stream (`:18088`), often about 10 to 15 frames a second on a Kobra X. See [Camera stream](docs/setup.md#camera-stream).
+
+### Fixed
+
+- The Printers tab shows the camera picture of the printer in use while its camera plays as pictures in the Dashboard, also when the page can play H.264.
+
 ## [0.33.0] - 2026-12-16
 
 ### Changed

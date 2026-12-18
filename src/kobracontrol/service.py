@@ -60,6 +60,8 @@ from usage import UsageMixin
 from i18n import lazy, tr
 
 LEASE_SECONDS = 25.0   # the page renews it every 10 s while shown, and lets go at once when hidden
+RELAY, COPY, MJPEG = "the built-in player", "ffmpeg's H.264 copy", "the MJPEG reader"   # readers a stream may refuse
+UNTIL_OFF_S = 1e9   # a refusal that lasts until the camera is turned off (touch drops all but the infinite ones)
 RELAY_RETRY_S = (60.0, 3600.0)   # a stream the built-in player refused goes to ffmpeg 60 s, then 5x longer each
                                 # time it is refused again (5 min, 25 min, 1 h at most), then is tried again
 STATUS_EVERY = 1.0
@@ -318,6 +320,7 @@ def _undo_bind(now, was, slot, spool_id):
 class Service(LocatingMixin, FilesMixin, JobsMixin, StockMixin, UsageMixin, CloudCameraMixin):
     def __init__(self, publish, log=print, cert_dir="", tls=None, http_port=18910, mqtt_port=9883,
                  fetch=kobra.fetch_credentials, ledger_path=None, spools_path=None, camera_factory=camera.Camera, relay_factory=camera.Relay,
+                 ffmpeg_relay_factory=camera.FfmpegRelay, mjpeg_factory=camera.MjpegRelay,
                  spoolman_factory=sm.Spoolman, addresses_path=None, search=locate.search, probe=None, granted=None,
                  holder_path=None):
         self.publish, self.log = publish, log
@@ -340,10 +343,10 @@ class Service(LocatingMixin, FilesMixin, JobsMixin, StockMixin, UsageMixin, Clou
         self._closing = threading.Event()
         self._changed = threading.Event()
         self.lease_until, self.camera_on = 0.0, False
-        self.last_frame = None       # the tab's camera's latest JPEG while it runs (ffmpeg): the Printers tab reuses it
-        self.camera_mse = False      # the page plays H.264 itself (lease `mse`): Relay, no ffmpeg
+        self.last_frame = None       # the tab's camera's latest JPEG while it sends those: the Printers tab reuses it
+        self.camera_mse = False      # the page plays H.264 itself (lease `mse`): Relay or FfmpegRelay
         self._leases = {}            # page ("tab", "device", "web:<page session>") -> [until, camera, mse]: lease_until & co are their union
-        self._relay_refused = {}   # stream URL -> (times refused, until): Relay or the page could not play it
+        self._relay_refused = {}   # (reader, stream URL) -> (times refused, until): it or the page could not play it
         self._told_no_ffmpeg = False   # the ffmpeg path is needed but ffmpeg is missing: told the page once
         self.ledger = usage.Ledger(usage.LedgerStore(ledger_path, log) if ledger_path else None)
         if self.ledger.restore_notice:
@@ -365,6 +368,8 @@ class Service(LocatingMixin, FilesMixin, JobsMixin, StockMixin, UsageMixin, Clou
         self.open_folder, self.open_url = open_folder, open_url
         self.camera = camera_factory(self._camera_url, self._on_frame, "", self._on_camera_error, log=log)
         self.relay = relay_factory(self._camera_url, self._on_video, self._on_relay_error, log=log)
+        self.ffmpeg_relay = ffmpeg_relay_factory(self._camera_url, self._on_video, "", self._on_ffmpeg_relay_error, log=log)
+        self.mjpeg = mjpeg_factory(self._camera_url, self._on_frame, self._on_mjpeg_error, log=log)
         # ffmpeg and Anycubic Slicer Next: checked once on a thread of their own when the page first asks
         # (check_requirements), never here. agent_seen: plugin.py's answer to "is our printer agent in use".
         self.requirements, self.agent_seen = requirements.Checker(self._publish_requirements, log), False
@@ -583,6 +588,7 @@ class Service(LocatingMixin, FilesMixin, JobsMixin, StockMixin, UsageMixin, Clou
 
     def ack_frame(self):
         self.camera.ack()
+        self.mjpeg.ack()
 
     def submit(self, request_id, command, args, gen=None):
         args = args if isinstance(args, dict) else {}
@@ -632,8 +638,8 @@ class Service(LocatingMixin, FilesMixin, JobsMixin, StockMixin, UsageMixin, Clou
         self._closing.set()
         self.jobs.put(None)
         self._changed.set()
-        self.camera.close()
-        self.relay.close()
+        for reader in self._readers():
+            reader.close()
         for t in (self.worker, self.monitor, self.tracker):
             if t is not threading.current_thread():
                 t.join(1.0)
@@ -828,8 +834,7 @@ class Service(LocatingMixin, FilesMixin, JobsMixin, StockMixin, UsageMixin, Clou
         if view.get("transport") == "cloud" and not view.get("rinkhals_host"):   # its camera is the page's (Agora)
             if not custom:
                 self._capture = None
-                self.camera.stop()
-                self.relay.stop()
+                self._run_reader(None)
                 return
         elif online:
             key = (target.host, view["camera_url_rev"], id(printer))
@@ -837,59 +842,80 @@ class Service(LocatingMixin, FilesMixin, JobsMixin, StockMixin, UsageMixin, Clou
                 self._capture = key
                 threading.Thread(target=printer.start_camera, name="kobracontrol-capture", daemon=True).start()
         url = self._camera_url()
-        # Relay reads HTTP FLV, and "" (it then says no_stream). RTSP, HTTPS and MJPEG (mjpg-streamer, go2rtc)
-        # go to ffmpeg.
-        if self.camera_mse and connection.relay_candidate(url) and not self._refused(url):
-            self.camera.stop()
-            self.relay.start()
-            self._told_no_ffmpeg = False
+        # The cheapest reader that can play it. MJPEG (mjpg-streamer, go2rtc) over plain HTTP needs neither ffmpeg nor a
+        # page that plays H.264; Relay reads HTTP FLV, and "" (it then says no_stream).
+        if connection.is_mjpeg_url(url) and not self._refused(url, MJPEG):
+            self._run_reader(self.mjpeg)
             return
-        # ffmpeg: an RTSP stream, a page that cannot play H.264, or a stream Relay could not read
-        self.relay.stop()
-        if self.requirements.ffmpeg() == "":   # known missing: not started, said once
-            self.camera.stop()
-            if not self._told_no_ffmpeg:
-                self._told_no_ffmpeg = True
+        if self.camera_mse and connection.relay_candidate(url) and not self._refused(url):
+            self._run_reader(self.relay)
+            return
+        ffmpeg = self.requirements.ffmpeg()
+        if ffmpeg == "":   # known missing: not started, said once
+            told, self._told_no_ffmpeg = self._told_no_ffmpeg, True
+            self._stop_readers()
+            if not told:
                 self.publish({"type": "camera_error", "reason": "no_ffmpeg", "error": tr("ffmpeg was not found")})
             return
-        self.camera.set_ffmpeg(self.requirements.ffmpeg() or target.ffmpeg_path)
-        self.camera.start()
+        # H.264 over RTSP, HTTPS or with a login is copied for a page that plays it. The rest is decoded to pictures: an
+        # MJPEG URL (nothing to copy, so ffmpeg is not started in vain), another codec, a page without H.264.
+        copy = self.camera_mse and url and not connection.mjpeg_shape(url) and not self._refused(url, COPY)
+        reader = self.ffmpeg_relay if copy else self.camera
+        reader.set_ffmpeg(ffmpeg or target.ffmpeg_path)
+        self._run_reader(reader)
+
+    def _readers(self):
+        return self.camera, self.relay, self.ffmpeg_relay, self.mjpeg
+
+    def _stop_readers(self, keep=None):
+        for reader in self._readers():
+            if reader is not keep:
+                reader.stop()
+
+    def _run_reader(self, reader):
+        """One reader at a time: a printer may serve a single client. None: no reader."""
+        self._stop_readers(reader)
+        self._told_no_ffmpeg = False
+        if reader is not None:
+            reader.start()
 
     def video_reset(self):
         """The page's player (re)attached or lost its init segment: send the current stream's init again."""
         self.relay.resend_init()
+        self.ffmpeg_relay.resend_init()
 
     def video_error(self):
-        """The page's player could not play this stream: ffmpeg (or its no_ffmpeg reason) takes it from here."""
+        """The page's player could not play this stream, whoever read it: ffmpeg's pictures (or its no_ffmpeg reason)
+        take it from here."""
         url = self._camera_url()
-        if url and not self._refused(url):
-            self._refuse(url, "the page could not play the stream")
+        readers = [r for r in (RELAY, COPY) if url and not self._refused(url, r)]
+        if readers:
+            self._refuse(url, "the page could not play the stream", readers)
 
     def video_ack(self):
         self.relay.ack()
+        self.ffmpeg_relay.ack()
 
-    def _refused(self, url):
-        return time.monotonic() < self._relay_refused.get(url, (0, 0.0))[1]
+    def _refused(self, url, reader=RELAY):
+        return time.monotonic() < self._relay_refused.get((reader, url), (0, 0.0))[1]
 
-    def _refuse(self, url, why):
-        """The printer's own stream may still be booting: tried again later. A stream set in Settings is not FLV:
-        ffmpeg keeps it for the session, until the URL changes (KBR-015)."""
+    def _refuse(self, url, why, readers=(RELAY,), until=math.inf):
+        """The printer's own stream may still be booting: tried again later. A stream set in Settings is what it is: not
+        tried with these readers again for the session (until), until the URL changes (KBR-015)."""
         with self.lock:
             target = self.target
         if url and url == connection.clean_camera_url(getattr(target, "camera_url", "") or ""):
-            self._relay_refused = {**self._relay_refused, url: (1, math.inf)}
-            self.log("kobracontrol camera: %s; using ffmpeg for this stream" % why)
+            self._relay_refused = {**self._relay_refused, **{(r, url): (1, until) for r in readers}}
+            self.log("kobracontrol camera: %s; not using %s for this stream" % (why, " or ".join(readers)))
             return
-        times = self._relay_refused.get(url, (0, 0.0))[0] + 1
+        times = max(self._relay_refused.get((r, url), (0, 0.0))[0] for r in readers) + 1
         wait = min(RELAY_RETRY_S[0] * 5 ** (times - 1), RELAY_RETRY_S[1])
-        self._relay_refused = {**self._relay_refused, url: (times, time.monotonic() + wait)}
-        self.log("kobracontrol camera: %s; using ffmpeg for %d s" % (why, wait))
+        self._relay_refused = {**self._relay_refused, **{(r, url): (times, time.monotonic() + wait) for r in readers}}
+        self.log("kobracontrol camera: %s; not using %s for %d s" % (why, " or ".join(readers), wait))
 
     def stop_cameras(self):
         self.last_frame = None
-        self.camera.stop()
-        self.relay.stop()
-        self._told_no_ffmpeg = False
+        self._run_reader(None)
 
     def check_requirements(self, ffmpeg_setting, force=False):
         """Start the file checks unless they are cached for this ffmpeg setting (force: Check again); their answer
@@ -912,14 +938,25 @@ class Service(LocatingMixin, FilesMixin, JobsMixin, StockMixin, UsageMixin, Clou
         self.publish({"type": "frame", "image": "data:image/jpeg;base64," + base64.b64encode(jpeg).decode()})
 
     def _on_video(self, part):
+        self.last_frame = None   # of a reader that sent pictures before: this one leaves none
         b64 = {k: base64.b64encode(v).decode() if isinstance(v, bytes) else v for k, v in part.items()}
         self.publish({"type": "video", **b64})
 
-    def _on_relay_error(self, reason, text):
-        if reason == "unsupported":   # not FLV/H.264: hand this stream to ffmpeg on the next tick
-            self._refuse(self._camera_url(), text)
+    def _on_reader_error(self, reader, reason, text, until=math.inf):
+        if reason == "unsupported":   # not a stream for this reader: the next one takes it on the next tick
+            self._refuse(self._camera_url(), connection.public_url(text), (reader,), until)
             return
         self._on_camera_error(reason, text)
+
+    def _on_relay_error(self, reason, text):
+        self._on_reader_error(RELAY, reason, text)
+
+    def _on_mjpeg_error(self, reason, text):
+        self._on_reader_error(MJPEG, reason, text)
+
+    def _on_ffmpeg_relay_error(self, reason, text):
+        # Maybe only a camera that was off just now: the next Turn on tries again, but nothing interrupts the fallback.
+        self._on_reader_error(COPY, reason, text, time.monotonic() + UNTIL_OFF_S)
 
     def _on_camera_error(self, reason, text):
         if reason == "no_ffmpeg":   # gone since the check: missing now, so the monitor stops starting the camera

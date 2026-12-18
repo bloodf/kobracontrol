@@ -61,6 +61,11 @@ def sample_info(segment):
     return count, tfdt, offset, flags
 
 
+def frames(parts):
+    """The frames in the data messages: one moof box each, batched or not."""
+    return sum(kind == b"moof" for p in parts if "data" in p for kind, _ in boxes(p["data"]))
+
+
 def wait(pred, timeout=10.0):
     end = time.monotonic() + timeout
     while time.monotonic() < end:
@@ -292,16 +297,18 @@ class RawRelay(unittest.TestCase):
     def test_the_printers_own_response_headers(self):
         relay, parts, errors = self.relay("real")
         relay.start()
-        wait(lambda: len(parts) == 36)   # every frame of the recording but the last (it waits for a successor)
+        # every frame of the recording but the last (it waits for a successor) and up to three held for its batch
+        wait(lambda: frames(parts) >= 35 - (fmp4.BATCH_FRAMES - 1))
         self.assertEqual(parts[0]["codec"], "avc1.64c028")
         self.assertEqual(errors, [])
 
     def test_chunked_transfer_encoding(self):
         relay, parts, errors = self.relay("chunked")
         relay.start()
-        wait(lambda: len(parts) >= 20)
+        wait(lambda: frames(parts) >= 20)
         self.assertEqual(parts[0]["codec"], "avc1.64c028")
-        self.assertTrue(all(len(p["data"]) > 100 for p in parts[1:20]))   # chunk framing never leaks into data
+        # chunk framing never leaks into data: whole boxes only
+        self.assertTrue(all({k for k, _ in boxes(p["data"])} == {b"moof", b"mdat"} for p in parts[1:]))
         self.assertEqual(errors, [])
 
     def test_stop_and_close_return_at_once_on_a_silent_printer(self):
@@ -340,7 +347,7 @@ class RelayTests(unittest.TestCase):
 
     def test_init_then_fragments(self):
         self.relay.start()
-        wait(lambda: len(self.parts) >= 36)
+        wait(lambda: frames(self.parts) >= 35 - (fmp4.BATCH_FRAMES - 1))
         self.assertEqual(self.parts[0]["codec"], "avc1.64c028")
         self.assertTrue(self.parts[0]["init"].startswith(b"\x00\x00\x00\x20ftypisom"))
         self.assertTrue(all("data" in p for p in self.parts[1:]))
@@ -387,6 +394,9 @@ class RelayTests(unittest.TestCase):
 
     def test_a_page_that_does_not_ack_gets_keyframes_only_after_a_backlog(self):
         self.auto_ack = False
+        cap = mock.patch.object(camera, "MAX_UNACKED", 5)   # the sample holds fewer messages than the real cap
+        cap.start()
+        self.addCleanup(cap.stop)
         self.relay.start()
         wait(lambda: len(self.parts) >= 1 + camera.MAX_UNACKED)
         time.sleep(0.5)
@@ -406,7 +416,7 @@ class RelayTests(unittest.TestCase):
 
     def test_acks_resume_the_same_stream_at_the_next_keyframe(self):
         relay, now, sent, feed = self.emitter()
-        feed(1, True); feed(40)
+        feed(1, True); feed(camera.MAX_UNACKED + 10)
         self.assertEqual(len(sent), 1 + camera.MAX_UNACKED)   # held at the cap
         for _ in range(camera.MAX_UNACKED):
             relay.ack()
@@ -418,12 +428,12 @@ class RelayTests(unittest.TestCase):
 
     def test_lost_acks_never_freeze_the_picture(self):
         relay, now, sent, feed = self.emitter()
-        feed(1, True); feed(40)
+        feed(1, True); feed(camera.MAX_UNACKED + 10)
         now[0] += camera.ACK_TIMEOUT + 0.1   # a reloaded page: its acks never come
         feed(1, True)
         self.assertEqual(len(sent), 2 + camera.MAX_UNACKED)
         relay2, _, sent2, feed2 = self.emitter()
-        feed2(1, True); feed2(40)
+        feed2(1, True); feed2(camera.MAX_UNACKED + 10)
         relay2._stop.clear()
         relay2.resend_init()   # a new player attached: the old player's debt is forgiven at once
         feed2(1, True)

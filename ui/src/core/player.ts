@@ -1,10 +1,11 @@
-// The camera's own player: fragmented MP4 from the plugin (camera.Relay, fmp4.py) into Media Source Extensions,
-// so the camera needs no ffmpeg. WebKit (OrcaSlicer on macOS, Linux) gets ManagedMediaSource through srcObject:
-// a MediaSource object URL never opens there from the page's file:// origin. Chromium (WebView2) gets MediaSource.
+// The camera's own player: fragmented MP4 from the plugin (camera.Relay, camera.FfmpegRelay, fmp4.py) into Media Source
+// Extensions, so the printer's own stream needs no ffmpeg. WebKit (OrcaSlicer on macOS, Linux) gets ManagedMediaSource
+// through srcObject: a MediaSource object URL never opens there from the page's file:// origin. Chromium (WebView2)
+// gets MediaSource.
 type MS = typeof MediaSource;
 const W = window as unknown as { ManagedMediaSource?: MS; MediaSource?: MS };
 const Source = (): MS | undefined => W.ManagedMediaSource ?? W.MediaSource;
-const LIVE_LAG_S = 1.5, KEEP_S = 10, MAX_QUEUE = 50, OPEN_MS = 5000;   // 50 fragments: 5 s at the Kobra X's 10 fps
+const LIVE_LAG_S = 1.0, KEEP_S = 10, MAX_QUEUE = 150, OPEN_MS = 5000;   // 150 messages: 5 s of 30 fps sent one by one
 
 /** The page can play the Kobra X stream (H.264 High) itself; sent in every lease. */
 export function playable(): boolean {
@@ -79,7 +80,7 @@ export class Player {
     const sb = this.sb, v = this.video;
     if (!sb || sb.updating || !this.ms || this.ms.readyState !== 'open') return;
     const b = sb.buffered, end = b.length ? b.end(b.length - 1) : 0;
-    if (end && end - v.currentTime > LIVE_LAG_S) v.currentTime = end - 0.2;   // fell behind: back to live
+    if (end && end - v.currentTime > LIVE_LAG_S) v.currentTime = end - 0.1;   // fell behind: back to live
     try {
       if (b.length && v.currentTime - b.start(0) > KEEP_S * 2) sb.remove(0, v.currentTime - KEEP_S);
       else if (this.queue.length) { sb.appendBuffer(this.queue[0].buf); this.queue.shift(); }   // shifted only once accepted

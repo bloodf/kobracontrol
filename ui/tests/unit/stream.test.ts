@@ -1,17 +1,16 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { streamNeedsFfmpeg } from '../../src/core/stream.ts';
+import { readFileSync } from 'node:fs';
+import { isMjpegUrl, streamNeedsFfmpeg } from '../../src/core/stream.ts';
 
-test('HTTP FLV plays in the page; MJPEG, HTTPS and RTSP need ffmpeg', () => {
-  assert.equal(streamNeedsFfmpeg(''), false);
-  assert.equal(streamNeedsFfmpeg('http://10.42.20.240:18088/flv'), false);
-  assert.equal(streamNeedsFfmpeg('http://10.42.20.240:18088/live/token'), false);
-  for (const url of [
-    'http://10.42.20.240:8080/?action=stream',
-    'https://camera-proxy.example/webcam/?action=stream',
-    'http://127.0.0.1:1984/api/stream.mjpeg?src=cam',
-    'http://cam/stream.mjpg',
-    'rtsp://10.42.20.240/live',
-    'http://[hidden]@10.42.20.240:1984/api/stream.flv',   // a login: the page's player sends none
-  ]) assert.equal(streamNeedsFfmpeg(url), true, url);
+// tests/test_camera_url.py checks connection.py against the same cases: the page and the plugin never disagree.
+const CASES: { url: string; ffmpeg: boolean; mjpeg: boolean }[] =
+  JSON.parse(readFileSync(new URL('./stream-cases.json', import.meta.url), 'utf8'));
+
+test('RTSP, HTTPS and a login need ffmpeg; HTTP FLV and plain HTTP MJPEG do not', () => {
+  assert.ok(CASES.length > 10);
+  for (const { url, ffmpeg, mjpeg } of CASES) {
+    assert.equal(streamNeedsFfmpeg(url), ffmpeg, `ffmpeg: ${url}`);
+    assert.equal(isMjpegUrl(url), mjpeg, `mjpeg: ${url}`);
+  }
 });

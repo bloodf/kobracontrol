@@ -288,10 +288,10 @@ class Fleet:
             return None
         target = self.svc.target
         if target is not None and target.host == host and getattr(self.svc, "camera_on", False):
-            # The tab plays this printer's camera: never a second client on its stream. ffmpeg's last frame when there
-            # is one; the page's own player (MSE/Relay) leaves none, and the card keeps what it had.
+            # The tab plays this printer's camera: never a second client on its stream. The last JPEG when the camera
+            # sends those; the page's own player leaves none (service._on_video), and the card keeps what it had.
             frame = getattr(self.svc, "last_frame", None)
-            return _image(frame) if frame and not getattr(self.svc, "camera_mse", False) else KEEP
+            return _image(frame) if frame else KEEP
         key = (view.get("camera_url_rev"), id(printer))
         if self._capture.get(host) != key:   # the stream runs once the printer is asked to (as service._camera_tick)
             if printer.start_camera() is None:   # unanswered (kobra.Printer.request): asked again next time
