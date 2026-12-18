@@ -18,6 +18,7 @@ All notable changes are listed here, in the [Keep a Changelog](https://keepachan
 ### Fixed
 
 - The Printers tab shows the camera picture of the printer in use while its camera plays as pictures in the Dashboard, also when the page can play H.264.
+- OrcaSlicer's Device tab no longer keeps an old status and camera picture until `Ctrl + R`. When the plugin restarted or was updated, its connection to the page dropped for a moment, or the printer in use changed from the other page, the page now asks for the printer again by itself. GitHub #214, thanks @kobra-orca.
 
 ## [0.33.0] - 2026-12-16
 

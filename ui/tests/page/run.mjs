@@ -212,6 +212,24 @@ test('requests carry the printer generation', `
   eq(cmds('pause').map(m => m.gen), [7], 'pause for generation 7');
 `);
 
+test('a status of another generation: dropped right after hello, hello again once it persists (GitHub #214)', `
+  await ready(VIEW({nozzle_temp: 25}), 3);
+  const hellos = () => sent().filter(m => m.type === 'hello').length;
+  await post({type: 'status', gen: 2, data: VIEW({nozzle_temp: 77})});
+  await sleep(200);
+  eq(hellos(), 1, 'the printer before a switch, still on its way: dropped, no hello');
+  assert(!text(q('[data-heater-row="nozzle"] .kc-heat-read')).includes('77'), 'its numbers are not shown');
+  await sleep(5200);
+  await post({type: 'status', gen: 1, data: VIEW({nozzle_temp: 77})});   // the plugin restarted: it counts from 1 again
+  await until(() => hellos() === 2, 'hello again: the page missed the switch');
+  await reply(last('hello'), {address: '192.168.1.50', printer: 'Bench Kobra', generation: 1});
+  await post({type: 'status', gen: 1, data: VIEW({nozzle_temp: 77})});
+  await until(() => text(q('[data-heater-row="nozzle"] .kc-heat-read')).includes('77'), 'the current status shows: ' + text(q('[data-heater-row="nozzle"] .kc-heat-read')));
+  await post({type: 'status', gen: 9, data: VIEW()});
+  await sleep(200);
+  eq(hellos(), 2, 'at most one hello every 5 s');
+`);
+
 test('preparation phases read as printing with the phase named; pause says why', `
   await ready(VIEW({state: 'printing', preparing: true, kobra_state: 'auto_leveling', filename: 'x.gcode', can: {pause: false, resume: false, stop: true, move: false, heat: true, feed: false, print: false}}));
   eq(statusText(), 'Printing · auto-leveling', 'phase named');

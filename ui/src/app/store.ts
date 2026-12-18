@@ -8,6 +8,7 @@ import { autoRefresh, cleanEvery, userBusy, REFRESH_DEFAULT_S } from '../core/au
 import { boundSlots, cloudOnly, withPendingLinks } from '../core/logic';
 import { playable } from '../core/player';
 import { isMjpegUrl, streamNeedsFfmpeg } from '../core/stream';
+import { browserHostState, onBrowserHostState } from '@orca-plugins/ui-foundation/src/browserHost';
 import type { Certificate, Config, Info, Limits, Located, OtherCopy, PresetMatch, Requirement, RequirementId, Spool, Status, StockView, UsageView } from './types';
 
 export type Phase = 'connecting' | 'connected' | 'noTarget' | 'noCertificate' | 'unreachable';
@@ -185,6 +186,12 @@ function reset(): void {
 }
 
 let helloInFlight = false;
+/** When the last hello was sent: a status of another generation soon after it is one still on its way (dropped). */
+let helloAt = 0;
+/** A status of another generation this long after the last hello means the page missed a switch (the plugin restarted
+ *  or was updated, or another page chose the printer): it says hello again instead of showing old data until a reload
+ *  (GitHub #214, OrcaSlicer's Device tab needed Ctrl + R). */
+const RESYNC_MS = 5000;
 /** The printer the spools in `s.spools` were read for. */
 let spoolsFor = '';
 let lastNote = '';
@@ -198,6 +205,7 @@ export async function hello(retry = false): Promise<void> {
   if (!offered) s.phase = 'connecting';
   const epoch = s.epoch;
   helloInFlight = true;
+  helloAt = Date.now();
   try {
     const r: Info = await bridge.request({ type: 'hello', retry });
     if (epoch !== s.epoch) return;
@@ -390,7 +398,10 @@ export const stockVisible = computed(() => !s.stockError && s.stock?.available =
 function onMessage(m: any): void {
   switch (m.type) {
     case 'status':
-      if (s.info && typeof m.gen === 'number' && m.gen !== s.info.generation) break;   // the printer before a switch
+      if (s.info && typeof m.gen === 'number' && m.gen !== s.info.generation) {   // the printer before a switch, or a missed one
+        if (!helloInFlight && Date.now() - helloAt > RESYNC_MS) void hello();
+        break;
+      }
       s.status = withPendingLinks(m.data, pendingLinks); s.statusAt = Date.now();
       if (m.data?.limits) s.limits = { ...LIMITS, ...m.data.limits };   // per model: a Kobra 3 bed stops at 110
       if (m.data?.connected === true) keepHistory(m.data);
@@ -487,6 +498,10 @@ export function start(): () => void {
   const offState = watch(() => s.status?.state, (now, was) => { if (now && was && now !== was) note(t('console.state', { state: tMaybe(`status.state.${now}`, now) })); });
   const offHolds = watch(holds, (now, was) => { if (now !== was && s.status) void loadMatches(); });
   const offLease = watch(() => JSON.stringify(leaseWants.value), lease, { immediate: true });
+  // The Device tab's channel back after it was offline (the plugin restarted, was updated or OrcaSlicer slept): the
+  // plugin may have no printer selected any more, so the page says hello again (GitHub #214). Never in the plugin tab.
+  let hostWas = browserHostState();
+  const offHost = onBrowserHostState(now => { const back = hostWas === 'offline' && now === 'connected'; hostWas = now; if (back && !helloInFlight) void hello(); });
   void hello();
-  return () => { off(); offCfg(); offLinks(); offState(); offHolds(); offLease(); auto.stop(); document.removeEventListener('visibilitychange', onVis); timers.forEach(clearInterval); };
+  return () => { offHost(); off(); offCfg(); offLinks(); offState(); offHolds(); offLease(); auto.stop(); document.removeEventListener('visibilitychange', onVis); timers.forEach(clearInterval); };
 }

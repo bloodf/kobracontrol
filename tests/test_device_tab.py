@@ -92,6 +92,18 @@ class DeviceTab(test_plugin.Base):
         for part in ("default-src 'none'", "connect-src 'self'", "frame-ancestors 'none'"):
             self.assertIn(part, csp)
 
+    def test_page_and_channel_are_never_cached(self):
+        """GitHub #214: the page (one file, everything inline) and its channel are never kept by the web view, so a
+        reload or an update always gets the plugin's current page."""
+        _, _, page = self.request("GET", "/", key="", headers={"Origin": None, "Referer": None, "Sec-Fetch-Site": "none"})
+        plugin._bridge.pages.channel.push({"type": "notice", "text": "x"})
+        _, _, poll = self.request("POST", "/orca/poll", {})
+        _, _, message = self.request("POST", "/orca/message", {"type": "lease"})
+        for resp in (page, poll, message):
+            self.assertEqual(resp.getheader("Cache-Control"), "no-store")
+            self.assertIsNone(resp.getheader("ETag"))
+            self.assertIsNone(resp.getheader("Last-Modified"))
+
     def test_a_message_whose_handler_fails_is_answered_as_failed(self):
         """ui-foundation 5.22.5 (pagehost): a message whose handler raised was answered 204, so the Device tab's page
         took it as delivered and waited for a reply that never came. Kobra's bridge now answers 500."""
@@ -267,6 +279,7 @@ class DeviceTab(test_plugin.Base):
         self.assertEqual((page["orca"], page["link"], page["syncDisabled"], page["refused"]), ("object", "Connected", True, False))
         self.assertEqual(page["syncTitle"], "Works only in the Kobra Control tab.")
         self.assertIn("Device tab", page["note"])
+        self.assertEqual(page["rehello"], 1)   # GitHub #214: back from offline, the page says hello again
         self.assertEqual((page["violations"], page["errors"], page["rejections"]), ([], [], []))
         bare = out["withoutKey"]
         self.assertIn("only works in OrcaSlicer", bare["refused"])

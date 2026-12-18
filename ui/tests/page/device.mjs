@@ -23,6 +23,15 @@ const PROBES = `window.__t = { violations: [], errors: [], rejections: [] };
   window.addEventListener('error', e => __t.errors.push(String(e.message)));
   window.addEventListener('unhandledrejection', e => __t.rejections.push(String(e.reason)));`;
 
+// The channel as the page sees it: hellos sent, and polls failing while __net.down (the plugin restarting, a sleep).
+const NET = `window.__net = { down: false, hellos: 0 };
+  { const f = window.fetch; window.fetch = function(input, init = {}) {
+      const path = String(input);
+      if (path.endsWith('/orca/message') && String(init.body || '').includes('"type":"hello"')) __net.hellos++;
+      if (__net.down && path.endsWith('/orca/poll')) return Promise.reject(new TypeError('Failed to fetch'));
+      return f(input, init);
+  } }`;
+
 const until = `async function until(fn, what, ms = 20000) {
   const end = Date.now() + ms;
   for (;;) { const v = fn(); if (v) return v; if (Date.now() > end) throw new Error('timed out: ' + what); await new Promise(r => setTimeout(r, 50)); }
@@ -34,7 +43,7 @@ const out = {};
 try {
   const p = await browser.newPage();
   await p.size(1280, 900);
-  await p.init(PROBES + ORCA_KEY_SCRIPT);
+  await p.init(PROBES + NET + ORCA_KEY_SCRIPT);
   await p.goto(url);
   out.withKey = await p.evaluate(`(async () => { ${until}
     await until(() => document.querySelector('#app > *'), 'app mounted');
@@ -42,7 +51,14 @@ try {
     await until(() => ${text('[data-test="link"]')} === 'Connected', 'connected to the printer');
     await until(() => document.querySelector('[data-test="sync-project"]'), 'ACE card with its sync button');
     const sync = document.querySelector('[data-test="sync-project"]');
-    return { orca: typeof window.orca, link: ${text('[data-test="link"]')}, note: ${text('[data-test="devicetab-note"]')},
+    // GitHub #214: the channel back after it was offline says hello again, so a restarted plugin has the printer.
+    const hellos = __net.hellos;
+    __net.down = true;
+    await until(() => document.querySelector('[data-test="devicetab-offline"]'), 'offline banner');
+    __net.down = false;
+    await until(() => __net.hellos > hellos, 'hello again once the channel is back');
+    await until(() => ${text('[data-test="link"]')} === 'Connected', 'connected again');
+    return { rehello: __net.hellos - hellos, orca: typeof window.orca, link: ${text('[data-test="link"]')}, note: ${text('[data-test="devicetab-note"]')},
       syncDisabled: sync.disabled, syncTitle: sync.title, refused: !!document.querySelector('[data-test="devicetab-refused"]'),
       violations: __t.violations, errors: __t.errors, rejections: __t.rejections };
   })()`);
