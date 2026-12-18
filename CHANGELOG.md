@@ -4,6 +4,8 @@ All notable changes are listed here, in the [Keep a Changelog](https://keepachan
 
 ## [Unreleased]
 
+## [0.34.0] - 2026-12-18
+
 ### Added
 
 - Rinkhals `mjpg-streamer` and other plain HTTP MJPEG cameras (`http://<printer>:8080/?action=stream`, `.mjpeg`, `.mjpg`) play without ffmpeg, at up to 30 frames a second. Not tried on a printer yet.
