@@ -210,6 +210,14 @@ class Basics(unittest.TestCase):
             self.assertEqual(cloud.https("GET", cloud.API_HOST, "/x", {}), (200, b"{}"))
         self.assertIs(conn.call_args.kwargs["context"], marker)
 
+    def test_a_system_store_that_cannot_be_read_is_a_cloud_error(self):
+        # Windows: Python loads the whole store at once, and one malformed certificate in it raises
+        for error in (ssl.SSLError("not enough data"), PermissionError("store")):
+            with self.subTest(error=error), mock.patch.object(ssl, "create_default_context", side_effect=error), \
+                    self.assertRaises(cloud.CloudError) as caught:
+                cloud.https("GET", cloud.API_HOST, "/x", {})
+            self.assertEqual(caught.exception.code, "unreachable")
+
     def test_the_broker_trusts_only_anycubics_root(self):
         self.assertEqual(root_names(cloud.tls_context()), {"AC Root CA"})
 

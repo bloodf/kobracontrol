@@ -537,7 +537,11 @@ class TokenStore:
 def https(method, host, path, headers, body=None, timeout=30, size=None, progress=None, cancelled=None, limit=MAX_BODY):
     """One HTTPS request through http.client (audited by host, like the printer's); body: bytes, or a readable file
     streamed in 64 KiB pieces when size is given. -> (status, body bytes, at most `limit`: no more is read)."""
-    conn = http.client.HTTPSConnection(host, 443, timeout=timeout, context=https_tls_context())
+    try:
+        context = https_tls_context()
+    except OSError as e:   # a certificate in the system store that OpenSSL can't read; not OrcaSlicer's "denied"
+        raise CloudError(tr("Anycubic Cloud not reachable (%s)") % e, code="unreachable") from None
+    conn = http.client.HTTPSConnection(host, 443, timeout=timeout, context=context)
     try:
         if size is None:
             conn.request(method, path, body=body, headers=headers)
