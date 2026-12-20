@@ -3,11 +3,13 @@ HTTP call goes to FakeApi, MQTT to 127.0.0.1. Payload shapes follow Bob-41's cap
 Run: python3 -m unittest tests/test_cloud.py -v"""
 
 import base64
+import hashlib
 import io
 import json
 import re
 import os
 import shutil
+import ssl
 import stat
 import subprocess
 import sys
@@ -38,6 +40,13 @@ WORKBENCH = "eyJhbGciOiJIUzUxMiJ9.eyJ1c2VyX2lkIjoxfQ.workbench"
 PRINTER = {"id": 52074, "key": "1e22021da407a52c640c277f6af031e1", "name": "Shop K2", "machine_type": 20021,
            "device_status": 1, "is_printing": 1, "parameter": {"curr_hotbed_temp": 57, "curr_nozzle_temp": 195},
            "version": {"firmware_version": "3.1.5"}}
+
+
+HTTPS_ROOTS = {"Certum Trusted Network CA", "Amazon Root CA 1", "Starfield Services Root Certificate Authority - G2"}
+
+
+def root_names(ctx):
+    return {value for cert in ctx.get_ca_certs() for part in cert["subject"] for key, value in part if key == "commonName"}
 
 
 class FakeApi:
@@ -136,6 +145,73 @@ class Basics(unittest.TestCase):
         self.assertTrue(ctx.check_hostname)
         self.assertEqual(ctx.verify_mode, __import__("ssl").CERT_REQUIRED)
         self.assertTrue(any("AC Root CA" in str(c.get("subject")) for c in ctx.get_ca_certs()))
+
+    def test_https_verifies_with_the_public_roots(self):
+        ctx = cloud.https_tls_context()
+        self.assertTrue(ctx.check_hostname)
+        self.assertEqual((ctx.verify_mode, ctx.minimum_version), (ssl.CERT_REQUIRED, ssl.TLSVersion.TLSv1_2))
+        self.assertLessEqual(HTTPS_ROOTS, root_names(ctx))
+
+    def test_https_roots_are_the_pinned_certificates(self):
+        pems = re.findall("-----BEGIN CERTIFICATE-----.*?-----END CERTIFICATE-----", cloud.HTTPS_CA_PEM, re.S)
+        self.assertEqual([hashlib.sha256(ssl.PEM_cert_to_DER_cert(p)).hexdigest() for p in pems], [
+            "5c58468d55f58e497e743982d2b50010b6d165374acf83a7d4a32db768c4408e",
+            "8ecde6884f3d87b1125ba31ac3fcb13d7016de7f57cc904fe1cb97c6ae98196e",
+            "568d6905a2c88708a4b3025190edcfedb1974a606a13c6e5290fcb2ae63edab5"])
+
+    def test_https_works_with_an_empty_system_store(self):
+        # Orca Cloud report (@lenonmoreschi, 0.34.0): CERTIFICATE_VERIFY_FAILED, "unable to get local issuer
+        # certificate": Windows had never cached Certum's root.
+        for platform in ("win32", "linux"):
+            empty = ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT)
+            with self.subTest(platform), mock.patch.object(ssl, "create_default_context", return_value=empty), \
+                    mock.patch.object(sys, "platform", platform), mock.patch.object(cloud, "LINUX_CA_FILES", ()):
+                ctx = cloud.https_tls_context()
+                self.assertEqual(root_names(ctx), HTTPS_ROOTS)
+                self.assertTrue(ctx.check_hostname)
+                self.assertEqual((ctx.verify_mode, ctx.minimum_version), (ssl.CERT_REQUIRED, ssl.TLSVersion.TLSv1_2))
+
+    def test_https_reads_the_first_linux_bundle_only_when_the_store_is_empty(self):
+        d = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, d)
+        missing, broken, first, second = (os.path.join(d, n) for n in ("missing", "broken", "first", "second"))
+        certum = cloud.HTTPS_CA_PEM.split("-----END")[0] + "-----END CERTIFICATE-----\n"
+        for path, text in ((broken, "not a certificate"), (first, cloud.CA_PEM), (second, certum)):
+            with open(path, "w") as f:
+                f.write(text)
+
+        class Store(ssl.SSLContext):
+            def load_verify_locations(self, cafile=None, capath=None, cadata=None):
+                if cafile:
+                    read.append(cafile)
+                super().load_verify_locations(cafile, capath, cadata)
+
+        def roots(platform, files, system=None):
+            read.clear()
+            store = Store(ssl.PROTOCOL_TLS_CLIENT)
+            if system:
+                store.load_verify_locations(cadata=system)
+            with mock.patch.object(ssl, "create_default_context", return_value=store), \
+                    mock.patch.object(sys, "platform", platform), mock.patch.object(cloud, "LINUX_CA_FILES", files):
+                return root_names(cloud.https_tls_context()), list(read)
+
+        read = []
+        self.assertEqual(roots("linux", (missing, first, second)), (HTTPS_ROOTS | {"AC Root CA"}, [first]))
+        self.assertEqual(roots("linux", (broken, first, second)), (HTTPS_ROOTS | {"AC Root CA"}, [broken, first]))
+        self.assertEqual(roots("win32", (first,)), (HTTPS_ROOTS, []))
+        # a system store with roots stays as it is, and the public roots join it
+        self.assertEqual(roots("linux", (second,), system=cloud.CA_PEM), (HTTPS_ROOTS | {"AC Root CA"}, []))
+
+    def test_https_requests_use_that_context(self):
+        marker = object()
+        with mock.patch.object(cloud, "https_tls_context", return_value=marker), \
+                mock.patch("http.client.HTTPSConnection") as conn:
+            conn.return_value.getresponse.return_value = mock.Mock(status=200, read=lambda n: b"{}")
+            self.assertEqual(cloud.https("GET", cloud.API_HOST, "/x", {}), (200, b"{}"))
+        self.assertIs(conn.call_args.kwargs["context"], marker)
+
+    def test_the_broker_trusts_only_anycubics_root(self):
+        self.assertEqual(root_names(cloud.tls_context()), {"AC Root CA"})
 
     def test_token_from_slicer_logs(self):
         d = tempfile.mkdtemp()

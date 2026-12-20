@@ -149,9 +149,12 @@ Anycubic's cloud. Turning it on changes what leaves your computer:
   An upload, order or retry stays tied to the original sign-in. An interrupted cloud upload can leave a temporary
   object on the old account if authentication ends before cleanup. Kobra Control never sends its cleanup request
   under another account.
-- **TLS:** HTTPS is verified the normal way. The MQTT broker's certificate is verified against Anycubic's
-  root CA ("AC Root CA", bundled) and the broker's name; the plugin lowers OpenSSL's security level only so the
-  broker's SHA-1-signed certificate is accepted.
+- **TLS:** HTTPS to Anycubic Cloud and its Amazon S3 storage is always verified, certificate and host name, against
+  your system's root certificates plus the three public roots those servers use, bundled because a system can lack
+  them: Certum Trusted Network CA, Amazon Root CA 1 and Starfield Services Root Certificate Authority - G2.
+  The MQTT broker's certificate is verified only against Anycubic's root CA ("AC Root CA", bundled) and the
+  broker's name; the plugin lowers OpenSSL's security level only so the broker's SHA-1-signed certificate is
+  accepted.
 - **Which printer:** only the printer you chose in Settings is ever used; a missing or offline printer is an
   error, never a reason to pick another one. Before every print order the plugin reads the printer again and
   refuses when it is offline or already printing; before pause, resume and stop it reads the active job

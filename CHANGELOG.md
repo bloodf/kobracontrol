@@ -4,6 +4,12 @@ All notable changes are listed here, in the [Keep a Changelog](https://keepachan
 
 ## [Unreleased]
 
+## [0.34.1] - 2026-12-20
+
+### Fixed
+
+- Anycubic Cloud sign-in and access no longer fail with `CERTIFICATE_VERIFY_FAILED` (`unable to get local issuer certificate`) on a computer that lacks the root certificates of Anycubic's servers, as can happen on Windows and in Linux AppImage or Flatpak installs. The plugin now brings the public roots of Anycubic Cloud and its Amazon S3 storage and uses them next to the system's own. Certificates and host names are still always verified. Thanks @lenonmoreschi.
+
 ## [0.34.0] - 2026-12-18
 
 ### Added
