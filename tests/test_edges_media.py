@@ -62,7 +62,7 @@ class MqttOffline(unittest.TestCase):
 
     def connect_with(self, raw):
         c = mqtt.Client("h", 1, "x", timeout=1)
-        with mock.patch.object(mqtt.socket, "create_connection", return_value=raw):
+        with mock.patch.object(mqtt, "_dial", return_value=raw):
             c.connect()
         return c
 
@@ -70,7 +70,7 @@ class MqttOffline(unittest.TestCase):
         raw = mock.Mock()
         raw.sendall.side_effect = OSError(22, "Invalid argument")
         c = mqtt.Client("h", 1, "x")
-        with mock.patch.object(mqtt.socket, "create_connection", return_value=raw):
+        with mock.patch.object(mqtt, "_dial", return_value=raw):
             with self.assertRaises(mqtt.MqttError) as e:
                 c.connect()
         self.assertIn("MQTT handshake with h:1 failed", str(e.exception))
@@ -82,7 +82,7 @@ class MqttOffline(unittest.TestCase):
         raw = mock.Mock()
         raw.sendall.side_effect = RuntimeError("bug")
         c = mqtt.Client("h", 1, "x")
-        with mock.patch.object(mqtt.socket, "create_connection", return_value=raw):
+        with mock.patch.object(mqtt, "_dial", return_value=raw):
             with self.assertRaises(RuntimeError):
                 c.connect()
         raw.close.assert_called()

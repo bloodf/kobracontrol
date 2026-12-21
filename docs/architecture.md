@@ -382,6 +382,9 @@ is written around that:
 - Print and Send stream the plate G-code out of the `.3mf` straight to the printer; no temp file.
 - All printer HTTP goes through `http.client`, so one grant of the printer's address covers the
   credential calls, the upload and MQTT.
+- MQTT connects by host name (`mqtt._dial`): OrcaSlicer judges `socket.connect` by the address given to it, and
+  `socket.create_connection` resolves the name first, so the grant of `https://mqtt-universe.anycubic.com` never
+  covered the connection and each IPv4 and IPv6 address was asked about again (#231).
 - A printer address entered after load is not granted yet: OrcaSlicer shows its dialog on the first
   attempt, and the connection error says to allow it and retry.
 - A printer address found by the search is not probed from the search thread until granted: off the UI

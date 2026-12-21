@@ -11,6 +11,7 @@ socket read/write) is ported from KX-Bridge's kobrax_client.py; packet framing a
 follow Kobralink's mqtt.js usage.
 """
 
+import ipaddress
 import logging
 import selectors
 import socket
@@ -113,6 +114,54 @@ def enable_tcp_keepalive(sock):
             log.debug("socket option %s not supported: %s", opt, e)
 
 
+def _connect_socket(family, address, timeout):
+    sock = socket.socket(family, socket.SOCK_STREAM)
+    try:
+        sock.settimeout(timeout)
+        sock.connect(address)
+    except BaseException:
+        sock.close()
+        raise
+    return sock
+
+
+def _dial(host, port, timeout):
+    """A connected TCP socket, host names passed to connect() as they are. OrcaSlicer judges the address given to
+    socket.connect against its grants by host: socket.create_connection resolves the name first and connects to each
+    IP address, which the grant of the name never covers, so it asked again for every address (#231).
+    ponytail: one address per family, the resolver's first; a broker with a dead first address needs a retry."""
+    if host.startswith("[") and host.endswith("]"):
+        host = host[1:-1]
+    try:
+        ip = ipaddress.ip_address(host)
+    except ValueError:
+        ip = None
+    if ip is not None and ip.version == 4:
+        return _connect_socket(socket.AF_INET, (host, port), timeout)
+    if ip is not None:
+        if not ip.scope_id:
+            return _connect_socket(socket.AF_INET6, (host, port), timeout)
+        # connect() ignores the zone of "fe80::1%en0" unless it is given as the scope id
+        scope = int(ip.scope_id) if ip.scope_id.isdigit() else socket.if_nametoindex(ip.scope_id)
+        return _connect_socket(socket.AF_INET6, (host.split("%", 1)[0], port, 0, scope), timeout)
+    deadline = None if timeout is None else time.monotonic() + timeout
+    try:
+        return _connect_socket(socket.AF_INET, (host, port), timeout)
+    except PermissionError:   # OrcaSlicer's audit refused the host: a second attempt would only ask again
+        raise
+    except OSError as e:
+        first = e
+    left = None if deadline is None else deadline - time.monotonic()
+    if not socket.has_ipv6 or (left is not None and left <= 0):
+        raise first
+    try:
+        sock = _connect_socket(socket.AF_INET6, (host, port), left)
+    except socket.gaierror:   # no IPv6 address: why IPv4 failed is the useful answer
+        raise first from None
+    sock.settimeout(timeout)   # the TLS/MQTT login gets the full timeout, as over IPv4
+    return sock
+
+
 def _s(value):
     raw = value.encode("utf-8") if isinstance(value, str) else value
     if len(raw) > 0xFFFF:
@@ -154,7 +203,7 @@ class Client:
         if self._closing:
             raise MqttError(tr("client is closed"))
         try:
-            raw = socket.create_connection((self.host, self.port), timeout=self.timeout)
+            raw = _dial(self.host, self.port, self.timeout)
         except OSError as e:
             raise MqttError(tr("no answer on the printer's MQTT port %s:%s (%s)") % (self.host, self.port, e),
                             "unreachable") from None

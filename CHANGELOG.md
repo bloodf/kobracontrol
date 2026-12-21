@@ -4,6 +4,12 @@ All notable changes are listed here, in the [Keep a Changelog](https://keepachan
 
 ## [Unreleased]
 
+## [0.35.1] - 2026-12-21
+
+### Fixed
+
+- With Anycubic Cloud on, OrcaSlicer no longer keeps asking for network access to the IPv4 and IPv6 addresses of `mqtt-universe.anycubic.com:8883`. The plugin looked the name up first and connected to the address it got, which OrcaSlicer's permission for the host name does not cover, so each address was asked about as a new host. The connection is now made by host name, so the one permission for `mqtt-universe.anycubic.com` covers it. It tries IPv4 first and IPv6 only when IPv4 fails, and never a second time after OrcaSlicer refused it. Not tried in a real OrcaSlicer yet. GitHub #231, thanks @BellaTrix-PoE.
+
 ## [0.35.0] - 2026-12-21
 
 ### Added

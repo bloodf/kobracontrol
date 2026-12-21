@@ -4,6 +4,7 @@ import os
 import shutil
 import socket
 import ssl
+import subprocess
 import sys
 import tempfile
 import threading
@@ -245,6 +246,128 @@ class ConnectTests(BrokerCase):
         with self.assertRaises(mqtt.MqttError) as cm:
             c.connect()
         self.assertEqual(str(cm.exception), mqtt.CLOSED_IN_LOGIN)
+
+
+class DialTests(unittest.TestCase):
+    """GitHub #231: OrcaSlicer judges socket.connect by the host it is given, so a name must arrive there unresolved."""
+    HOST = "mqtt-universe.anycubic.com"
+    DENIED = ('Plugin attempted audited operation "socket.connect" without permission: audit permission required')
+
+    def dial(self, host, *outcomes, timeout=5, clock=None):
+        """_dial(host) with one fake socket per outcome (None: connects, else the error connect() raises)."""
+        self.socks = [mock.Mock(**{"connect.side_effect": o}) for o in outcomes]
+        with mock.patch.object(mqtt.socket, "socket", side_effect=self.socks) as self.made, \
+                mock.patch.object(mqtt.socket, "getaddrinfo", side_effect=AssertionError("resolved")), \
+                mock.patch.object(mqtt.socket, "has_ipv6", True), \
+                mock.patch.object(mqtt.time, "monotonic", side_effect=clock, return_value=100.0):
+            return mqtt._dial(host, 8883, timeout)
+
+    def families(self):
+        return [c.args[0] for c in self.made.call_args_list]
+
+    def addresses(self):
+        return [s.connect.call_args.args[0] for s in self.socks if s.connect.called]
+
+    def test_numeric_addresses_use_their_own_family_only(self):
+        for host, family, address in (("192.0.2.7", socket.AF_INET, ("192.0.2.7", 8883)),
+                                      ("2001:db8::7", socket.AF_INET6, ("2001:db8::7", 8883)),
+                                      ("[2001:db8::7]", socket.AF_INET6, ("2001:db8::7", 8883)),
+                                      ("fe80::1%4", socket.AF_INET6, ("fe80::1", 8883, 0, 4))):
+            with self.subTest(host):
+                self.assertIs(self.dial(host, None), self.socks[0])
+                self.assertEqual((self.families(), self.addresses()), ([family], [address]))
+                with self.assertRaises(ConnectionRefusedError):
+                    self.dial(host, ConnectionRefusedError(), None)
+                self.assertEqual(self.families(), [family], "no other family tried")
+                self.socks[0].close.assert_called_once_with()
+
+    def test_zone_name_becomes_the_scope_id(self):
+        with mock.patch.object(mqtt.socket, "if_nametoindex", return_value=9):
+            self.dial("fe80::1%en0", None)
+        self.assertEqual(self.addresses(), [("fe80::1", 8883, 0, 9)])
+
+    def test_name_goes_over_ipv4_unresolved(self):
+        self.assertIs(self.dial(self.HOST, None), self.socks[0])
+        self.assertEqual((self.families(), self.addresses()), ([socket.AF_INET], [(self.HOST, 8883)]))
+        self.socks[0].settimeout.assert_called_once_with(5)
+        self.socks[0].close.assert_not_called()
+
+    def test_name_falls_back_to_ipv6_with_the_time_left(self):
+        for error in (OSError(65, "No route to host"), socket.gaierror(8, "no A record")):
+            with self.subTest(error):
+                self.assertIs(self.dial(self.HOST, error, None, clock=[100.0, 102.0]), self.socks[1])
+                self.assertEqual(self.families(), [socket.AF_INET, socket.AF_INET6])
+                self.assertEqual(self.addresses(), [(self.HOST, 8883)] * 2, "the name again, never an address")
+                self.socks[0].close.assert_called_once_with()
+                self.socks[1].close.assert_not_called()
+                self.assertEqual([c.args[0] for c in self.socks[1].settimeout.call_args_list], [3.0, 5],
+                                 "the login after the connect gets the full timeout")
+
+    def test_no_timeout_falls_back_without_a_deadline(self):
+        self.assertIs(self.dial(self.HOST, OSError("unreachable"), None, timeout=None), self.socks[1])
+        self.socks[1].settimeout.assert_called_with(None)
+
+    def test_permission_denial_is_not_retried(self):
+        for error in (PermissionError(self.DENIED), PermissionError(13, "Permission denied")):
+            with self.subTest(error), self.assertRaises(PermissionError) as cm:
+                self.dial(self.HOST, error, None)
+            self.assertIs(cm.exception, error)
+            self.assertEqual(self.families(), [socket.AF_INET])
+            self.socks[0].close.assert_called_once_with()
+
+    def test_exhausted_deadline_is_not_retried(self):
+        for timeout, error, clock in ((5, TimeoutError("timed out"), [100.0, 105.0]),
+                                      (0, BlockingIOError(36, "in progress"), [100.0, 100.0])):
+            with self.subTest(timeout), self.assertRaises(type(error)):
+                self.dial(self.HOST, error, None, timeout=timeout, clock=clock)
+            self.assertEqual(self.families(), [socket.AF_INET])
+            self.socks[0].close.assert_called_once_with()
+
+    def test_both_families_failing(self):
+        first = ConnectionRefusedError(61, "refused")
+        for second, raised in ((OSError(65, "No route to host"), None), (PermissionError(self.DENIED), None),
+                               (socket.gaierror(8, "no AAAA record"), first)):
+            with self.subTest(second), self.assertRaises(OSError) as cm:
+                self.dial(self.HOST, first, second)
+            self.assertIs(cm.exception, raised or second)
+            for sock in self.socks:
+                sock.close.assert_called_once_with()
+
+    def test_connect_audits_the_host_name_not_an_address(self):
+        """The real audit events of Client.connect(), in their own process (an audit hook cannot be removed). The hook
+        refuses the connection as OrcaSlicer does, so nothing is looked up or sent."""
+        code = """if 1:
+            import sys
+            sys.path.insert(0, sys.argv[1])
+            import mqtt
+            events = []
+            def hook(event, args):
+                if event in ("socket.getaddrinfo", "socket.gethostbyname", "socket.connect"):
+                    events.append((event, args[1] if event == "socket.connect" else args[0]))
+                    raise PermissionError("audit permission required")
+            sys.addaudithook(hook)
+            try:
+                mqtt.Client(sys.argv[2], 8883, "x", timeout=1).connect()
+            except mqtt.MqttError as e:
+                assert "audit permission required" in str(e), e
+            print(events)
+        """
+        out = subprocess.run([sys.executable, "-c", code, os.path.join(ROOT, "src", "kobracontrol"), self.HOST],
+                             capture_output=True, text=True, timeout=30)
+        self.assertEqual(out.returncode, 0, out.stderr)
+        self.assertEqual(out.stdout.strip(), repr([("socket.connect", (self.HOST, 8883))]))
+
+    def test_real_connection_per_family(self):
+        for family, address in ((socket.AF_INET, "127.0.0.1"), (socket.AF_INET6, "::1")):
+            with self.subTest(address):
+                try:
+                    server = socket.create_server((address, 0), family=family)
+                except OSError as e:
+                    self.skipTest("no %s here: %s" % (address, e))
+                self.addCleanup(server.close)
+                sock = mqtt._dial(address, server.getsockname()[1], 2)
+                self.addCleanup(sock.close)
+                self.assertEqual((sock.family, sock.gettimeout()), (family, 2))
 
 
 class TrafficTests(BrokerCase):
