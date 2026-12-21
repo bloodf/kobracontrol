@@ -57,8 +57,8 @@ class AccountLinkTests(unittest.TestCase):
         a, ra, _ = self.printer("devA")
         b, rb, _ = self.printer("devB")
         self.assertEqual(self.fake.client_ids, ["pcf_a"], "one broker login for the account")
-        self.assertEqual(sorted(self.fake.subscriptions), ["anycubic/anycubicCloud/v1/printer/public/20021/devA/#",
-                                                            "anycubic/anycubicCloud/v1/printer/public/20021/devB/#"])
+        self.assertEqual(sorted(self.fake.subscriptions), ["anycubic/anycubicCloud/v1/+/public/20021/devA/#",
+                                                            "anycubic/anycubicCloud/v1/+/public/20021/devB/#"])
         self.fake.publish_raw("anycubic/anycubicCloud/v1/printer/public/20021/devB/info/report", b'{"type":"info","n":1}')
         wait(lambda: rb)
         time.sleep(0.1)
@@ -69,7 +69,7 @@ class AccountLinkTests(unittest.TestCase):
         b, _, _ = self.printer("devB")
         a.close()
         self.assertTrue(b.connected and self.link.connected, "B keeps the session")
-        wait(lambda: self.fake.unsubscriptions == ["anycubic/anycubicCloud/v1/printer/public/20021/devA/#"])
+        wait(lambda: self.fake.unsubscriptions == ["anycubic/anycubicCloud/v1/+/public/20021/devA/#"])
         b.close()
         wait(lambda: self.fake.disconnects == 1)
         self.assertEqual(len(self.fake.unsubscriptions), 1, "the last one disconnects instead")
@@ -96,7 +96,7 @@ class AccountLinkTests(unittest.TestCase):
         client.unsubscribe = racing
         self.printer("devB")
         a.close()
-        topic = "anycubic/anycubicCloud/v1/printer/public/20021/devA/#"
+        topic = "anycubic/anycubicCloud/v1/+/public/20021/devA/#"
         wait(lambda: self.fake.unsubscriptions == [topic] and self.fake.subscriptions.count(topic) == 3)
 
     def test_a_broker_drop_reaches_every_printer_and_they_resubscribe_on_the_new_session(self):

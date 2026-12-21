@@ -4,6 +4,12 @@ All notable changes are listed here, in the [Keep a Changelog](https://keepachan
 
 ## [Unreleased]
 
+## [0.34.2] - 2026-12-21
+
+### Fixed
+
+- A Kobra X with an external ACE Pro over Anycubic Cloud should now show the ACE's slots next to the spool holder: 7 slots with one ACE Pro, and no fourth spool holder slot with a grey `?`. The Filament card showed only the spool holder and said that no ACE was connected. The plugin now reads the same printer details as Anycubic Slicer Next and asks the printer itself for its filament slots, and an older copy kept by the cloud no longer replaces the printer's answer. This was built from how Anycubic Slicer Next works and has not been tested yet on a real Kobra X with an ACE Pro over Anycubic Cloud. If the slots are still missing, turn on "Add raw printer reports" under Settings > General, wait a minute and use Save diagnostics: the report now includes what the cloud says about the slots. Thanks @lenonmoreschi.
+
 ## [0.34.1] - 2026-12-20
 
 ### Fixed

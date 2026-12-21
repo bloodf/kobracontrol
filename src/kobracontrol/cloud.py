@@ -15,7 +15,8 @@ anyone who keeps LAN mode off. Free of the `orca` module.
                    real printer (DRYING_ENABLED, PRINT_SETTINGS_ENABLED). The light is order 1233 (its type
                    UNVERIFIED, and the cloud reports no light state). Nothing else is sent: no moves, no heating or fan while idle (the
                    cloud has no order for them), no printer setting (the camera: cloud_camera.py). The cloud reports no remaining
-                   filament for ACE slots: box_report leaves it unknown.
+                   filament for ACE slots: box_report leaves it unknown. The connection itself sends one read-only order,
+                   1206 (BOX_INFO_ORDER): the printer answers it with its spool holder and ACE slots over MQTT.
 
 Ported from two MIT-licensed projects; their copyright and permission notices are in NOTICE.md:
   OrcaSlicer plugin "OrcaCubic" (https://github.com/cathome1/OrcaCubic), Copyright (c) 2026 cathome1: the request
@@ -118,6 +119,10 @@ ORDERS = {"print": 1, "pause": 2, "resume": 3, "stop": 4}
 SEND_ORDER = "/work/operation/sendOrder"
 # ACE orders (hass-anycubic_cloud const/enums.py AnycubicOrderID)
 DRY_ORDER, FEED_ORDER, SLOT_ORDER, AUTO_FEED_ORDER = 1207, 1208, 1211, 1212
+# Read only: asks the printer for its boxes, answered on the account's MQTT as multiColorBox/report (Anycubic Slicer
+# Next's Workbench, http_getInfoMultiColorBox). UNVERIFIED live on a Kobra X with an ACE Pro.
+BOX_INFO_ORDER = 1206
+BOX_QUERY_EVERY = 60.0          # s between those
 # hass-anycubic_cloud const/enums.py AnycubicOrderID: PRINT_SETTINGS, SET_LIGHT_STATUS
 SETTINGS_ORDER, LIGHT_ORDER = 6, 1233
 # The light's type: 3, the camera light, as the LAN sends it (kobra.Printer.set_light). UNVERIFIED over the cloud:
@@ -905,6 +910,11 @@ class Account:
         `head_tools_model`, firmware (hass-anycubic_cloud's printer_info endpoint; S1 fixture there)."""
         return _obj(self.call("GET", "/v2/printer/info?id=%d" % int(pid)).get("data"))
 
+    def printer_home(self, pid):
+        """The printer as Anycubic Slicer Next's Workbench reads it (GET /v5/printer/home): the spool holder and every
+        ACE under `material_shelves` (multi_color_box, head_tools_model), and has_multi_color_box."""
+        return _obj(_obj(self.call("GET", "/v5/printer/home?printer_id=%d" % int(pid)).get("data")).get("printer"))
+
     def active_projects(self):
         """{printer id: its newest job that has not ended}, every printer of the account from one call. The account's
         newest PROJECTS jobs: a long print stays found while the other printers finish many short ones."""
@@ -1195,6 +1205,25 @@ def _without_unknown_amounts(box):
                              if isinstance(sl, dict) else sl for sl in slots]}
 
 
+def _clean_box(box):
+    """The box with a numeric id ("-1" is the spool holder: ace._is_head compares numbers) and no unknown amounts."""
+    number = _int(box.get("id"))
+    return _without_unknown_amounts(box if number is None else {**box, "id": number})
+
+
+def _normalise_boxes(boxes):
+    """One box or a list of them -> the boxes with an id, cleaned; [] for anything else."""
+    boxes = [boxes] if isinstance(boxes, dict) else boxes if isinstance(boxes, list) else []
+    return [_clean_box(b) for b in boxes if isinstance(b, dict) and _int(b.get("id")) is not None]
+
+
+def _box_fields(info):
+    """What a printer details answer says about its boxes, for Save diagnostics (diagnostics.RawReports)."""
+    out = {k: info[k] for k in ("multi_color_box", "head_tools_model", "has_multi_color_box") if k in info}
+    shelves = _obj(info.get("material_shelves"))   # decoded: diagnostics.mask reads plain JSON
+    return {**out, "material_shelves": shelves} if shelves else out
+
+
 def busy(entry):
     """The printers list says this printer runs a job (is_printing BUSY), whether or not its job was found."""
     return isinstance(entry, dict) and _int(entry.get("is_printing")) == BUSY
@@ -1227,16 +1256,17 @@ def local_print_data(filename, filetype, task=None):
 
 
 def box_report(info):
-    """The ACE units in a /v2/printer/info answer as the multiColorBox/report kobra.State folds, None without any. An
-    ACE 2 Pro is an ordinary unit there with model_id 40002 (an ACE Pro is 40001)."""
-    boxes = info.get("multi_color_box")
-    boxes = [boxes] if isinstance(boxes, dict) else boxes if isinstance(boxes, list) else []
-    boxes = [_without_unknown_amounts(b) for b in boxes if isinstance(b, dict) and _int(b.get("id")) is not None]
+    """The boxes in a /v5/printer/home (material_shelves) or /v2/printer/info answer as the multiColorBox/report
+    kobra.State folds, None without any. An ACE 2 Pro is an ordinary unit there with model_id 40002 (an ACE Pro is
+    40001)."""
+    shelves = _obj(info.get("material_shelves"))
+    boxes = _normalise_boxes(shelves.get("multi_color_box")) or _normalise_boxes(info.get("multi_color_box"))
     if not boxes:
         return None
     data = {"multi_color_box": boxes}
-    if "head_tools_model" in info:
-        data["head_tools_model"] = info["head_tools_model"]
+    source = next((d for d in (shelves, info) if d.get("head_tools_model") is not None), info)
+    if "head_tools_model" in source:
+        data["head_tools_model"] = source["head_tools_model"]
     return {"type": "multiColorBox", "action": "getInfo", "state": "success", "code": 200, "data": data}
 
 
@@ -1573,6 +1603,9 @@ class CloudConnection(connection.Connection):
         self._owner, self._held_stamp = account.identity, None
         self.cloud_files, self.cloud_uploads = {}, {}   # CloudPrinter._files and _uploads, across reconnects
         self._rest_at = 0.0
+        self._live_box_at = 0.0    # time.monotonic() of this session's last box report over MQTT, 0 = none yet
+        self._box_query_at = 0.0   # time.monotonic() from which the boxes are asked for again (BOX_INFO_ORDER)
+        self._home_error = ""      # the last /v5/printer/home failure, logged once
         self.camera_report = None   # the printer's last video/report, for the page's cloud camera (cloud_camera.py)
         # Rinkhals' Moonraker at the printer's LAN address (rinkhals.MoonrakerPrinter) while it answers: CloudPrinter
         # sends moves and the fan there, and the view gives its MJPEG camera. lan_for (the service sets it): () -> that
@@ -1659,12 +1692,21 @@ class CloudConnection(connection.Connection):
             n = (self.camera_report or {}).get("n", 0) + 1
             self.camera_report = {"n": n, "action": str(payload.get("action") or ""), "state": str(payload.get("state") or ""),
                                   "code": _int(payload.get("code"))}
+        if suffix == "multiColorBox/report" and isinstance(payload, dict) and payload.get("state") != "failed":
+            data = _obj(payload.get("data"))
+            if isinstance(data.get("multi_color_box"), list):
+                boxes = [_clean_box(b) if isinstance(b, dict) else b for b in data["multi_color_box"]]
+                payload = {**payload, "data": {**data, "multi_color_box": boxes}}
+                # An empty list or a drying countdown names no slots: the REST boxes still count until some come
+                if any(isinstance(b, dict) and b.get("slots") for b in boxes):
+                    self._live_box_at = time.monotonic()
         super()._report(suffix, payload)
 
     def _open(self):
         old, self.printer, inner = self.printer, None, None
         if old:
             old.close()
+        self._live_box_at = self._box_query_at = 0.0
         self.http_failed = True
         token = None
         try:
@@ -1758,7 +1800,7 @@ class CloudConnection(connection.Connection):
         self._wake.set()
 
     def poll_now(self):
-        self._rest_at = 0.0
+        self._rest_at = self._box_query_at = 0.0
         self._poll(side=False)
 
     def _auth_failed(self, error):
@@ -1801,16 +1843,48 @@ class CloudConnection(connection.Connection):
             return
         self.state.apply("info/report", info_report(entry, project))
         self.last_seen = time.time()
-        try:   # the ACE: the account's MQTT carries no multiColorBox report unless something asks the printer for one
-            boxes = box_report(self.account.printer_info(self.printer_id))
+        return self._poll_boxes(initial)
+
+    def _poll_boxes(self, initial):
+        """The spool holder and the ACE units: the cloud's own copy over REST until the printer reports them over MQTT,
+        which it does when asked (BOX_INFO_ORDER). That copy can be old or lack an ACE, so it never replaces a live
+        report. Returns False when the poll ended the session."""
+        home, info = {}, {}
+        try:
+            home = self.account.printer_home(self.printer_id)
+            self._home_error = ""
         except kobra.KobraError as e:
-            self.log("kobracontrol: %s: Anycubic Cloud ACE not read (%s)" % (self.host, e))
+            if str(e) != self._home_error:
+                self._home_error = str(e)
+                self.log("kobracontrol: %s: Anycubic Cloud printer home not read (%s)" % (self.host, e))
             if self._auth_failed(e):
                 return False
-            boxes = None
-        if boxes:
+        boxes = box_report(home)
+        if not boxes:
+            try:
+                info = self.account.printer_info(self.printer_id)
+            except kobra.KobraError as e:
+                self.log("kobracontrol: %s: Anycubic Cloud ACE not read (%s)" % (self.host, e))
+                if self._auth_failed(e):
+                    return False
+            boxes = box_report(info)
+        if self.raw_reports is not None and (home or info):
+            self.raw_reports.note("multiColorBox/cloud", {"home": _box_fields(home), "info": _box_fields(info)})
+        if boxes and self._live_box_at == 0.0:
             self.state.apply("multiColorBox/report", boxes)
         self._notify()
+        hub = bool(boxes) or any(_int(d.get("has_multi_color_box")) == 1 for d in (home, info)) \
+            or (profiles.get(self.state.view()["mode_id"]) or {}).get("feeder") == "head+ace"
+        due = initial or self._box_query_at == 0.0 or time.monotonic() >= self._box_query_at
+        if self.printer is None or not hub or not due:
+            return
+        self._box_query_at = time.monotonic() + BOX_QUERY_EVERY
+        try:
+            self.account.order(self.printer_id, BOX_INFO_ORDER, None, during_job=True, owner=self._owner)
+        except kobra.KobraError as e:
+            self.log("kobracontrol: %s: Anycubic Cloud ACE not asked for (%s)" % (self.host, e))
+            if self._auth_failed(e):
+                return False
 
     def _note_certificate(self, fingerprint):
         self.server_cert = None   # verified against Anycubic's CA: nothing to pin

@@ -33,7 +33,9 @@ PROJECT = {"id": 81, "printer_id": PID, "print_status": 1, "pause": 0}
 
 
 def bodies(api, path=ORDER):
-    return [c["body"] for c in api.calls if c["path"] == path]
+    """Every order but the read-only box query a poll may send at any time (cloud.BOX_INFO_ORDER)."""
+    return [c["body"] for c in api.calls
+            if c["path"] == path and (c["body"] or {}).get("order_id") != cloud.BOX_INFO_ORDER]
 
 
 def switch(account, api):

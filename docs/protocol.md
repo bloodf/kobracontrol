@@ -88,6 +88,9 @@ Subscribe to:
 anycubic/anycubicCloud/v1/{slicer|web}/printer/public/<modeId>/<deviceId>/#
 ```
 
+Over Anycubic Cloud the subscription is `anycubic/anycubicCloud/v1/+/public/<modeId>/<deviceId>/#`: Anycubic Slicer
+Next's Workbench leaves the sender before `public` open (`printer`, `web`, `slicer`).
+
 Message types: `info`, `status`, `print`, `tempature` (spelled this way by the printer),
 `multiColorBox`, `light`, `fan`, `file`, `axis`, `skip`, `video`.
 
@@ -157,6 +160,17 @@ only its ACE (box 0, `head_tools_model` 0). KX-Bridge's tests carry a Kobra X re
 box 0 (`head_tools_model` 1). The same printer's `getSliceParam` for a print started from ACE slot 1 read
 back `ams_index` 4 and listed 8 filaments, which fits a numbering where 0-3 are the head's inlets and 4-7
 the ACE's.
+
+Over Anycubic Cloud the same boxes come from two places. Source: Anycubic Slicer Next's Workbench (macOS,
+`Contents/Frameworks/libWorkbench.dylib`). **Not yet verified live** on a Kobra X with an ACE Pro over Anycubic Cloud.
+
+- `GET /v5/printer/home?printer_id=<id>`: `data.printer.material_shelves` holds `multi_color_box` and
+  `head_tools_model`, and `data.printer.has_multi_color_box` says whether there is a box. This is the cloud's own copy
+  and can be old. kobracontrol reads it first and falls back to `GET /v2/printer/info?id=<id>`.
+- `POST /work/operation/sendOrder` with `order_id` 1206 and `data` null (`http_getInfoMultiColorBox`) asks the printer,
+  which answers with `multiColorBox/report` over MQTT. It is read only. kobracontrol sends it when it connects, after
+  each command, and once a minute, and only to a Kobra X or a printer the cloud lists a
+  box for. After the first report that carries slots, the REST copy is no longer applied until the next connection.
 
 `filepath` must be the folder, `"/"`, with `filename` given separately. With `"/<name>"` the printer
 ends the task with code 10111 ("abnormal end of task") about one second after the start. A start

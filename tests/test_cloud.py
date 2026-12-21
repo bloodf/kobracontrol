@@ -57,14 +57,21 @@ class FakeApi:
         self.projects, self.printers = [], [dict(PRINTER)]
         self.put_status = 200
         self.send_order = lambda body: {"code": 1, "msg": "ok", "data": {}}
+        self.box_queries = []   # order 1206, the read-only box query every poll may send: kept apart from send_order
         self.answers = {
             "/v3/public/loginWithAccessToken": {"code": 1, "data": {"token": WORKBENCH, "user": {"user_email": "someone@example.com"}}},
             "/work/printer/getPrinters": lambda body: {"code": 1, "data": self.printers},
             "/v2/cloud_storage/lockStorageSpace": {"code": 1, "data": {"id": 77, "preSignUrl": "https://workbentch.s3.us-east-2.amazonaws.com/u/f.gcode?X-Amz-Signature=abc"}},
             "/v2/profile/newUploadFile": {"code": 1, "data": {"id": 101639520}},
             "/v2/cloud_storage/unlockStorageSpace": {"code": 1, "data": None},
-            "/work/operation/sendOrder": lambda body: self.send_order(body),
+            "/work/operation/sendOrder": self._send_order,
         }
+
+    def _send_order(self, body):
+        if body["order_id"] == cloud.BOX_INFO_ORDER:
+            self.box_queries.append(body)
+            return {"code": 1, "msg": "ok", "data": {}}
+        return self.send_order(body)
 
     def __call__(self, method, host, path, headers, body=None, timeout=30, size=None, progress=None, cancelled=None):
         if host != cloud.API_HOST:
@@ -904,7 +911,7 @@ class CloudConnectionTests(unittest.TestCase):
 
     def test_status_and_capabilities(self):
         self.assertEqual(self.fake.client_ids[-1], "pcf_x")
-        self.assertIn("anycubic/anycubicCloud/v1/printer/public/20021/%s/#" % PRINTER["key"], self.fake.subscriptions)
+        self.assertIn("anycubic/anycubicCloud/v1/+/public/20021/%s/#" % PRINTER["key"], self.fake.subscriptions)
         data, _ = service.status_data(self.conn.view())
         self.assertEqual((data["transport"], data["model"], data["printer_name"], data["state"]),
                          ("cloud", "Anycubic Kobra 2 Pro", "Shop K2", "idle"))

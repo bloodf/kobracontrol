@@ -22,14 +22,24 @@ from i18n import tr
 
 RETRY_FIRST, RETRY_MAX = 2.0, 60.0
 KEEPALIVE, TIMEOUT = 60, 8   # as kobra.Printer's session
-PUBLIC_TOPIC = "anycubic/anycubicCloud/v1/printer/public/%s/%s/#"
+# "+": the part before "public" names the sender (printer, web, slicer), as Anycubic Slicer Next's Workbench subscribes.
+PUBLIC_TOPIC = "anycubic/anycubicCloud/v1/+/public/%s/%s/#"
+
+
+def _topic_matches(pattern, topic):
+    """MQTT 3.1.1 section 4.7: "+" is exactly one level, a last "#" any number of them, none included."""
+    want, have = pattern.split("/"), topic.split("/")
+    if want[-1] == "#":
+        want = want[:-1]
+        have = have[:len(want)]
+    return len(want) == len(have) and all(w in ("+", h) for w, h in zip(want, have))
 
 
 class Channel:
     def __init__(self, link, client, on_message):
         self.link, self.client, self.on_message = link, client, on_message
         self.on_close = None
-        self.prefixes, self.topics = (), ()
+        self.topics = ()
         self._open = True
 
     @property
@@ -43,7 +53,7 @@ class Channel:
         """Routed from before the SUBACK: a report the broker sends right after it is not lost. A printer that lets go
         while others keep the session unsubscribes its topics (AccountLink._detach)."""
         with self.link._lock:   # recorded before SUBSCRIBE goes out: AccountLink._detach sees it (UNSUBSCRIBE race)
-            self.prefixes, self.topics = self.prefixes + (topic.rstrip("#"),), self.topics + (topic,)
+            self.topics = self.topics + (topic,)
         self.client.subscribe(topic, timeout)   # left recorded on failure: a late SUBACK's topic is unsubscribed on detach
 
     def publish(self, topic, payload):
@@ -55,7 +65,7 @@ class Channel:
         self.link._detach(self)
 
     def wants(self, topic):
-        return self._open and any(topic.startswith(p) for p in self.prefixes)
+        return self._open and any(_topic_matches(t, topic) for t in self.topics)
 
     def _ended(self, reason):
         self._open = False
