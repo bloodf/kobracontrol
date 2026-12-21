@@ -425,6 +425,7 @@ TEXT = {
     "Reach the printer": "Alcançar a impressora",
     "The printers in LAN mode on this network and, when signed in, your Anycubic account's printers are listed. Pick yours, or type its address.": "As impressoras em modo LAN nesta rede e, com a conta conectada, as impressoras da sua conta Anycubic aparecem na lista. Escolha a sua ou digite o endereço dela.",
     'Anycubic Cloud sent no camera channel for this printer': 'O Anycubic Cloud não enviou um canal de câmera para esta impressora',
+    'that printer is no longer in Settings > Printers': 'essa impressora não está mais em Configurações > Impressoras',
     'that printer is not in Settings > Printers': 'essa impressora não está em Configurações > Impressoras',
     'no address saved for this printer: Kobra Control finds it on the network while it is the printer in use': 'nenhum endereço salvo para esta impressora: o Kobra Control a encontra na rede enquanto ela é a impressora em uso',
     # the G-code console (gconsole.py, service.cmd_console)

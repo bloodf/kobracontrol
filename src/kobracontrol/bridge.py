@@ -7,7 +7,10 @@ starting with "OctoPrint"; POST /api/files/local is multipart/form-data with the
 "path", "plateindex" (optional) and the "file" part; both send the key in the X-Api-Key header. A failed request's
 body is shown to the user, so refusals say why in plain words.
 
-Guards: bound to 127.0.0.1 (never all interfaces); every request needs the key (compared in constant time) and a
+Each saved printer also has a key of its own (printer_key), worked out from the bridge's: a printer preset holding it
+always reaches that printer. The bridge's own key reaches the printer in use.
+
+Guards: bound to 127.0.0.1 (never all interfaces); every request needs a key (compared in constant time) and a
 Host header naming 127.0.0.1 or localhost (DNS rebinding); no CORS headers, so a web page can't send the key;
 at most CONNECTIONS_MAX connections and one upload at a time, a request budget per minute and a lockout after
 repeated wrong keys; uploads capped at UPLOAD_MAX. The log names files and outcomes only, never the key or headers.
@@ -17,8 +20,10 @@ page, and its messages use /orca/message and /orca/poll (pagehost.py, shared wit
 key OrcaSlicer adds to the page's fetch()). Those paths are not counted in the request budget: the page talks
 often."""
 
+import base64
 import collections
 import glob
+import hashlib
 import hmac
 import http.server
 import json
@@ -114,6 +119,15 @@ def key_for(folder):
     with filelock.locked(os.path.join(folder, KEY_FILE)):
         key = read_key(folder, missing=None)
         return write_key(folder, new_key()) if key is None else key
+
+
+def printer_key(master_key, printer_id):
+    """The key of one saved printer: the same for its id until the bridge's own key is replaced, and no way back to that
+    one. "" without a usable key or id. Never stored."""
+    if not (master_key and master_key.isascii() and printer_id and printer_id.isascii() and printer_id.isalnum()):
+        return ""
+    digest = hmac.new(master_key.encode("ascii"), ("printer:" + printer_id).encode("ascii"), hashlib.sha256).digest()
+    return base64.urlsafe_b64encode(digest).rstrip(b"=").decode("ascii")
 
 
 # ---------------------------------------------------------------------- multipart, streamed
@@ -286,15 +300,27 @@ class Bridge:
     message for OrcaSlicer, or raises Refused. key() returns the current key. start() binds on the caller's
     thread (OrcaSlicer asks for the network permission there) and serves on a thread of its own. page() and
     on_message(message) serve the page in OrcaSlicer's Device tab (pagehost.PageHost; self.pages.channel.push()
-    sends to it); without them GET / is a 404."""
+    sends to it); without them GET / is a 404. resolve_key(given) says whose key a request brought: ("master", None),
+    ("printer", {"id", "name"}), ("invalid", None), or ("unavailable", None) while the bridge's own key can't be read;
+    on_upload then also gets printer_id (None for the bridge's own key). Without it only key() is accepted."""
 
-    def __init__(self, port, key, on_upload, work_dir, log=print, page=None, on_message=None):
+    def __init__(self, port, key, on_upload, work_dir, log=print, page=None, on_message=None, resolve_key=None):
         self.port, self.key, self.on_upload, self.work_dir, self.log = port, key, on_upload, work_dir, log
+        self.resolve_key = resolve_key
         self.limiter = _Limiter()
         self.pages = pagehost.PageHost(page, on_message, key, self.limiter, log, CLOUD_CAMERA_CONNECT) if page is not None else None
         self.uploading = threading.Lock()
         self.server = None
         self.thread = None
+
+    def whose_key(self, given):
+        """resolve_key(given), or the same answer from key() alone."""
+        if self.resolve_key is not None:
+            return self.resolve_key(given)
+        expected = (self.key() or "").encode()
+        if not expected:
+            return "unavailable", None
+        return ("master" if hmac.compare_digest(given.encode(), expected) else "invalid"), None
 
     def start(self):
         for stale in glob.glob(os.path.join(glob.escape(self.work_dir), "bridge-*.part")):   # left by a crash
@@ -328,6 +354,7 @@ class Bridge:
 
 class _Handler(http.server.BaseHTTPRequestHandler):
     owner = None
+    _printer = None   # {"id", "name"} of the saved printer whose own key the request brought; None: the bridge's key
     timeout = HEADER_TIMEOUT
     server_version = "KobraControlBridge"
     sys_version = ""
@@ -404,15 +431,15 @@ class _Handler(http.server.BaseHTTPRequestHandler):
         if not owner.limiter.allow():
             self._refuse(429, tr("too many requests; wait a minute"))
             return False
-        key = (self.headers.get("X-Api-Key") or "").encode()
-        if not key:
+        given = self.headers.get("X-Api-Key") or ""
+        if not given:
             self._refuse(401, tr("API key missing: copy it from Kobra Control > Settings > Upload bridge"))
             return False
-        expected = (owner.key() or "").encode()
-        if not expected:   # the plugin's own key can't be read right now: not the client's fault
+        whose, self._printer = owner.whose_key(given)
+        if whose == "unavailable":   # the plugin's own key can't be read right now: not the client's fault
             self._refuse(503, tr("the upload bridge's API key can't be read; try again, or make a new one in Kobra Control > Settings > Upload bridge"))
             return False
-        if not hmac.compare_digest(key, expected):
+        if whose == "invalid":
             owner.limiter.wrong_key()
             self._refuse(403, tr("invalid API key: copy it from Kobra Control > Settings > Upload bridge"))
             return False
@@ -427,8 +454,20 @@ class _Handler(http.server.BaseHTTPRequestHandler):
             return False
         self._deadline.cancel()
         self.connection.settimeout(SOCKET_TIMEOUT)
+        self._page_key()
         pages.handle(self, self.owner.port)
         return True
+
+    def _page_key(self):
+        """pagehost.py (shared, not edited here) knows the bridge's own key only: a page message with a saved printer's
+        key goes on with that one. Any other request stays as it came, so pagehost refuses and counts it as always."""
+        owner, given = self.owner, self.headers.get("X-Api-Key") or ""
+        if owner.resolve_key is None or not given or self._path() == pagehost.PAGE_PATH or owner.limiter.locked():
+            return
+        expected = (owner.key() or "") if owner.resolve_key(given)[0] == "printer" else ""
+        if expected:
+            del self.headers["X-Api-Key"]
+            self.headers["X-Api-Key"] = expected
 
     def _path(self):
         return self.path.split("?", 1)[0]
@@ -436,7 +475,8 @@ class _Handler(http.server.BaseHTTPRequestHandler):
     def do_GET(self):
         if self._page() or not self._admitted(self._path() == "/api/version"):
             return
-        self._answer(200, VERSION)
+        self._answer(200, {**VERSION, "text": "OctoPrint 1.0.0 (Kobra Control bridge — %s)" % self._printer["name"]}
+                     if self._printer else VERSION)   # OrcaSlicer checks that the text starts with "OctoPrint"
 
     def do_POST(self):
         if self._page() or not self._admitted(self._path() == "/api/files/local"):
@@ -477,8 +517,9 @@ class _Handler(http.server.BaseHTTPRequestHandler):
             plate = plate if re.fullmatch(r"[0-9]{1,3}", plate) else ""
             owner.log("kobracontrol: upload bridge received %r (%d bytes, print %s)" % (filename, os.path.getsize(path),
                                                                                       "asked" if start else "no"))
+            routed = {} if owner.resolve_key is None else {"printer_id": self._printer["id"] if self._printer else None}
             result = owner.on_upload(path, os.path.basename(filename.replace("\\", "/")),
-                                     int(plate) if plate else 1, start)
+                                     int(plate) if plate else 1, start, **routed)
         finally:
             try:
                 os.remove(path)

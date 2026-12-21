@@ -426,6 +426,7 @@ TEXT = {
     'Reach the printer': 'Подключение к принтеру',
     "The printers in LAN mode on this network and, when signed in, your Anycubic account's printers are listed. Pick yours, or type its address.": 'В списке — принтеры в режиме LAN в этой сети и, после входа, принтеры вашего аккаунта Anycubic. Выберите свой или введите его адрес.',
     'Anycubic Cloud sent no camera channel for this printer': 'Anycubic Cloud не прислал канал камеры для этого принтера',
+    'that printer is no longer in Settings > Printers': 'этого принтера больше нет в «Настройки > Принтеры»',
     'that printer is not in Settings > Printers': 'этого принтера нет в «Настройки > Принтеры»',
     'no address saved for this printer: Kobra Control finds it on the network while it is the printer in use': 'для этого принтера не сохранён адрес: Kobra Control находит его в сети, когда он выбран как текущий принтер',
     # the G-code console (gconsole.py, service.cmd_console)

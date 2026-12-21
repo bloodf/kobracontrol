@@ -425,6 +425,7 @@ TEXT = {
     "Reach the printer": "连接打印机的方式",
     "The printers in LAN mode on this network and, when signed in, your Anycubic account's printers are listed. Pick yours, or type its address.": "列出此网络中处于局域网模式的打印机，以及登录后你 Anycubic 账户中的打印机。选择你的打印机，或输入其地址。",
     'Anycubic Cloud sent no camera channel for this printer': 'Anycubic Cloud 未发送此打印机的摄像头频道',
+    'that printer is no longer in Settings > Printers': '该打印机已不在“设置 > 打印机”中',
     'that printer is not in Settings > Printers': '该打印机不在“设置 > 打印机”中',
     'no address saved for this printer: Kobra Control finds it on the network while it is the printer in use': '此打印机没有保存的地址：当它是正在使用的打印机时，Kobra Control 会在网络中找到它',
     # the G-code console (gconsole.py, service.cmd_console)

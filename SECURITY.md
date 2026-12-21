@@ -84,6 +84,13 @@ and kobracontrol cannot add any:
   uploads the G-code you print to the printer. It downloads nothing. A camera stream URL you set may carry a user
   name and password (`rtsp://user:password@host/...`); it is stored as typed in `settings.json` and its backup
   `settings.json.bak` in that folder, and hidden in the page, in errors and in Save diagnostics.
+- **Upload bridge keys:** the bridge listens on `127.0.0.1` only and takes its own API key, kept in `bridge_key.txt`
+  in the storage folder (0600), or the key of a saved printer. A printer's key is worked out from the bridge's
+  (HMAC-SHA256 over the printer's id), so it is never stored, does not reveal the bridge's key, stops working when the
+  printer is removed, and changes with **New key**. It says which printer an upload goes to; it is not a lesser
+  permission, since the page in OrcaSlicer's Device tab opens with it too. All keys are compared in constant time and
+  a wrong one counts towards the lockout. They are shown only in the Kobra Control tab: never in the Device tab, web
+  access, the settings file, the log or Save diagnostics.
 - **Spooler:** it reads Spooler's files. The only one it writes is Spooler's `matches.json`, the preset picked for a
   slot, shared with Spooler and written only while Spooler is installed. For Spooler it also writes
   `<data>/kobracontrol/presence.json` and `prints.json` in OrcaSlicer's shared plugin data folder.
@@ -190,7 +197,7 @@ Anycubic's cloud. Turning it on changes what leaves your computer:
 - **What a signed-in browser can do.** Monitoring, the camera, and the printer controls the page
   offers, with the same confirmations and the same refusals by the printer's state; the Printers tab's
   pause, resume and stop reach every saved printer, as in the tab. It can't change Settings or the
-  printer in use, read or change the certificate, the bridge key or Anycubic Cloud's sign-in, save
+  printer in use, read or change the certificate, the bridge's keys or Anycubic Cloud's sign-in, save
   diagnostics, use the G-code console, rename the printer or change its Print Assist switches, search the
   network, or answer OrcaSlicer's permission prompts. The configuration it is sent has no credentials,
   keys, Spoolman or camera URLs, certificate paths or printer addresses; the printer's status and the

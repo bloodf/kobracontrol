@@ -29,7 +29,10 @@ const NET = `window.__net = { down: false, hellos: 0 };
       const path = String(input);
       if (path.endsWith('/orca/message') && String(init.body || '').includes('"type":"hello"')) __net.hellos++;
       if (__net.down && path.endsWith('/orca/poll')) return Promise.reject(new TypeError('Failed to fetch'));
-      return f(input, init);
+      const answer = f(input, init);
+      // printer keys as the tab gets them: the plugin never sends them here, and the page must not list them either
+      return path.endsWith('/orca/poll') ? answer.then(async r => new Response((await r.text())
+        .replace('"printer_keys": []', '"printer_keys": [{"id": "p1", "name": "Shop", "key": "KEY-shop"}]'), { status: r.status })) : answer;
   } }`;
 
 const until = `async function until(fn, what, ms = 20000) {
@@ -58,7 +61,11 @@ try {
     __net.down = false;
     await until(() => __net.hellos > hellos, 'hello again once the channel is back');
     await until(() => ${text('[data-test="link"]')} === 'Connected', 'connected again');
-    return { rehello: __net.hellos - hellos, orca: typeof window.orca, link: ${text('[data-test="link"]')}, note: ${text('[data-test="devicetab-note"]')},
+    document.querySelector('[data-tab="settings"]').click();
+    (await until(() => document.querySelector('.oui-settings-link[data-section="bridge-h"]'), 'Settings')).click();
+    const key = await until(() => document.querySelector('[data-test="bridge-key"]'), 'the upload bridge settings');
+    const bridge = { key: key.value, printerKeys: !!document.querySelector('[data-test="bridge-printer-keys"]') };
+    return { bridge, rehello: __net.hellos - hellos, orca: typeof window.orca, link: ${text('[data-test="link"]')}, note: ${text('[data-test="devicetab-note"]')},
       syncDisabled: sync.disabled, syncTitle: sync.title, refused: !!document.querySelector('[data-test="devicetab-refused"]'),
       violations: __t.violations, errors: __t.errors, rejections: __t.rejections };
   })()`);

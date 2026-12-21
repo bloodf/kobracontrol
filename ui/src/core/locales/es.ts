@@ -805,6 +805,8 @@ export const es: Record<MessageKey, string> = {
   'web.signedOut.body': "La sesión de este navegador terminó (cierre de sesión, un nuevo token de acceso o OrcaSlicer reiniciado). Inicia sesión de nuevo con el token de acceso.",
   'web.note': "Kobra Control en un navegador web. Los Ajustes y la elección de impresora se quedan en OrcaSlicer.",
   'web.inOrca': "Para esto, abre Kobra Control en OrcaSlicer.",
+  'bridge.printerKeys': "Clave de cada impresora",
+  'bridge.printerKeysHint': "Cada impresora tiene su propia clave. Pégala en el perfil de esa impresora en OrcaSlicer, en lugar de la clave de arriba, y el perfil irá directo a ella. Nueva clave las cambia todas.",
   'bridge.newKeyDone': "Nueva clave de API creada; la anterior ya no funciona. Pega la nueva en OrcaSlicer.",
   'bridge.newKeyFailed': "No hay clave nueva: {error}",
   'bridge.steps': "Configurar OrcaSlicer",

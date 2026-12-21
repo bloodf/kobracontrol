@@ -818,6 +818,8 @@ export const pl: Record<PolishKey, string> = {
   'web.signedOut.body': "Sesja tej przeglądarki się zakończyła (wylogowanie, nowy token dostępu lub ponowne uruchomienie OrcaSlicer). Zaloguj się ponownie tokenem dostępu.",
   'web.note': "Kobra Control w przeglądarce. Ustawienia i wybór drukarki zostają w OrcaSlicer.",
   'web.inOrca': "Do tego otwórz Kobra Control w OrcaSlicer.",
+  'bridge.printerKeys': "Klucz każdej drukarki",
+  'bridge.printerKeysHint': "Każda drukarka ma własny klucz. Wklej go w profilu tej drukarki w OrcaSlicer zamiast klucza powyżej, a profil będzie kierował prosto do niej. Nowy klucz zmienia wszystkie.",
   'bridge.newKeyDone': 'Utworzono nowy klucz API; stary już nie działa. Wklej nowy w OrcaSlicer.',
   'bridge.newKeyFailed': 'Brak nowego klucza: {error}',
   'bridge.steps': 'Konfiguracja OrcaSlicer',

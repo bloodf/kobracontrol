@@ -98,7 +98,8 @@ export interface Config {
 /** The upload bridge: on in Settings, listening, where, its API key and why it is not running. */
 /** Web access (webaccess.py): on in Settings, listening, where, why not; never the token, only whether there is one. */
 export interface WebState { enabled: boolean; running: boolean; bind: string; port: number; error: string; has_token: boolean }
-export interface BridgeState { enabled: boolean; running: boolean; port: number; host: string; key: string; error: string }
+export interface BridgeState { enabled: boolean; running: boolean; port: number; host: string; key: string; error: string;
+  /** Each saved printer's own key; none in the Device tab. */ printer_keys?: { id: string; name: string; key: string }[] }
 export interface UsagePending { file: string; printer: string; grams: Record<string, number> }
 export interface UsageEntry { id: string; at: number | null; spool: number | null; grams: number; slot: number; file: string; error: string;
   job?: string; printer: string; printer_name?: string; spoolman?: string; acknowledged_at?: number;

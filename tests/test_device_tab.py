@@ -279,6 +279,7 @@ class DeviceTab(test_plugin.Base):
         self.assertEqual((page["orca"], page["link"], page["syncDisabled"], page["refused"]), ("object", "Connected", True, False))
         self.assertEqual(page["syncTitle"], "Works only in the Kobra Control tab.")
         self.assertIn("Device tab", page["note"])
+        self.assertEqual(page["bridge"], {"key": "", "printerKeys": False})   # no key of any kind to see or copy
         self.assertEqual(page["rehello"], 1)   # GitHub #214: back from offline, the page says hello again
         self.assertEqual((page["violations"], page["errors"], page["rejections"]), ([], [], []))
         bare = out["withoutKey"]

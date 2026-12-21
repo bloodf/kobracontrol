@@ -2,6 +2,7 @@
 that imports `orca`. Printer work runs in service.py on the plugin's own threads; everything here that runs
 on OrcaSlicer's UI thread only queues work and returns."""
 
+import hmac
 import json
 import os
 import pkgutil
@@ -478,21 +479,69 @@ def bridge_key(renew=False, create=True):
     return _bridge_key
 
 
-def _bridge_upload(path, filename, plate_index, start):
-    """The bridge's thread: the file to the printer Kobra Control has selected (located now if the tab never was open)."""
+def resolve_bridge_key(given):
+    """Whose key `given` is (bridge.Bridge's resolve_key). Every key is compared, in constant time, whichever matches."""
+    master = bridge_key(create=False)
+    if not master:
+        return "unavailable", None
+    if not given:
+        return "invalid", None
+    given = given.encode()
+    found = ("master" if hmac.compare_digest(given, master.encode()) else "invalid"), None
+    for p in get_store().effective()["printers"]:
+        if hmac.compare_digest(given, bridge.printer_key(master, p["id"]).encode()):
+            found = "printer", {"id": p["id"], "name": p["name"]}
+    return found
+
+
+def saved_printer(printer_id):
+    """The saved printer (Settings > Printers) with this id, else None."""
+    return next((p for p in get_store().effective()["printers"] if p["id"] == printer_id), None)
+
+
+def printer_by_api_key(key):
+    """The saved printer whose own upload bridge key a printer preset holds, else None."""
+    found = resolve_bridge_key(key)[1]
+    return saved_printer(found["id"]) if found else None
+
+
+def grant_from_worker(svc, host):
+    """Worker thread: OrcaSlicer asks about a saved printer's address on the UI thread, unless it is allowed already."""
+    if host not in _granted:
+        on_main("grant-printer", lambda: grant_on_ui_thread(svc, host, user=True), None)
+
+
+def _routed_host(svc, printer_id):
+    """The bridge's thread: where the saved printer whose key the upload brought is reached; None for the bridge's own
+    key. A printer removed meanwhile is refused: the file never goes to another one."""
+    if printer_id is None:
+        return None
+    entry = saved_printer(printer_id)
+    host = printer_host(entry, get_store().effective()) if entry is not None else ""
+    if not host:
+        raise bridge.Refused(403, tr("that printer is no longer in Settings > Printers"))
+    grant_from_worker(svc, host)
+    return host
+
+
+def _bridge_upload(path, filename, plate_index, start, printer_id=None):
+    """The bridge's thread: the file to the printer chosen in Kobra print setup, else the saved printer printer_id (the
+    upload brought its key), else the one Kobra Control has selected (located now if the tab never was open)."""
     svc = service()
     if svc.target is None:   # never read the presets here: the UI thread does (preset_hints_from_worker)
         svc.set_target(_target(preset_hints_from_worker(svc)))
-    try:
-        svc.wait_located(CHECK_SECONDS)
-    except Exception as e:
-        raise bridge.Refused(503, str(e)) from None
+    if printer_id is None:
+        try:
+            svc.wait_located(CHECK_SECONDS)
+        except Exception as e:
+            raise bridge.Refused(503, str(e)) from None
     setup = take_setup(printsetup.read_setup(path))   # an Upload (no print) drops the choice too
+    host = setup.get("host") if setup is not None else _routed_host(svc, printer_id)
     if setup is not None and setup.get("upload_only"):   # chosen while the printer printed: stored, never started
-        return svc.bridge_upload(path, filename, plate_index, False, get_store().effective(), host=setup.get("host"))
+        return svc.bridge_upload(path, filename, plate_index, False, get_store().effective(), host=host)
     if setup is not None and start:   # Kobra print setup chose the slots: print with them now, no Start in the tab
         return _print_setup_job(svc, path, filename, setup)
-    return svc.bridge_upload(path, filename, plate_index, start, get_store().effective())
+    return svc.bridge_upload(path, filename, plate_index, start, get_store().effective(), host=host)
 
 
 # ---------------------------------------------------------------------- Print and Send without printer agents
@@ -626,6 +675,15 @@ def _cancel_check(ctx):
     return cancelled
 
 
+def _preset_printer(ctx):
+    """The saved printer whose key the sliced printer preset holds, else None."""
+    try:
+        return printer_by_api_key(clean(ctx.config_value("printhost_apikey")))
+    except Exception as e:   # not readable here: the printer in use, as without a printer's own key
+        log("print setup: the preset's API key was not read (%s)" % type(e).__name__)
+        return None
+
+
 def print_setup(ctx):
     """The slicing thread, after post-processing: Kobra Control's print setup for a print going to the bridge. Writes
     the choice's id into the G-code and returns the line OrcaSlicer shows; None when this print is not ours (Export,
@@ -637,14 +695,20 @@ def print_setup(ctx):
     svc, cfg = service(), get_store().effective()
     if svc.target is None:
         svc.set_target(_target(preset_hints_from_worker(svc)))
-    host = svc.wait_located(CHECK_SECONDS).host
+    routed = _preset_printer(ctx)
+    host = printer_host(routed, cfg) if routed else ""
+    if host:
+        grant_from_worker(svc, host)
+    else:
+        routed, host = None, svc.wait_located(CHECK_SECONDS).host
     path = ctx.gcode_path
     plate = printsetup.gcode_summary(path)
     trays = [-1] * (max(plate["filaments"], default=-1) + 1)
     name = re.sub(r"(\.(gcode|3mf))+$", "", os.path.basename(clean(getattr(ctx, "output_name", "")) or path), flags=re.I)
     task = {k: bool(cfg[k]) for k in printsetup.OPTIONS}
     if cfg["print_dialog"]:   # while the printer prints, the window offers Upload only (OrcaSlicer's upload, no print)
-        choice = ask_print(name, 1, plate, host, trays, [], task, _cancel_check(ctx), upload_only=True)
+        choice = ask_print(name, 1, plate, host, trays, [], task, _cancel_check(ctx), upload_only=True,
+                           printer_id=routed["id"] if routed else None)
     else:   # the loaded slots in order (the no-mapping print), still checked again before the start
         choice = {"host": host, "trays": trays, "filaments": [], "task": task, "auto_feed": None, "name": name,
                   "remember": lambda: None}
@@ -718,8 +782,9 @@ def bridge_plan():
         sync_bridge()
         # The Printer Agent is cleared: OrcaSlicer runs the preset's agent with printer agents off too
         # (GUI_App::switch_printer_agent), and a Moonraker one polls the print host, this bridge, without a key.
+        own = value("printhost_apikey") if bridged else ""   # a saved printer's own key stays: it names the printer
         want = {"host_type": "octoprint", "print_host": "%s:%d" % (bridge.HOST, store.effective()["bridge_port"]),
-                "printhost_apikey": bridge_key(), "printer_agent": ""}
+                "printhost_apikey": own if printer_by_api_key(own) else bridge_key(), "printer_agent": ""}
         changes = {k: v for k, v in want.items() if value(k) != v}
         printer = (preset.name, changes) if changes else None
     process = bundle.current_process_preset().name
@@ -932,7 +997,7 @@ _stopping = None   # the thread stopping the previous bridge, while it runs
 
 def _make_bridge(port, folder):
     return bridge.Bridge(port, lambda: bridge_key(create=False), _bridge_upload, folder, log,
-                         page=device_page, on_message=device_message).start()
+                         page=device_page, on_message=device_message, resolve_key=resolve_bridge_key).start()
 
 
 # ---------------------------------------------------------------------- the page in OrcaSlicer's Device tab
@@ -981,6 +1046,9 @@ def device_message(data):
         to_pages({"type": "reply", "id": data["id"], "error": str(TabOnly())})
 
 
+NO_KEYS = {"key": "", "printer_keys": []}   # the bridge's state as the page in the Device tab gets it
+
+
 def to_pages(message, tab=None):
     """A message for the pages: a reply to the page in the Device tab reaches only that page; anything else goes to it
     and to the tab (tab: its post_message)."""
@@ -990,7 +1058,7 @@ def to_pages(message, tab=None):
     running = _bridge
     pages = running.pages if running is not None else None
     bridge_ = message.get("bridge") if message.get("type") == "config" else None
-    out = {**message, "bridge": {**bridge_, "key": ""}} if isinstance(bridge_, dict) else message   # never the key there
+    out = {**message, "bridge": {**bridge_, **NO_KEYS}} if isinstance(bridge_, dict) else message   # never a key there
     out = browser_config(out)
     if pages is not None and pages.channel.push(out):
         return
@@ -1047,8 +1115,11 @@ def _stop_bridge():
 
 def bridge_state():
     cfg, running = get_store().effective(), _bridge   # one read: stop_bridge() may clear it meanwhile
+    key = bridge_key(create=cfg["bridge_enabled"])
     return {"enabled": cfg["bridge_enabled"], "running": running is not None, "port": running.port if running else cfg["bridge_port"],
-            "host": bridge.HOST, "key": bridge_key(create=cfg["bridge_enabled"]), "error": _bridge_error}
+            "host": bridge.HOST, "key": key, "error": _bridge_error,
+            "printer_keys": [{"id": p["id"], "name": p["name"], "key": bridge.printer_key(key, p["id"])}
+                             for p in cfg["printers"]] if key else []}
 
 
 # ---------------------------------------------------------------------- web access (webaccess.py)
@@ -2425,10 +2496,12 @@ class KobraControlPage(orca.pages.PagesPluginCapabilityBase):
         return {"type": "config", "settings": cfg, "certificate": certificate_state(), "spooler": spooler, "setup": dict(_last_setup),
                 "printer_guard": settings.printer_guard(cfg), "printers_guard": settings.printer_guard(cfg, full=True),
                 "version": VERSION, "limits": dict(LIMITS), "located": located, "agent_id": AGENT_ID,
-                "bridge": {**bridge_state(), **({"key": ""} if browser else {})},   # the Device tab never holds the key
+                "bridge": {**bridge_state(), **(NO_KEYS if browser else {})},   # the Device tab never holds a key
                 "web": web_state()}
 
     def on_lifecycle_event(self, event, ctx):
+        if event == getattr(orca.LifecycleEvent, "PresetSelected", None) and getattr(ctx, "msg", "") == "printer":
+            follow_preset_key(self._post)   # before the page is told to say hello again
         if event == getattr(orca.LifecycleEvent, "DeviceSelected", None) or (
                 event == getattr(orca.LifecycleEvent, "PresetSelected", None) and getattr(ctx, "msg", "") == "printer"):
             self._post({"type": "selection_changed"})
@@ -2542,10 +2615,11 @@ def print_features(host, data):
     return data.get("features")
 
 
-def ask_print(name, plate_index, plate, host, trays, filaments, task, cancel_fn, upload_only=False):
+def ask_print(name, plate_index, plate, host, trays, filaments, task, cancel_fn, upload_only=False, printer_id=None):
     """Kobra Control's print dialog, on the print job's or the slicing thread (never OrcaSlicer's UI thread:
     create_window queues the window there and returns). Starts from OrcaSlicer's dialog's choice (none from a print
-    host upload), the printer's slots and the Spoolman links; plate: printsetup.plate_summary / gcode_summary. Returns
+    host upload), the printer's slots and the Spoolman links; plate: printsetup.plate_summary / gcode_summary.
+    printer_id: the saved printer at `host` when it need not be the one in use (the preset holds its key). Returns
     (tray ids, filaments, task) as print_job takes them, exactly as the user left them.
     Raises printsetup.Cancelled, or KobraError when the printer is busy or the answer can't be used."""
     svc = service()
@@ -2556,27 +2630,31 @@ def ask_print(name, plate_index, plate, host, trays, filaments, task, cancel_fn,
            "thumbnail": plate["thumbnail"]}
     ctx = {}
 
-    def build(at):
-        """The dialog's page for the printer at `at` (again when the user picks another printer in it)."""
+    def build(at, pid=None):
+        """The dialog's page for the printer at `at` (again when the user picks another printer in it: the one in use
+        then). pid: the saved printer at `at`, when it need not be the one in use."""
         cfg = get_store().effective()
+        entry = next((p for p in cfg["printers"] if p["id"] == pid), None) or settings.active(cfg)
+        shown_id = entry["id"] if entry else cfg["active_printer"]
         data, names = svc.print_snapshot(at)   # a busy printer: the dialog says so and keeps Print off
         start = printsetup.initial_trays(trays, fils, data["slots"], data["mode"])
         remembered = printsetup.remembered_for(cfg["print_memory"], at) if cfg["remember_print_options"] else {}
         options = printsetup.offered_options(cfg, print_features(at, data), task, remembered)
         units = data.get("ace_units") or []
         auto_feed = all(u.get("auto_feed") for u in units) if units and data.get("transport") != "rinkhals" else None
-        ctx.update(host=at, id=cfg["active_printer"], start=start, options=options, auto_feed=auto_feed)
+        ctx.update(host=at, id=shown_id, start=start, options=options, auto_feed=auto_feed)
         # upload_only: Kobra print setup before OrcaSlicer's upload offers storing the file while the printer is busy
         ctx["upload_only"] = upload_only and not data["can"]["print"]
-        printer = {"name": settings.printer_label(cfg.get("printer_name")), "host": at, "state": data["state"],
+        printer = {"name": entry["name"] if entry else settings.printer_label(cfg.get("printer_name")), "host": at,
+                   "state": data["state"],
                    "can_print": data["can"]["print"], "upload_only": ctx["upload_only"], "model": model_of(data),
-                   "id": cfg["active_printer"], "rinkhals": data.get("transport") == "rinkhals",
+                   "id": shown_id, "rinkhals": data.get("transport") == "rinkhals",
                    "choices": [{"id": p["id"], "name": p["name"], "address": p["host"] or ("Anycubic Cloud" if p["cloud"] else "")}
-                               for p in cfg["printers"]] if settings.active(cfg) else []}
+                               for p in cfg["printers"]] if entry else []}
         return printsetup.page_data(printer, job, fils, data, names, start, options, auto_feed,
                                     cfg["remember_print_options"]), data
 
-    page, data = build(host)
+    page, data = build(host, printer_id)
     answer, data = _show_print_dialog(page, host, cancel_fn, data, build)
     host, start, options, auto_feed = ctx["host"], ctx["start"], ctx["options"], ctx["auto_feed"]
     if isinstance(answer, dict) and not answer.get("cancelled") and answer.get("printer", ctx["id"]) != ctx["id"]:
@@ -2634,6 +2712,27 @@ def use_printer(printer_id):
             log("queue_on_main failed: %r" % e)
     svc.publish({"type": "selection_changed"})   # an open tab says hello again: its header and Settings show the pick
     return True
+
+
+def follow_preset_key(publish):
+    """UI thread, a printer preset was just selected: when it goes to the bridge with a saved printer's own key, that
+    printer becomes the one in use. Only then: a printer picked in Kobra Control stays until the next selection."""
+    try:
+        bundle = orca.host.preset_bundle()
+        preset = bundle.current_printer_preset()
+        value = lambda key: clean(preset.config_value(key)) or clean(bundle.full_config_value(key))   # noqa: E731
+        routed = printer_by_api_key(value("printhost_apikey")) if is_bridge_host(value("print_host")) else None
+        store = get_store()
+        if routed is None or routed["id"] == store.effective()["active_printer"]:
+            return
+        store.update({"active_printer": routed["id"]}, select=True)
+        svc, target = service(publish), _target()   # not use_printer: it waits for the UI thread, which this is
+        grant_on_ui_thread(svc, target.override)
+        svc.set_target(target)
+        follow_selection()
+        log("printer preset %s: now using %s" % (preset.name, routed["name"]))
+    except Exception as e:   # no preset bundle yet, the printer was just removed, settings not writable
+        log("the preset's printer was not selected (%s)" % e)
 
 
 def _show_print_dialog(page, host, cancel_fn, data, rebuild=None):

@@ -76,6 +76,9 @@ setup. The whole tab, OrcaSlicer's Device tab, Print and Send follow it, and the
 a saved printer is in use, the name and address under Connection are that printer's. Remove every saved
 printer and Kobra Control is back to one printer, found as below.
 
+To have each OrcaSlicer printer preset go to its own printer without picking it first, give each preset that
+printer's key: see [A key for each printer](#a-key-for-each-printer).
+
 If you switch printers after OrcaSlicer checks the connection, **Send** and printing without setup
 stop before uploading. Check the selected printer and try again. With print setup open, you can
 still select the destination explicitly before starting the print.
@@ -292,12 +295,31 @@ Print sent while the printer is busy is refused before anything is uploaded. A w
 minutes (the file stays on the printer). Start uses the print options from **Settings > Print defaults** and the
 loaded ACE slots in order, as a print from the Files tab does.
 
+### A key for each printer
+
+With printers saved in **Settings > Printers**, **Settings > Upload bridge** also lists a **Key of each printer**. The
+API key above them sends to the printer in use; a printer's own key always means that printer:
+
+1. In OrcaSlicer, make one printer preset per printer, each with the connection settings above (OctoPrint,
+   `127.0.0.1:8765`).
+2. Press **Copy** next to a printer's name, paste the key into that printer's preset as **API Key / Password**, press
+   **Test** and save the preset.
+
+Selecting the preset then makes its printer the one in use, so the Kobra Control tab and the Device tab show it, and
+Print and Send go to it even if you pick another printer in Kobra Control afterwards. The print setup window opens on
+the preset's printer; a printer you pick there wins for that print.
+
+A key stays the same when you rename a printer or change its address. It stops working when you remove the printer or
+press **New key**: OrcaSlicer's upload is then refused, not sent to another printer. Give the preset a new key before
+you restart OrcaSlicer: the first time a preset is selected after a start, Kobra Control replaces a key it does not
+know with the bridge's own, which sends to the printer in use (a notification says it set the preset).
+
 What the bridge does and does not do:
 
 - It listens on 127.0.0.1 only. Other computers on the network cannot reach it.
 - Every request needs the API key. The key is kept in the plugin's storage folder in its own file
-  (`bridge_key.txt`, readable by your user only), never in the settings file. **New key** replaces it at once;
-  paste the new key into OrcaSlicer afterwards.
+  (`bridge_key.txt`, readable by your user only), never in the settings file. **New key** replaces it at once, and
+  every printer's key with it; paste the new keys into OrcaSlicer afterwards.
 - It accepts one upload at a time and at most 8 connections, 30 upload requests a minute, and locks out for a
   minute after 5 wrong keys (the answer then says so). A request without a key is refused but not counted as a
   wrong key, and a path the bridge doesn't serve (a printer agent polling `/server/info`, say) gets "not found"

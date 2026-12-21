@@ -3787,6 +3787,29 @@ test('settings: upload bridge is off by default; on, it shows its address, key, 
   await post(CONFIG({settings: {...SETTINGS, bridge_enabled: true}, bridge: BRIDGE({running: false, key: 'k', error: 'port 8765 could not be opened (Address already in use)'})}));
   assert(text(byTest('bridge-state')).includes('Address already in use'), 'error shown: ' + text(byTest('bridge-state')));
 `);
+test('settings: upload bridge lists each saved printer’s own key to copy, while the bridge is on', `
+  await ready(VIEW());
+  Object.defineProperty(navigator, 'clipboard', {configurable: true, value: {writeText: async v => { window.__copied = v; }}});
+  const BRIDGE = extra => ({enabled: true, running: true, port: 8765, host: '127.0.0.1', key: 'KEY-master', error: '',
+    printer_keys: [{id: 'p1', name: 'Shop', key: 'KEY-shop'}, {id: 'p2', name: 'Garage', key: 'KEY-garage'}], ...extra});
+  await post(CONFIG({settings: {...SETTINGS, bridge_enabled: true}, bridge: BRIDGE()}));
+  await tab('settings');
+  await click(q('.oui-settings-link[data-section="bridge-h"]'));
+  eq(qa('[data-test="bridge-printer-key"]').map(i => [i.labels[0].textContent, i.value, i.readOnly]), [['Shop', 'KEY-shop', true], ['Garage', 'KEY-garage', true]], 'one key per printer');
+  assert(text(q('#bridge-h')).includes('New key replaces all of them'), 'says what New key does');
+  eq(qa('[data-test="bridge-printer-copy"]').map(b => b.getAttribute('aria-label')), ['Copy: Shop', 'Copy: Garage'], 'each Copy names its printer');
+  await click(qa('[data-test="bridge-printer-copy"]')[1]);
+  await until(() => window.__copied === 'KEY-garage', 'that printer’s key is copied');
+  assert(toasts().includes('API key copied'), 'and said');
+  Object.defineProperty(navigator, 'clipboard', {configurable: true, value: {writeText: async () => { throw new Error('refused'); }}});
+  document.execCommand = () => { window.__copied = String(document.activeElement.value).slice(document.activeElement.selectionStart, document.activeElement.selectionEnd); return true; };
+  await click(qa('[data-test="bridge-printer-copy"]')[0]);
+  await until(() => window.__copied === 'KEY-shop', 'without the clipboard API its field is selected and copied');
+  await post(CONFIG({settings: {...SETTINGS, bridge_enabled: true}, bridge: BRIDGE({printer_keys: []})}));
+  assert(!byTest('bridge-printer-keys'), 'no saved printers: no list');
+  await post(CONFIG({bridge: BRIDGE({enabled: false, running: false})}));
+  assert(!byTest('bridge-printer-keys'), 'off: no list');
+`);
 test('settings: web access is off and on 127.0.0.1 by default; another address warns; a token shows once', `
   await ready(VIEW());
   const WEB = extra => ({enabled: false, running: false, bind: '127.0.0.1', port: 8780, error: '', has_token: false, ...extra});

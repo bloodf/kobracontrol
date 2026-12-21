@@ -121,7 +121,7 @@ once when it moved; Spooler does the same with Kobra Control's.
 | `gcode_check.py` | Read-only checks of the plate G-code (settings block, PNG preview) and of the printer preset | no |
 | `jobs.py` | Print and Send: plate G-code streamed from the sliced `.3mf` to the printer, then print start | no |
 | `printsetup.py` | The print dialog after OrcaSlicer's Print: slot matching, warnings, options, checking the answer. With saved printers the page carries `printer.choices` and `printer.id`; a pick posts `{printer: id}`, the plugin makes it the printer in use and posts `{page}` (that printer's slots and options), and the job goes there (`plugin.ask_print`) | no |
-| `bridge.py` | Upload bridge (opt-in): OctoPrint-compatible `GET /api/version` and `POST /api/files/local` on 127.0.0.1, API key in `bridge_key.txt` (0600) | no |
+| `bridge.py` | Upload bridge (opt-in): OctoPrint-compatible `GET /api/version` and `POST /api/files/local` on 127.0.0.1, API key in `bridge_key.txt` (0600); each saved printer's own key is derived from it (`printer_key`, HMAC-SHA256 of the printer id) and routes to that printer | no |
 | `webaccess.py` | Web access (opt-in): the page for any browser, on 127.0.0.1 by default or an address chosen in Settings; access token (digest in `web_access.json`), session cookie, Host/Origin checks, and the remote role (`allowed()`, `outbound()`) | no |
 | `pagehost.py` | From ui-foundation (copied by `ui/scripts/emit.mjs`): the bridge's `GET /` page and `/orca/message`, `/orca/poll` channel for OrcaSlicer's Device tab; same-origin and loopback only, API key from OrcaSlicer's fetch wrapper; replies routed per page | no |
 | `service.py` | The connections, shared by the printer agent and the tab; command worker; monitor | no |
@@ -200,7 +200,7 @@ Plugin to page:
 | `video` | `codec` and `init` (base64 init segment: a new stream, the player starts over), else `data` (base64, one to four fragments of one frame each) and `key` (it starts with a keyframe; a keyframe is never inside another message) |
 | `frame` | `image` (JPEG data URL: an MJPEG stream, or the `ffmpeg` fallback) |
 | `camera_error` | `error`, `reason` (`no_ffmpeg`, `no_stream`, `no_flv`, `bad_input`, `failed`) |
-| `config` | `settings`, `certificate` (`{found, source}`), `spooler`, `version`, `limits` (`{nozzle_max, bed_max}`), `bridge` (`{enabled, running, port, host, key, error}`). The Device tab's copy has an empty `key` and camera URLs without a user name or password (`[hidden]@`); a save from it keeps the stored camera URLs |
+| `config` | `settings`, `certificate` (`{found, source}`), `spooler`, `version`, `limits` (`{nozzle_max, bed_max}`), `bridge` (`{enabled, running, port, host, key, error, printer_keys: [{id, name, key}]}`). The Device tab's copy has an empty `key`, no `printer_keys` and camera URLs without a user name or password (`[hidden]@`); a save from it keeps the stored camera URLs |
 | `requirements` | `checking`, `items` (`[{id, state, details}]`: `id` `ffmpeg`, `anycubic_slicer`, `printer_agents`, `spoolman`, `certificate`, `spooler` (the last two as the config just read them); `state` `ok`, `missing`, `unknown` = not checked yet; for `printer_agents` `missing` means not detected), `copies` (`[{path, version}]`: other installed Kobra Control copies, copies.py, looked for with the file checks). Sent after `hello`, `save_settings` and `check_requirements` (each also sends `config` first), and when a check finishes. The file checks run once on their own thread (requirements.py) and are cached until Check again or a Settings save; without ffmpeg the monitor never starts the camera |
 | `notice` | `text` |
 | `offline` | `error` |
@@ -320,7 +320,8 @@ that drives it against `tests/fake_kobra.py`.
 ## Device tab page
 
 With printer agents off, OrcaSlicer's Device tab loads the printer preset's host URL (the bridge) and wraps the page's
-`fetch()` so it sends the preset's API key. The bridge serves `app.html` at `GET /` (a fresh script nonce and a strict
+`fetch()` so it sends the preset's API key (a saved printer's own key is exchanged for the bridge's before pagehost checks
+it). The bridge serves `app.html` at `GET /` (a fresh script nonce and a strict
 CSP per response). In the page, `installBrowserHost()` (ui-foundation, `ui/src/core/host.ts`) stands in for
 `window.orca`: each message is a `POST /orca/message`, and the plugin's messages come back through a long
 `POST /orca/poll`. `device_message()` hands every message to `KobraControlPage.handle(data, browser=True)` on the

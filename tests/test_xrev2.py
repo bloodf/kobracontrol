@@ -241,9 +241,9 @@ class KeyBroadcast(unittest.TestCase):
         running = SimpleNamespace(pages=SimpleNamespace(channel=channel))
         got = []
         with mock.patch.object(plugin, "_bridge", running):
-            plugin.to_pages({"type": "config", "bridge": {"key": "secret-key", "port": 8765}}, got.append)
+            plugin.to_pages({"type": "config", "bridge": {"key": "secret-key", "port": 8765, "printer_keys": [{"id": "a", "name": "A", "key": "k2"}]}}, got.append)
         self.assertEqual(got[0]["bridge"]["key"], "secret-key")   # the tab shows it
-        self.assertEqual(channel.poll(sid, wait=0)[0]["bridge"], {"key": "", "port": 8765})
+        self.assertEqual(channel.poll(sid, wait=0)[0]["bridge"], {"key": "", "port": 8765, "printer_keys": []})
 
 
 if __name__ == "__main__":

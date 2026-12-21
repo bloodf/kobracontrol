@@ -4,6 +4,12 @@ All notable changes are listed here, in the [Keep a Changelog](https://keepachan
 
 ## [Unreleased]
 
+## [0.35.0] - 2026-12-21
+
+### Added
+
+- Each saved printer has its own API key for the upload bridge, listed with a **Copy** button under Settings > Upload bridge. Paste it into that printer's OrcaSlicer preset and Print, Send and Kobra print setup go to that printer without picking it in Kobra Control first. Selecting the preset also makes its printer the one in use, for the Kobra Control tab and OrcaSlicer's Device tab. A printer you pick in the print setup window still wins for that print, and an upload with a removed printer's key is refused, not sent to another one. The bridge's own key works as before. **New key** replaces every printer's key too, so paste the new ones into their presets. See [A key for each printer](docs/setup.md#a-key-for-each-printer). Thanks @lenonmoreschi.
+
 ## [0.34.2] - 2026-12-21
 
 ### Fixed

@@ -777,6 +777,8 @@ export const zhCN: Record<MessageKey, string> = {
   'web.signedOut.body': "此浏览器的会话已结束（已退出、新访问令牌或 OrcaSlicer 已重启）。请使用访问令牌重新登录。",
   'web.note': "网页浏览器中的 Kobra Control。设置和打印机选择仍在 OrcaSlicer 中。",
   'web.inOrca': "请在 OrcaSlicer 中打开 Kobra Control 进行此操作。",
+  'bridge.printerKeys': "每台打印机的密钥",
+  'bridge.printerKeysHint': "每台打印机都有自己的密钥。把它粘贴到该打印机的 OrcaSlicer 预设中，代替上面的密钥，这个预设就会直接连到该打印机。“新密钥”会更换所有密钥。",
   'bridge.newKeyDone': "已生成新的 API 密钥，旧密钥不再有效。请把新密钥粘贴到 OrcaSlicer。",
   'bridge.newKeyFailed': "未生成新密钥：{error}",
   'bridge.steps': "设置 OrcaSlicer",
