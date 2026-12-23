@@ -4,6 +4,16 @@ All notable changes are listed here, in the [Keep a Changelog](https://keepachan
 
 ## [Unreleased]
 
+## [0.35.2] - 2026-12-23
+
+### Fixed
+
+- A Spoolman address with a user name and password, such as `https://user:password@spoolman.example.com`, now works: Kobra Control signs in to Spoolman with HTTP Basic Auth, as Spooler does. GitHub #233, thanks @egormanga.
+
+### Security
+
+- The Spoolman password stays out of OrcaSlicer's Device tab, web access, the Requirements and Check everything rows, the filament use list and the print history shared with Spooler. Saving settings in the Device tab keeps the stored password. Spoolman may only redirect Kobra Control to the same scheme, host and port, so the password is never sent over plain HTTP after HTTPS. An address with spaces or line breaks in it is refused.
+
 ## [0.35.1] - 2026-12-21
 
 ### Fixed
