@@ -6,6 +6,7 @@ Binding slot -> spool: the spool's `location` is "<printer name> S<n>" (n = glob
 lives in Spoolman and every client sees it.
 """
 
+import base64
 import http.client
 import json
 import re
@@ -68,15 +69,26 @@ def clean_url(url, strict=True):
         text = "http://" + text
     try:
         parts = urllib.parse.urlsplit(text)
-        host, port = parts.hostname, parts.port
+        netloc = parts.netloc
     except ValueError:
-        host, port = None, None
-    if not host or parts.scheme.lower() not in ("http", "https"):
+        netloc = None
+    if not netloc or parts.scheme.lower() not in ("http", "https"):
         if strict:
             raise SpoolmanError(tr("the Spoolman address must be an http:// or https:// URL with a host"))
         return None
-    netloc = ("[%s]" % host if ":" in host else host) + (":%d" % port if port else "")
     return "%s://%s%s" % (parts.scheme.lower(), netloc, parts.path.rstrip("/"))
+
+
+def split_auth(url: str) -> tuple[str, dict]:
+    """(address without user name and password, {"Authorization": ...} for them or {}): urllib can't
+    open an address that holds them, so they go as HTTP basic auth."""
+    parts = urllib.parse.urlsplit(url)
+    if parts.username is None:
+        return url, {}
+    pair = f"{urllib.parse.unquote(parts.username)}:{urllib.parse.unquote(parts.password or '')}"
+    netloc = parts.netloc.rpartition("@")[2]
+    return (urllib.parse.urlunsplit(parts._replace(netloc=netloc)),
+            {"Authorization": "Basic " + base64.b64encode(pair.encode("utf-8")).decode("ascii")})
 
 
 class _SameHost(urllib.request.HTTPRedirectHandler):
@@ -100,7 +112,7 @@ def _opener():
 
 class Spoolman:
     def __init__(self, url="", timeout=5.0, opener=None):
-        self.url = clean_url(url)
+        self.url, self.auth = split_auth(clean_url(url))
         self.timeout = timeout
         self._open = (opener or _opener()).open
 
@@ -114,7 +126,7 @@ class Spoolman:
         url = self.url + "/api" + path + ("?" + urllib.parse.urlencode(query) if query else "")
         data = json.dumps(body).encode("utf-8") if body is not None else None
         req = urllib.request.Request(url, data=data, method=method,
-                                     headers={"Content-Type": "application/json", "Accept": "application/json"})
+                                     headers={"Content-Type": "application/json", "Accept": "application/json", **self.auth})
         try:
             with self._open(req, timeout=self.timeout) as resp:
                 raw = resp.read(MAX_BODY + 1)
