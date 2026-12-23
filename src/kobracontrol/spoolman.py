@@ -6,6 +6,7 @@ Binding slot -> spool: the spool's `location` is "<printer name> S<n>" (n = glob
 lives in Spoolman and every client sees it.
 """
 
+import base64
 import http.client
 import json
 import re
@@ -58,8 +59,8 @@ def user_reason(error):
 
 def clean_url(url, strict=True):
     """One spelling of a Spoolman address: "box:7912" -> "http://box:7912", scheme and host lower-cased, no
-    trailing slash. Only http and https with a host are accepted; "" stays "". Anything else raises SpoolmanError
-    (strict) or returns None."""
+    trailing slash; a user name and password (http://user:pass@box) stay as typed. Only http and https with a host
+    are accepted; "" stays "". Anything else raises SpoolmanError (strict) or returns None."""
     text = str(url or "").strip().rstrip("/")
     if not text:
         return ""
@@ -67,8 +68,10 @@ def clean_url(url, strict=True):
     if "://" not in text and (":" not in text or text.startswith("[") or re.match(r"[^:/]+:\d+(/|$)", text)):
         text = "http://" + text
     try:
+        if re.search(r"[\x00-\x20\x7f]", text):   # urlsplit drops tabs and line breaks silently
+            raise ValueError(text)
         parts = urllib.parse.urlsplit(text)
-        host, port = parts.hostname, parts.port
+        host, port = parts.hostname, parts.port   # an out-of-range or non-numeric port raises here
     except ValueError:
         host, port = None, None
     if not host or parts.scheme.lower() not in ("http", "https"):
@@ -76,15 +79,38 @@ def clean_url(url, strict=True):
             raise SpoolmanError(tr("the Spoolman address must be an http:// or https:// URL with a host"))
         return None
     netloc = ("[%s]" % host if ":" in host else host) + (":%d" % port if port else "")
+    if parts.username or parts.password:   # an empty "@" is dropped
+        netloc = parts.netloc.rpartition("@")[0] + "@" + netloc
     return "%s://%s%s" % (parts.scheme.lower(), netloc, parts.path.rstrip("/"))
 
 
+def split_auth(url: str) -> tuple[str, dict]:
+    """(address without user name and password, {"Authorization": ...} for them or {}): urllib can't
+    open an address that holds them, so they go as HTTP basic auth."""
+    parts = urllib.parse.urlsplit(url)
+    if parts.username is None:
+        return url, {}
+    pair = f"{urllib.parse.unquote(parts.username)}:{urllib.parse.unquote(parts.password or '')}"
+    netloc = parts.netloc.rpartition("@")[2]
+    return (urllib.parse.urlunsplit(parts._replace(netloc=netloc)),
+            {"Authorization": "Basic " + base64.b64encode(pair.encode("utf-8")).decode("ascii")})
+
+
 class _SameHost(urllib.request.HTTPRedirectHandler):
-    """Follow a redirect only to http(s) on the same host and port: Spoolman has no reason to send us elsewhere."""
+    """Follow a redirect only to the same scheme, host and port, with no user name or password in it: Spoolman has no
+    reason to send us elsewhere, and the Authorization header goes along (never to http:// after https://)."""
+
+    PORTS = {"http": 80, "https": 443}
 
     def redirect_request(self, req, fp, code, msg, headers, newurl):
         old, new = urllib.parse.urlsplit(req.full_url), urllib.parse.urlsplit(newurl)
-        if new.scheme not in ("http", "https") or new.netloc.lower() != old.netloc.lower():
+        try:
+            same = (new.scheme.lower() == old.scheme.lower() in self.PORTS and new.username is None
+                    and (new.hostname or "") == (old.hostname or "")
+                    and (new.port or self.PORTS[new.scheme.lower()]) == (old.port or self.PORTS[old.scheme.lower()]))
+        except ValueError:   # a bad port
+            same = False
+        if not same:
             return None
         return super().redirect_request(req, fp, code, msg, headers, newurl)
 
@@ -100,7 +126,7 @@ def _opener():
 
 class Spoolman:
     def __init__(self, url="", timeout=5.0, opener=None):
-        self.url = clean_url(url)
+        self.url, self.auth = split_auth(clean_url(url))
         self.timeout = timeout
         self._open = (opener or _opener()).open
 
@@ -114,7 +140,7 @@ class Spoolman:
         url = self.url + "/api" + path + ("?" + urllib.parse.urlencode(query) if query else "")
         data = json.dumps(body).encode("utf-8") if body is not None else None
         req = urllib.request.Request(url, data=data, method=method,
-                                     headers={"Content-Type": "application/json", "Accept": "application/json"})
+                                     headers={"Content-Type": "application/json", "Accept": "application/json", **self.auth})
         try:
             with self._open(req, timeout=self.timeout) as resp:
                 raw = resp.read(MAX_BODY + 1)

@@ -1,6 +1,7 @@
 """Check everything (checkup.py, service.cmd_checkup): one read-only list of every connection and permission.
 Run: python3 -m unittest tests/test_checkup.py -v"""
 
+import json
 import os
 import sys
 import threading
@@ -137,6 +138,14 @@ class Checks(unittest.TestCase):
         got = by_id(checkup.run(Svc(connect=lambda: {}, spoolman_url="http://box:7912",
                                     spoolman=raises(sm.SpoolmanError("can't reach Spoolman (refused)")))))
         self.assertEqual((got["spoolman"]["reason"], got["spoolman"]["action"]), ("unreachable", ""))
+
+    def test_the_spoolman_rows_never_hold_its_password(self):
+        url = "https://admin:s3cret@box:7912"
+        got = by_id(checkup.run(Svc(connect=lambda: {}, spoolman_url=url, spoolman=lambda: None)))
+        self.assertEqual((got["spoolman"]["state"], got["spoolman"]["detail"]), (checkup.PASS, "https://[hidden]@box:7912"))
+        got = by_id(checkup.run(Svc(connect=lambda: {}, spoolman_url=url,
+                                    spoolman=raises(sm.SpoolmanError("can't reach Spoolman at %s (refused)" % url)))))
+        self.assertNotIn("s3cret", json.dumps(got["spoolman"]))
 
     def test_a_check_that_breaks_is_a_failure_not_the_end(self):
         def broken(svc):

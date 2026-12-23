@@ -111,6 +111,8 @@ class CheckerCache(unittest.TestCase):
         self.assertEqual(m["type"], "requirements")
         self.assertEqual({i["id"]: i["state"] for i in m["items"]},
                          {"ffmpeg": "unknown", "anycubic_slicer": "unknown", "printer_agents": "ok", "spoolman": "ok"})
+        m = requirements.message(self.checker, True, "https://admin:s3cret@spoolman.lan")
+        self.assertEqual([i["details"] for i in m["items"] if i["id"] == "spoolman"], ["https://[hidden]@spoolman.lan"])
         m = requirements.message(self.checker, False, "")
         self.assertEqual({i["id"]: i["state"] for i in m["items"]}["printer_agents"], "missing")   # "not detected"
         self.assertEqual({i["id"]: i["state"] for i in m["items"]}["spoolman"], "missing")
