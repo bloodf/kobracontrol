@@ -9,8 +9,8 @@ Print from OrcaSlicer, monitor an Anycubic printer and match filaments to ACE sl
 
 ## Check your model
 
-- Kobra X was tested on firmware 2.0.2.8.
-- Kobra 3, 3 V2, 3 Max, S1, S1 Max and 4 have experimental LAN support. The 3 and S1 families may require you to disconnect other LAN clients first.
+- Kobra X was tested on firmware 2.0.2.8. With an external ACE Pro over Anycubic Cloud it shows 7 slots (untested).
+- Kobra 3, 3 V2, 3 Max, S1, S1 Max and 4 have experimental LAN support. The 3 and S1 families may need other LAN clients disconnected first.
 - Kobra 2 Pro, Plus and Max use experimental Anycubic Cloud on stock firmware.
 - Unknown model codes connect read-only.
 
@@ -21,32 +21,32 @@ Leave LAN mode off. Anycubic Slicer Next can stay closed. In **Settings > Anycub
 ## Set up a LAN printer
 
 1. In OrcaSlicer 2.5.0 or newer, subscribe and activate Kobra Control under Plugins. Turn on LAN mode on the printer.
-2. Open the Kobra Control tab and select your printer. Use **Settings > Requirements > Check again** for connection or permission problems.
-3. Leave **Use printer agents** off under Preferences > Developer for print host setup. Select the Kobra preset, save the printer and process presets, then slice.
+2. Open the Kobra Control tab and select your printer. Use **Check again** in **Settings > General** for connection or permission problems.
+3. Leave **Use printer agents** off under Preferences > Developer. Select the Kobra preset, save the printer and process presets, then slice.
 
 ![Send prints over your local network](https://raw.githubusercontent.com/bloodf/kobracontrol/main/assets/orca-cloud/kobracontrol-feature-01-lan-en.png)
 
-**Print and Send.** Check the destination and slot assignments before sending from OrcaSlicer.
+**Print and Send.** Check the destination and slots before sending from OrcaSlicer. Paste each printer's key from **Settings > Upload bridge** into its OrcaSlicer preset to always print there.
 
 ![Keep an eye on your print](https://raw.githubusercontent.com/bloodf/kobracontrol/main/assets/orca-cloud/kobracontrol-feature-02-status-en.png)
 
-**Dashboard.** Rearrange status, camera and controls. Available actions depend on firmware and connection. On LAN, **Skip objects** lets you review and skip individual items during a print.
+**Dashboard.** Rearrange status, camera and controls. Actions depend on firmware and connection. On LAN, **Skip objects** skips single items during a print.
 
-If the built-in player cannot show video, check FFmpeg support for your stream. Linux packages can lack FLV support. Under **Settings > Camera** you can also enter a compatible stream URL, such as an MJPEG feed from your own camera or proxy. An independent camera can still be available while the printer is offline.
+The camera runs at up to 30 fps. Plain HTTP MJPEG, such as Rinkhals `mjpg-streamer`, needs no ffmpeg. RTSP and H.264 cameras play in the built-in player. Other streams need ffmpeg (some Linux builds lack FLV). Set your own stream under **Settings > Printing**.
 
 ![Manage the filament in each slot](https://raw.githubusercontent.com/bloodf/kobracontrol/main/assets/orca-cloud/kobracontrol-feature-03-ace-en.png)
 
-**ACE.** Check presets, feed or retract filament and link spools to Spoolman. Cloud and Rinkhals leave heating and ACE drying off. Rinkhals needs LAN mode to start a print.
+**ACE.** Check presets, feed or retract filament and link spools to Spoolman. Spoolman with HTTP Basic Auth works. Cloud and Rinkhals leave heating and ACE drying off. Rinkhals needs LAN mode to start a print.
 
 ![Choose files before you print](https://raw.githubusercontent.com/bloodf/kobracontrol/main/assets/orca-cloud/kobracontrol-feature-04-files-en.png)
 
-**Files.** Review the file and material warnings before starting. Rinkhals chooses its own slots. On cloud connections, check which storage location you selected.
+**Files.** Review file and material warnings before starting. Rinkhals picks its own slots. On cloud, check the selected storage.
 
 ## Connections and privacy
 
-Use a trusted network. LAN mode needs no Anycubic account. Spoolman and external cameras are optional. **Web access** is off by default and uses a token. It uses plain HTTP and listens only on this computer unless you select another address. For remote access use a trusted VPN.
+Use a trusted network. LAN mode needs no Anycubic account. Spoolman and external cameras are optional. **Web access** is off by default and uses a token. It uses plain HTTP and listens only on this computer unless you pick another address. For remote access use a VPN.
 
-**Anycubic Cloud** is off by default and uses an unofficial interface. Signing in stores tokens locally until sign-out. Cloud printing uploads the sliced file to Anycubic storage. The experimental camera uses Agora. Cloud video is unavailable on Linux and cameras using Amazon Kinesis Video Streams. Read the risks in the README first.
+**Anycubic Cloud** is off by default and uses an unofficial interface. Signing in stores tokens locally until sign-out. Cloud printing uploads the sliced file to Anycubic storage. The experimental cloud camera uses Agora and does not work on Linux or Amazon Kinesis cameras. Read the risks in the README first.
 
 No telemetry. Independent project, not made or supported by Anycubic. English, Português, Español, Deutsch, 简体中文, Polski, Русский.
 
