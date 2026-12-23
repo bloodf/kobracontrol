@@ -59,8 +59,8 @@ def user_reason(error):
 
 def clean_url(url, strict=True):
     """One spelling of a Spoolman address: "box:7912" -> "http://box:7912", scheme and host lower-cased, no
-    trailing slash. Only http and https with a host are accepted; "" stays "". Anything else raises SpoolmanError
-    (strict) or returns None."""
+    trailing slash; a user name and password (http://user:pass@box) stay as typed. Only http and https with a host
+    are accepted; "" stays "". Anything else raises SpoolmanError (strict) or returns None."""
     text = str(url or "").strip().rstrip("/")
     if not text:
         return ""
@@ -68,14 +68,19 @@ def clean_url(url, strict=True):
     if "://" not in text and (":" not in text or text.startswith("[") or re.match(r"[^:/]+:\d+(/|$)", text)):
         text = "http://" + text
     try:
+        if re.search(r"[\x00-\x20\x7f]", text):   # urlsplit drops tabs and line breaks silently
+            raise ValueError(text)
         parts = urllib.parse.urlsplit(text)
-        netloc = parts.netloc
+        host, port = parts.hostname, parts.port   # an out-of-range or non-numeric port raises here
     except ValueError:
-        netloc = None
-    if not netloc or parts.scheme.lower() not in ("http", "https"):
+        host, port = None, None
+    if not host or parts.scheme.lower() not in ("http", "https"):
         if strict:
             raise SpoolmanError(tr("the Spoolman address must be an http:// or https:// URL with a host"))
         return None
+    netloc = ("[%s]" % host if ":" in host else host) + (":%d" % port if port else "")
+    if parts.username or parts.password:   # an empty "@" is dropped
+        netloc = parts.netloc.rpartition("@")[0] + "@" + netloc
     return "%s://%s%s" % (parts.scheme.lower(), netloc, parts.path.rstrip("/"))
 
 
@@ -92,11 +97,20 @@ def split_auth(url: str) -> tuple[str, dict]:
 
 
 class _SameHost(urllib.request.HTTPRedirectHandler):
-    """Follow a redirect only to http(s) on the same host and port: Spoolman has no reason to send us elsewhere."""
+    """Follow a redirect only to the same scheme, host and port, with no user name or password in it: Spoolman has no
+    reason to send us elsewhere, and the Authorization header goes along (never to http:// after https://)."""
+
+    PORTS = {"http": 80, "https": 443}
 
     def redirect_request(self, req, fp, code, msg, headers, newurl):
         old, new = urllib.parse.urlsplit(req.full_url), urllib.parse.urlsplit(newurl)
-        if new.scheme not in ("http", "https") or new.netloc.lower() != old.netloc.lower():
+        try:
+            same = (new.scheme.lower() == old.scheme.lower() in self.PORTS and new.username is None
+                    and (new.hostname or "") == (old.hostname or "")
+                    and (new.port or self.PORTS[new.scheme.lower()]) == (old.port or self.PORTS[old.scheme.lower()]))
+        except ValueError:   # a bad port
+            same = False
+        if not same:
             return None
         return super().redirect_request(req, fp, code, msg, headers, newurl)
 

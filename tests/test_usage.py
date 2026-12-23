@@ -449,6 +449,17 @@ class RestartTests(LedgerCase):
 
 
 class AcknowledgeTests(LedgerCase):
+    def test_the_page_never_gets_a_spoolman_password_and_the_ledger_keeps_it(self):
+        host = self.start()
+        secret = "http://admin:s3cret@box:7912"
+        host.ledger.unconfirmed.append({"id": "u1", "spool": 1, "grams": 2.0, "slot": 0, "spoolman": secret})
+        host.ledger.acknowledged.append({"id": "u0", "spool": 1, "grams": 1.0, "slot": 0, "spoolman": secret})
+        view_ = host.cmd_usage()
+        self.assertNotIn("s3cret", json.dumps(view_))
+        self.assertEqual(view_["unconfirmed"][-1]["spoolman"], "http://[hidden]@box:7912")
+        self.assertEqual(view_["acknowledged"][-1]["spoolman"], "http://[hidden]@box:7912")
+        self.assertEqual(host.ledger.unconfirmed[-1]["spoolman"], secret)   # Try again still signs in
+
     def finished_while_closed(self):
         host = self.start()
         self.remember(host)

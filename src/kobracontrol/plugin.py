@@ -1848,11 +1848,13 @@ def camera_origins(cfg):
 
 
 def browser_camera_urls(changes, before):
-    """The Device tab's save with the stored camera URLs back in: each saved printer keeps its own, and the URL it was
-    shown (connection.public_url) stands for the stored one. Any other camera_url is left for BROWSER_LOCKED."""
+    """The Device tab's save with the stored camera and Spoolman URLs back in: each saved printer keeps its own, and
+    the URL it was shown (connection.public_url) stands for the stored one. Any other camera_url is left for
+    BROWSER_LOCKED; a Spoolman URL still holding "[hidden]" is not a valid address."""
     out = dict(changes)
-    if out.get("camera_url") == connection.public_url(before["camera_url"]):
-        out["camera_url"] = before["camera_url"]
+    for key in ("camera_url", "spoolman_url"):
+        if key in out and out[key] == connection.public_url(before[key]):
+            out[key] = before[key]
     if isinstance(out.get("printers"), list):
         stored = {p["id"]: p.get("camera_url", "") for p in before["printers"]}
         out["printers"] = [{**p, "camera_url": stored.get(p.get("id"), "")} if isinstance(p, dict) else p
@@ -1861,11 +1863,12 @@ def browser_camera_urls(changes, before):
 
 
 def browser_config(message):
-    """A config message for the Device tab: camera stream URLs without a user name or password."""
+    """A config message for the Device tab: camera stream and Spoolman URLs without a user name or password."""
     cfg = message.get("settings")
     if message.get("type") != "config" or not isinstance(cfg, dict):
         return message
-    cfg = {**cfg, "camera_url": connection.public_url(cfg.get("camera_url", ""))}
+    cfg = {**cfg, "camera_url": connection.public_url(cfg.get("camera_url", "")),
+           "spoolman_url": connection.public_url(cfg.get("spoolman_url", ""))}
     if isinstance(cfg.get("printers"), list):
         cfg["printers"] = [{**p, "camera_url": connection.public_url(p["camera_url"])}
                            if isinstance(p, dict) and p.get("camera_url") else p for p in cfg["printers"]]
@@ -2339,7 +2342,7 @@ class KobraControlPage(orca.pages.PagesPluginCapabilityBase):
             elif kind == "save_settings":
                 changes = dict(data.get("settings") or {})
                 before = get_store(self).effective()
-                if browser:   # the Device tab is shown camera URLs without their password (to_pages) and never sets one
+                if browser:   # the Device tab is shown camera and Spoolman URLs without their password (to_pages)
                     changes = browser_camera_urls(changes, before)
                 bad = settings.invalid(changes)
                 if bad:
@@ -2492,7 +2495,8 @@ class KobraControlPage(orca.pages.PagesPluginCapabilityBase):
             remember_spoolman(target.spoolman_url)
         located = {"address": target.host, "source": target.source, "preset_host": target.preset_host,
                    "preset_agent": target.preset_agent, "other_agent": other_agent(target, browser),
-                   "spoolman_url": target.spoolman_url, "spoolman_source": target.spoolman_source} if target else None
+                   "spoolman_url": connection.public_url(target.spoolman_url),   # shown only: never its password
+                   "spoolman_source": target.spoolman_source} if target else None
         return {"type": "config", "settings": cfg, "certificate": certificate_state(), "spooler": spooler, "setup": dict(_last_setup),
                 "printer_guard": settings.printer_guard(cfg), "printers_guard": settings.printer_guard(cfg, full=True),
                 "version": VERSION, "limits": dict(LIMITS), "located": located, "agent_id": AGENT_ID,

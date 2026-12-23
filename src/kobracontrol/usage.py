@@ -25,6 +25,7 @@ import uuid
 import weakref
 
 import ace
+import diagnostics
 import filelock
 from filmatch import _replace   # os.replace retried while Windows refuses it to a reader
 import settings
@@ -682,6 +683,12 @@ def _print_details(job):
             "model": job.model, "finished_at": job.finished_at}
 
 
+def _shown(entry):
+    """A ledger entry as the page gets it: the Spoolman address without its user name and password (the ledger keeps
+    them, so Try again still signs in)."""
+    return {**entry, "spoolman": diagnostics.hide_userinfo(entry["spoolman"])} if entry.get("spoolman") else entry
+
+
 def _unconfirmed(job, slot, grams, error):
     return {**_print_details(job), "id": uuid.uuid4().hex, "at": time.time(), "printer": job.host,
             "spool": (job.bindings or {}).get(slot), "slot": slot, "grams": grams, "error": error}
@@ -981,9 +988,9 @@ class UsageMixin:
         ones, and notices about the ledger file (set aside, unreadable entries, can't be saved)."""
         reviews = self.ledger.unconfirmed.copy()
         return {"pending": [{"file": j.path, "printer": j.host, "grams": j.per_slot} for j in self.ledger.pending()],
-                "unconfirmed": [{**u, "retry": retryable(u)} for u in reviews[-MAX_UNCONFIRMED:]],
+                "unconfirmed": [{**_shown(u), "retry": retryable(u)} for u in reviews[-MAX_UNCONFIRMED:]],
                 "unconfirmed_total": len(reviews),
-                "acknowledged": list(self.ledger.acknowledged[-5:]),
+                "acknowledged": [_shown(u) for u in self.ledger.acknowledged[-5:]],
                 "acknowledged_total": len(self.ledger.acknowledged),
                 "save_error": self.ledger.save_error, "restore_notice": self.ledger.restore_notice}
 

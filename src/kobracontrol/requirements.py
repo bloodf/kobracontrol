@@ -22,6 +22,7 @@ import threading
 import camera
 import certs
 import copies
+import diagnostics
 
 OK, MISSING, UNKNOWN = "ok", "missing", "unknown"
 FILE_CHECKS = ("ffmpeg", "anycubic_slicer")
@@ -127,5 +128,6 @@ def message(checker, agent_seen, spoolman_url, host_items=()):
     """host_items: the certificate and Spooler items plugin.py took from its config message (UI thread)."""
     return {"type": "requirements", "checking": checker.checking, "copies": checker.copies(),
             "items": checker.items() + [item("printer_agents", OK if agent_seen else MISSING),
-                                        item("spoolman", OK if spoolman_url else MISSING, spoolman_url or "")]
+                                        item("spoolman", OK if spoolman_url else MISSING,
+                                             diagnostics.hide_userinfo(spoolman_url or ""))]
             + list(host_items)}

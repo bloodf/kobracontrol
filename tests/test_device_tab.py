@@ -197,6 +197,29 @@ class DeviceTab(test_plugin.Base):
         self.assertEqual(self.reply(43).get("result"), {"saved": True}, self.reply(43))
         self.assertEqual(plugin.get_store().effective()["camera_url"], secret)
 
+    def test_the_device_tab_never_gets_the_spoolman_password_and_saving_keeps_it(self):
+        plugin._queue_on_main = None
+        secret = "http://admin:s3cret@127.0.0.1:9"   # discard port: refused at once
+        plugin.get_store().update({"spoolman_url": secret})
+        self.got.clear()
+        self.send({"type": "hello", "id": 50})
+        self.reply(50)
+        message = [m for m in self.got if m.get("type") == "config"][-1]
+        self.assertEqual(message["settings"]["spoolman_url"], "http://[hidden]@127.0.0.1:9")
+        self.assertEqual(message["located"]["spoolman_url"], "http://[hidden]@127.0.0.1:9")
+        self.assertNotIn("s3cret", json.dumps(message))
+        self.assertNotIn("s3cret", json.dumps(plugin.webaccess.outbound(message)))
+        self.send({"type": "save_settings", "id": 51, "settings": {   # the URL as shown, with another change
+            "spoolman_url": message["settings"]["spoolman_url"], "camera_enabled": False}})
+        self.assertEqual(self.reply(51).get("result"), {"saved": True}, self.reply(51))
+        self.assertEqual(plugin.get_store().effective()["spoolman_url"], secret)
+        self.send({"type": "save_settings", "id": 52, "settings": {"spoolman_url": "http://[hidden]@127.0.0.1:10"}})
+        self.assertTrue(self.reply(52).get("error"))   # an edited address must be typed with its password again
+        self.assertEqual(plugin.get_store().effective()["spoolman_url"], secret)
+        tab = plugin.KobraControlPage()._config_message()   # the tab's own Settings keep it, to edit
+        self.assertEqual(tab["settings"]["spoolman_url"], secret)
+        self.assertEqual(tab["located"]["spoolman_url"], "http://[hidden]@127.0.0.1:9")
+
     def test_with_printer_agents_on_reads_go_through_queue_on_main(self):
         queued = []
         plugin._queue_on_main = lambda task: (queued.append(1), task())

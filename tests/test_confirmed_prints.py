@@ -123,6 +123,13 @@ class ConfirmedPrints(retry.RetryCase):
         self.assertEqual([row["spool"] for row in self.read()["slots"]], [31, 72])
         self.assertEqual(fixture.FakeSpoolman.uses, [(31, 1.23), (72, 0.04)])
 
+    def test_the_shared_history_never_holds_a_spoolman_password(self):
+        self.link.note_print({"id": "c" * 32, "finished_at": 1000, "confirmed_slots": True, "file": "p.gcode",
+                              "printer": "Kobra", "model": "X", "spoolman": "https://admin:s3cret@Box:7912/",
+                              "slots": [{"slot": 0, "spool": 3, "grams": 0.25}]})
+        self.assertNotIn("s3cret", self.path_to_prints.read_text(encoding="utf-8"))
+        self.assertEqual(self.read()["spoolman"], "https://box:7912")
+
     def test_later_writer_keeps_its_own_slots_and_an_older_deferred_receipt_is_frozen(self):
         base = {"id": "a" * 32, "finished_at": 1000, "confirmed_slots": True, "file": "p.gcode",
                 "printer": "Kobra", "model": "X", "spoolman": fixture.URL}

@@ -1,8 +1,10 @@
+import base64
 import json
 import os
 import sys
 import threading
 import unittest
+import urllib.request
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -19,6 +21,7 @@ def spool(sid, material="PLA", colour="FF0000", location="", vendor="Generic", *
 class FakeSpoolmanServer:
     def __init__(self, spools=(), fail=None, redirect=None, body=None):
         self.spools, self.calls, self.fail, self.redirect, self.body = list(spools), [], fail, redirect, body
+        self.auth = []   # each request's Authorization header (None without one)
         outer = self
 
         class H(BaseHTTPRequestHandler):
@@ -29,6 +32,7 @@ class FakeSpoolmanServer:
                 n = int(self.headers.get("Content-Length") or 0)
                 body = json.loads(self.rfile.read(n)) if n else None
                 outer.calls.append((self.command, self.path, body))
+                outer.auth.append(self.headers.get("Authorization"))
                 if outer.redirect:
                     self.send_response(302)
                     self.send_header("Location", outer.redirect)
@@ -119,6 +123,65 @@ class UrlSafetyTests(unittest.TestCase):
         self.assertEqual(sm.clean_url("box:7912"), "http://box:7912")
         self.assertEqual(sm.clean_url(""), "")
         self.assertEqual(sm.Spoolman("").url, "")
+
+    def test_a_user_name_and_password_are_kept_and_checked(self):
+        self.assertEqual(sm.clean_url("HTTPS://User:Pa%40ss@Box:7912/spool/"), "https://User:Pa%40ss@box:7912/spool")
+        self.assertEqual(sm.clean_url("http://u:p@[FD00::5]:7912"), "http://u:p@[fd00::5]:7912")
+        self.assertEqual(sm.clean_url("http://@box:7912"), "http://box:7912")   # an empty "@" is dropped
+        for bad in ("http://user:pass@", "http://user:pass@:7912", "http://u:p@box:99999", "http://u:p@box:x",
+                    "http://[hidden]@box:7912", "http://box\r\n:7912", "http://bo\tx", "http://u ser:p@box",
+                    "http://box/a b", "http://box\x00", "http://box/\x7f"):
+            with self.assertRaises(sm.SpoolmanError, msg=repr(bad)):
+                sm.clean_url(bad)
+            self.assertIsNone(sm.clean_url(bad, strict=False), repr(bad))
+
+    def test_split_auth_decodes_and_strips_the_login(self):
+        self.assertEqual(sm.split_auth("http://box:7912"), ("http://box:7912", {}))
+        self.assertEqual(sm.split_auth(""), ("", {}))
+        url, auth = sm.split_auth("https://us%40er:p%3Ass@box:7912/x")
+        self.assertEqual(url, "https://box:7912/x")
+        self.assertEqual(auth, {"Authorization": "Basic " + base64.b64encode(b"us@er:p:ss").decode()})
+
+    def test_basic_auth_is_sent_and_never_in_errors(self):
+        srv = FakeSpoolmanServer([spool(1)])
+        self.addCleanup(srv.close)
+        c = sm.Spoolman(srv.url.replace("http://", "http://us%40er:p%3Ass@"))
+        self.assertEqual(c.url, srv.url)
+        c.connect()
+        c.spools()
+        self.assertEqual(srv.auth, ["Basic " + base64.b64encode(b"us@er:p:ss").decode()] * 2)
+        plain = FakeSpoolmanServer()
+        self.addCleanup(plain.close)
+        sm.Spoolman(plain.url).connect()
+        self.assertEqual(plain.auth, [None])
+        dead = FakeSpoolmanServer()
+        url = dead.url.replace("http://", "http://user:secret@")
+        dead.close()
+        with self.assertRaises(sm.SpoolmanError) as cm:
+            sm.Spoolman(url, timeout=1).connect()
+        self.assertEqual(cm.exception.kind, "unreachable")
+        self.assertNotIn("secret", str(cm.exception))
+        self.assertNotIn("user", str(cm.exception))
+
+    def test_a_redirect_keeps_scheme_host_and_port_and_carries_no_login(self):
+        handler = sm._SameHost()
+
+        def follows(old, new):
+            req = urllib.request.Request(old, headers={"Authorization": "Basic eDp5"})
+            return handler.redirect_request(req, None, 302, "Found", {}, new) is not None
+
+        self.assertTrue(follows("https://box/api/v1/health", "https://BOX:443/api/v1/health/"))
+        self.assertTrue(follows("http://box:7912/api", "http://box:7912/api/"))
+        for old, new in (("https://box/api", "http://box/api"),          # never the password in clear text
+                         ("http://box/api", "https://box/api"),
+                         ("https://box/api", "https://box:8443/api"),
+                         ("http://box:7912/api", "http://box/api"),
+                         ("http://box/api", "http://other/api"),
+                         ("http://box/api", "http://u:p@box/api"),
+                         ("http://box/api", "http://@box/api"),
+                         ("http://box/api", "http://box:99999/api"),
+                         ("http://box/api", "file:///etc/passwd")):
+            self.assertFalse(follows(old, new), (old, new))
 
     def test_opener_has_no_file_or_ftp_handler(self):
         names = {type(h).__name__ for h in sm._opener().handlers}

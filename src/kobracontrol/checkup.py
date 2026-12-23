@@ -87,9 +87,9 @@ def spoolman_check(svc):
         svc._spoolman(target)
     except Exception as e:   # SpoolmanError keeps OrcaSlicer's refusal as its context
         if denied(e):
-            return [result("spoolman", FAIL, "denied", str(e), "allow_spoolman")]
-        return [result("spoolman", FAIL, "unreachable", str(e))]
-    return [result("spoolman", PASS, detail=url)]
+            return [result("spoolman", FAIL, "denied", connection.public_url(str(e)), "allow_spoolman")]
+        return [result("spoolman", FAIL, "unreachable", connection.public_url(str(e)))]
+    return [result("spoolman", PASS, detail=connection.public_url(url))]
 
 
 def cloud_check(svc):
