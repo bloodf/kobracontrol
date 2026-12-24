@@ -211,7 +211,7 @@ A signed-in browser sees the printer, the camera, the slots, the files and the s
 | Run: `ffmpeg`, only for the camera in the tab | Turning the printer's stream into pictures. OrcaSlicer shows the command and asks. |
 | Network: `cloud-universe.anycubic.com`, `mqtt-universe.anycubic.com` and Anycubic's S3 upload hosts, only when Anycubic Cloud is on | Sign-in, printer list, status, uploads and print orders over the cloud (opt-in). |
 | Network: Anycubic's picture host (`cloud-slice-prod.s3.us-east-2.amazonaws.com`), only when Anycubic Cloud is on | The pictures of your cloud print jobs. |
-| Network, from the page: Agora's servers (`*.agora.io`, `*.sd-rtn.com`, `*.rtesvc.com`, `*.rtnsvc.com`), only while a cloud camera is on | The cloud camera's picture, with the channel and token Anycubic Cloud hands out. |
+| Network, from the page: Agora's servers (`*.agora.io`, `*.sd-rtn.com`, `*.rtesvc.com`, `*.rtnsvc.com`, `*.realtimemesh.com`, `*.sdrtnsvc.com`), only while a cloud camera is on | The cloud camera's picture, with the channel and token Anycubic Cloud hands out. |
 | Your browser: Anycubic's sign-in page (`uc.makeronline.com`), only when you press **Sign in at Anycubic** | You sign in there; Kobra Control gets only the address the browser ends on, and trades its one-time code with Anycubic Cloud for the sign-in. |
 | Read: Anycubic Slicer Next's folders, only when you press **Use my Anycubic Slicer Next sign-in** | The newest sign-in token it left there (a bounded search). OrcaSlicer asks first. |
 | Network: listening on `127.0.0.1` (or the address you choose), only when Web access is on | The page for browsers that sign in with the access token. |

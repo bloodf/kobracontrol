@@ -2,6 +2,7 @@
 Run: python3 -m unittest tests/test_cloud_camera.py -v"""
 
 import os
+import re
 import shutil
 import sys
 import tempfile
@@ -72,6 +73,17 @@ class Helpers(unittest.TestCase):
         self.assertIn("script-src 'nonce-", csp)   # still only the page's own scripts
         self.assertNotIn("agora", pagehost.CSP)    # passed per host (ui-foundation 5.27.0), the shared CSP untouched
         self.assertNotIn("agora", pagehost.page_with_nonce("<script></script>")[1])
+
+    def test_csp_covers_every_access_point_domain_of_the_vendored_sdk(self):
+        """A new SDK release can add access point (AP/CDS) domains; one the page CSP leaves out silently breaks the
+        camera for users routed there."""
+        text = cloud_camera.sdk_text()
+        hosts = set(re.findall(r"\b((?:[a-z0-9-]*ap-web[a-z0-9-]*|[a-z0-9-]+\.ap)(?:\.[a-z0-9-]+)*\.(?:com|io))\b", text))
+        domains = {".".join(h.split(".")[-2:]) for h in hosts}
+        self.assertTrue({"agora.io", "realtimemesh.com", "sdrtnsvc.com"} <= domains, domains)
+        for domain in domains:
+            for scheme in ("https", "wss"):
+                self.assertIn("%s://*.%s:*" % (scheme, domain), bridge.CLOUD_CAMERA_CONNECT, domain)
 
 
 class Command(unittest.TestCase):

@@ -480,10 +480,12 @@ class _Handler(bridge._Handler):
         if path == pagehost.POLL_PATH:
             if not self.web.polls.acquire(blocking=False):
                 return self._send(503, {"error": "busy"})
+            ack = message.get("ack") if isinstance(message, dict) else None   # a lost answer comes again (pagehost)
             try:
-                return self._send(200, {"messages": self.web.channel.poll(sid)})
+                seq, messages = self.web.channel.batch(sid, ack=ack if isinstance(ack, int) and not isinstance(ack, bool) else None)
             finally:
                 self.web.polls.release()
+            return self._send(200, {"messages": messages, "seq": seq})
         message = self.web.channel.incoming(sid, message)
         try:
             if allowed(message):
@@ -496,7 +498,9 @@ class _Handler(bridge._Handler):
         self._send(204)
 
     def _cookie(self, value, max_age):
-        return "%s=%s; Path=/; HttpOnly; SameSite=Strict; Max-Age=%d" % (COOKIE, value, max_age)
+        # Secure only behind an https proxy (an allowed proxy Origin); plain http on the LAN would drop the cookie.
+        secure = "; Secure" if (self.headers.get("Origin") or "").strip().lower().startswith("https://") else ""
+        return "%s=%s; Path=/; HttpOnly; SameSite=Strict; Max-Age=%d%s" % (COOKIE, value, max_age, secure)
 
     def _login_page(self, status=200, error=""):
         self._page(status, LOGIN_FORM, error)

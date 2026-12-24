@@ -14,6 +14,7 @@ import threading
 import time
 import uuid
 
+import certs
 import connection
 import filelock
 from filmatch import _replace   # os.replace retried while Windows refuses it to a reader
@@ -433,16 +434,9 @@ class Store:
         text = json.dumps(data, indent=1, sort_keys=True)
         if self.path:
             for path in (self.path + ".bak", self.path):   # .bak first: it never holds less than the file
-                tmp = filelock.tmp_name(path)
                 try:
-                    with open(tmp, "w", encoding="utf-8") as f:
-                        f.write(text)
-                    _replace(tmp, path)
+                    certs._write_private(path, text)   # 0600 (camera URLs, addresses), moved into place
                 except OSError:
-                    try:
-                        os.remove(tmp)
-                    except OSError:
-                        pass
                     if path == self.path:
                         raise
             self._stamp = self._stat()

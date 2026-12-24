@@ -27,6 +27,17 @@ class StoreTests(unittest.TestCase):
         self.assertEqual(st.effective()["printers"], [{"id": "a", "name": "Study", "host": "", "cloud": "1234",
                                                       "camera_url": "https://camera.invalid/live"}])
 
+    @unittest.skipIf(os.name == "nt", "POSIX file modes")
+    def test_the_file_and_its_backup_are_private(self):
+        folder = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, folder)
+        path = os.path.join(folder, "settings.json")
+        settings.Store(path).update({"printer_name": "Hall", "camera_url": "rtsp://user:pw@192.0.2.5/live"})
+        for name in (path, path + ".bak"):
+            self.assertEqual(os.stat(name).st_mode & 0o777, 0o600, name)
+        self.assertEqual(settings.Store(path).effective()["printer_name"], "Hall")
+        self.assertFalse([n for n in os.listdir(folder) if n.endswith(".tmp")])
+
     def test_same_length_rename_with_a_preserved_timestamp_cannot_be_overwritten(self):
         with tempfile.TemporaryDirectory() as d:
             path = os.path.join(d, "settings.json")

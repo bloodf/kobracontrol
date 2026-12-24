@@ -130,7 +130,7 @@ Anycubic's cloud. Turning it on changes what leaves your computer:
   remain disabled pending hardware validation.
 - **Optional cloud camera.** For supported cameras, Anycubic issues a viewing ticket and the page uses the
   bundled Agora SDK to join the printer's channel over WebRTC. The page can contact Agora gateways under
-  `*.agora.io`, `*.sd-rtn.com`, `*.rtesvc.com` and `*.rtnsvc.com` over HTTPS and secure WebSockets. It subscribes
+  `*.agora.io`, `*.sd-rtn.com`, `*.rtesvc.com`, `*.rtnsvc.com`, `*.realtimemesh.com` and `*.sdrtnsvc.com` over HTTPS and secure WebSockets. It subscribes
   to the camera without publishing local audio or video. This experimental viewer does not support Linux or
   Amazon Kinesis Video Streams. A configured local stream or Rinkhals camera uses the local path instead.
 - **Save diagnostics** (Settings > General) writes a text file into the plugin's own storage folder and sends it

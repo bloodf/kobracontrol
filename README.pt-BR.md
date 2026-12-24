@@ -209,7 +209,7 @@ Um navegador conectado vê a impressora, a câmera, os slots, os arquivos e o es
 | Execução: `ffmpeg`, só para a câmera da aba | Transformar a transmissão da impressora em imagens. O OrcaSlicer mostra o comando e pergunta. |
 | Rede: `cloud-universe.anycubic.com`, `mqtt-universe.anycubic.com` e os hosts de envio da Anycubic no S3, só com a Anycubic Cloud ligada | Login, lista de impressoras, status, envios e ordens de impressão pela nuvem (opcional). |
 | Rede: o host de imagens da Anycubic (`cloud-slice-prod.s3.us-east-2.amazonaws.com`), só com a Anycubic Cloud ligada | As imagens dos seus trabalhos de impressão na nuvem. |
-| Rede, a partir da página: os servidores da Agora (`*.agora.io`, `*.sd-rtn.com`, `*.rtesvc.com`, `*.rtnsvc.com`), só com uma câmera da nuvem ligada | A imagem da câmera pela nuvem, com o canal e o token que a Anycubic Cloud fornece. |
+| Rede, a partir da página: os servidores da Agora (`*.agora.io`, `*.sd-rtn.com`, `*.rtesvc.com`, `*.rtnsvc.com`, `*.realtimemesh.com`, `*.sdrtnsvc.com`), só com uma câmera da nuvem ligada | A imagem da câmera pela nuvem, com o canal e o token que a Anycubic Cloud fornece. |
 | Seu navegador: a página de login da Anycubic (`uc.makeronline.com`), só quando você aperta **Entrar na Anycubic** | Você faz login lá; o Kobra Control recebe só o endereço em que o navegador parou e troca o código de uso único dele com a Anycubic Cloud pelo login. |
 | Leitura: a pasta de logs do Anycubic Slicer Next, só quando você aperta **Usar meu login do Anycubic Slicer Next** | O token de login que ele deixou ali. O OrcaSlicer pergunta antes. |
 | Rede: escuta em `127.0.0.1` (ou no endereço que você escolher), só com o Acesso pela web ligado | A página para navegadores que entram com o token de acesso. |

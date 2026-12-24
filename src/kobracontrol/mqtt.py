@@ -205,8 +205,9 @@ class Client:
         try:
             raw = _dial(self.host, self.port, self.timeout)
         except OSError as e:
+            # OrcaSlicer's audit refusal is not an offline printer: "denied", so it waits for Retry (cloud._refused)
             raise MqttError(tr("no answer on the printer's MQTT port %s:%s (%s)") % (self.host, self.port, e),
-                            "unreachable") from None
+                            "denied" if isinstance(e, PermissionError) else "unreachable") from None
         enable_tcp_keepalive(raw)
         try:
             # a context that checks the name (the cloud broker's) gets the host name; the printer's self-signed one does not

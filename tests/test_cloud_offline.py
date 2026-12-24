@@ -254,6 +254,26 @@ class CloudOffline(unittest.TestCase):
         wait(lambda: conn.failures >= 1)
         self.assertFalse(conn.offline, "a firewall on the broker's port is not the printer being off: " + conn.error)
 
+    def test_orcaslicers_refusal_of_the_broker_waits_for_retry(self):
+        """A PermissionError from OrcaSlicer's audit on the broker socket: parked ("denied"), not offline, not redialled
+        on a timer; Retry dials again."""
+        self.svc.cloud_connection = lambda host: cloud.CloudConnection(host, self.account, lambda m: None, tls=lambda: None,
+                                                                       mqtt_host=self.fake.host, mqtt_port=self.fake.mqtt_port)
+        dials = []
+
+        def refused(host, port, timeout):
+            dials.append(host)
+            raise PermissionError("audit permission required")
+        with mock.patch.object(mqtt, "_dial", refused):
+            conn = self.start()
+            wait(lambda: conn.held)
+            time.sleep(0.5)
+            self.assertEqual(len(dials), 1, "no dial again on a timer")
+        self.assertFalse(conn.offline)
+        self.assertIn("audit permission required", conn.error)
+        conn.retry()
+        wait(lambda: conn.connected)
+
     def test_an_ended_sign_in_waits_for_the_user_and_says_so_once(self):
         logs = []
         self.svc.cloud_connection = lambda host: cloud.CloudConnection(host, self.account, logs.append, tls=lambda: None,

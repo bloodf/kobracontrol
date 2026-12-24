@@ -60,8 +60,9 @@ STALE_PART_S = 3600.0          # an upload's temp file older than this was left 
 CONNECTIONS_MAX = 8            # the page's long poll holds one; OrcaSlicer's requests and a reload the others
 # The cloud camera (cloud_camera.py): the Agora SDK in the page reaches Agora's access points and edge gateways (any port)
 # over HTTPS and WSS, added to the page's connect-src (PageHost connect_src, webaccess). The picture itself is WebRTC,
-# which CSP does not govern.
-CLOUD_CAMERA_CONNECT = tuple("%s://*.%s:*" % (scheme, domain) for domain in ("agora.io", "sd-rtn.com", "rtesvc.com", "rtnsvc.com")
+# which CSP does not govern. SDK 4.25.0 added realtimemesh.com and sdrtnsvc.com to its access point lists.
+CLOUD_CAMERA_CONNECT = tuple("%s://*.%s:*" % (scheme, domain)
+                             for domain in ("agora.io", "sd-rtn.com", "rtesvc.com", "rtnsvc.com", "realtimemesh.com", "sdrtnsvc.com")
                              for scheme in ("https", "wss"))
 
 

@@ -290,6 +290,31 @@ class Server(unittest.TestCase):
                                                             headers={"Origin": origin})
             self.assertEqual(status, 403, origin)
 
+    def test_the_cookie_is_secure_only_behind_an_https_proxy(self):
+        name = "printer-pc.tail1234.ts.net"
+        self.hosts.append(name)
+        status, _, resp = Client(self.web.port, name).request(
+            "POST", "/login", {"token": self.token}, ctype="application/x-www-form-urlencoded",
+            headers={"Origin": "https://" + name})
+        self.assertEqual(status, 303)
+        self.assertIn("; Secure", resp.getheader("Set-Cookie"))
+        status, _, resp = self.c.login(self.token)   # Origin http://127.0.0.1:<port>
+        self.assertEqual(status, 303)
+        self.assertNotIn("Secure", resp.getheader("Set-Cookie"))
+
+    def test_a_lost_poll_answer_comes_again(self):
+        """The page sends the seq of the last answer it got; the same ack means that answer was lost, so the same
+        batch comes again instead of the messages being dropped."""
+        self.c.login(self.token)
+        self.assertEqual(self.c.request("POST", "/orca/message", {"type": "lease"})[0], 204)   # the page session
+        self.web.push({"type": "status", "data": {"n": 1}})
+        status, first, _ = self.c.request("POST", "/orca/poll", {"ack": 0})
+        self.assertEqual(status, 200)
+        first = json.loads(first)
+        self.assertTrue(first["messages"])
+        status, again, _ = self.c.request("POST", "/orca/poll", {"ack": 0})   # the first answer never arrived
+        self.assertEqual((status, json.loads(again)["messages"]), (200, first["messages"]))
+
     def test_host_check_follows_the_bound_address(self):
         loop = webaccess.WebAccess("127.0.0.1", 1, self.folder, None, None, None)
         self.assertTrue(loop.host_ok("127.0.0.1:1"))
@@ -326,9 +351,9 @@ class Server(unittest.TestCase):
 
     def test_responses_carry_no_cors_and_strict_headers(self):
         self.c.login(self.token)
-        poll = self.web.channel.poll
+        batch = self.web.channel.batch
         for method, path, body in (("GET", "/", None), ("POST", "/orca/poll", {})):
-            with mock.patch.object(self.web.channel, "poll", lambda sid: poll(sid, wait=0.1)):
+            with mock.patch.object(self.web.channel, "batch", lambda sid, ack=None: batch(sid, wait=0.1, ack=ack)):
                 status, _, resp = self.c.request(method, path, body)
             self.assertEqual(status, 200)
             headers = {k.lower(): v for k, v in resp.getheaders()}

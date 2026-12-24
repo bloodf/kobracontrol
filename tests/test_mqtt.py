@@ -350,6 +350,7 @@ class DialTests(unittest.TestCase):
                 mqtt.Client(sys.argv[2], 8883, "x", timeout=1).connect()
             except mqtt.MqttError as e:
                 assert "audit permission required" in str(e), e
+                assert e.code == "denied", e.code
             print(events)
         """
         out = subprocess.run([sys.executable, "-c", code, os.path.join(ROOT, "src", "kobracontrol"), self.HOST],

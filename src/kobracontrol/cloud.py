@@ -1845,7 +1845,8 @@ class CloudConnection(connection.Connection):
                 self._retry.set()   # at once, with the new session
                 self._fail(str(error), False, offline=True)
                 return
-        if code in (INVALID_TOKEN, "signed_out") or broker and code in (4, 5):
+        # "denied": OrcaSlicer's audit refused the broker; a timer would only be refused again
+        if code in (INVALID_TOKEN, "signed_out", "denied") or broker and code in (4, 5):
             if fresh and broker and code in (4, 5):
                 self.account._set_expired(token, True)
             self._held_stamp = self.account._stamp
@@ -1864,22 +1865,28 @@ class CloudConnection(connection.Connection):
         self._wake.set()
 
     def poll_now(self):
-        self._rest_at = self._box_query_at = 0.0
-        self._poll(side=False)
+        """A status refresh after a command was sent: its failure is logged, never the command's (already sent)."""
+        try:
+            self._rest_at = self._box_query_at = 0.0
+            self._poll(side=False)
+        except Exception as e:
+            self.log("kobracontrol: %s: status refresh failed: %r" % (self.host, e))
 
     def _auth_failed(self, error):
-        if getattr(error, "code", None) not in (INVALID_TOKEN, "signed_out") or not self.printer:
+        printer = self.printer   # once: the loop thread may set it to None meanwhile
+        if getattr(error, "code", None) not in (INVALID_TOKEN, "signed_out") or not printer:
             return False
         self._refused(error, None)
-        self.printer.close()
+        printer.close()
         self._wake.set()
         return True
 
     def _poll(self, initial=False, side=True):
         """Return False when the poll ended the session, including during the first broker attachment."""
-        if self.printer and self._owner is not self.account.identity:
+        printer = self.printer   # once: a command's poll_now runs off the loop thread, which may set it to None
+        if printer and self._owner is not self.account.identity:
             self._fail(tr(NOT_SIGNED_IN), False)
-            self.printer.close()
+            printer.close()
             self._wake.set()
             return False
         if side and not initial:   # Rinkhals: every loop poll (POLL_EVERY), on the loop thread only, never delaying a command
@@ -1895,13 +1902,13 @@ class CloudConnection(connection.Connection):
             code = getattr(e, "code", None)
             if self._auth_failed(e):
                 return False
-            if code in ENDS_SESSION and self.printer:
+            if code in ENDS_SESSION and printer:
                 if code in QUIET:
                     self._went_offline(str(e))
-                    self.printer.close()
+                    printer.close()
                     return False
                 self._fail(str(e), False)   # shown as not connected now: closing the session tells nobody
-                self.printer.close()   # gone or signed out: the loop reconnects with its backoff
+                printer.close()   # gone or signed out: the loop reconnects with its backoff
                 self._wake.set()
                 return False
             return

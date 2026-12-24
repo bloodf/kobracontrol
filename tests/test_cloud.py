@@ -805,6 +805,28 @@ class CloudOpen(unittest.TestCase):
         self.assertTrue(inner.closed)
         self.assertIsNone(conn.printer)
 
+    def test_a_sent_order_succeeds_whatever_the_status_refresh_does(self):
+        """The order went out; the refresh after it (poll_now) failing, or the loop thread dropping the session (printer
+        None) in the middle of it, must not turn the sent order into a failure the user retries."""
+        account, logs = mock.Mock(), []
+        account.identity = owner = object()
+        conn = cloud.CloudConnection("cloud:52074", account, logs.append, tls=lambda: None)
+        printer = cloud.CloudPrinter(conn, self.Inner())
+        with mock.patch.object(conn, "_poll", side_effect=RuntimeError("a broken answer")):
+            self.assertEqual(printer.pause_print(), {"state": "done", "code": 200})
+        self.assertTrue(any("status refresh failed" in line for line in logs), logs)
+        account.control.assert_called_once()
+
+        class Vanishing(self.Inner):   # the loop thread sets conn.printer to None right after the check
+            def __bool__(inner):
+                conn.printer = None
+                return True
+        conn._owner = owner
+        account._fresh.side_effect = kobra.KobraError("gone", code="gone")
+        conn.printer = session = Vanishing()
+        self.assertEqual(printer.stop_print(), {"state": "done", "code": 200})
+        self.assertTrue(session.closed)
+
     def test_mqtt_refusals_share_the_renewal_cap(self):
         # the broker refusing the session (CONNACK 4/5) renewed it each time, outside Account.call's single flight and
         # without any limit: with another app signed in that is the same tug-of-war
