@@ -4659,7 +4659,7 @@ test('anycubic cloud camera: the shipped Agora SDK runs in the page from its par
     await reply(last('cmd', 'cloud_camera_sdk'), {text: sdk.slice(i * PART, (i + 1) * PART), parts});
   }
   await until(() => last('cmd', 'cloud_camera'), 'ticket asked for once the SDK ran');
-  eq(window.AgoraRTC.VERSION, '4.24.10', 'the SDK defined AgoraRTC');
+  eq(window.AgoraRTC.VERSION, '4.25.0', 'the SDK defined AgoraRTC');
   assert(typeof window.AgoraRTC.createClient === 'function', 'createClient');
   await reply(last('cmd', 'cloud_camera'), {kind: 'kvs'});
   await sleep(500);
