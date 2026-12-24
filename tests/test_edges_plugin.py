@@ -1657,6 +1657,22 @@ class PageBasics(PageCase):
         features = plugin.print_features("192.0.2.5", {"transport": "rinkhals", "features": {}})
         self.assertEqual(features, {key: False for key in plugin.printsetup.FEATURES.values()})
 
+    def test_cloud_print_setup_offers_the_listed_options(self):
+        """GitHub #235: over Anycubic Cloud the options getPrintOption lists for the model (CloudConnection.view: True)
+        are offered; anything else, unknown included, stays locked. Rinkhals offers none."""
+        on = {"auto_leveling_support": True, "vibration_compensation_support": True, "flow_calibration_support": True,
+              "camera_timelapse_support": True}
+        some = {"auto_leveling_support": True, "flow_calibration_support": "yes", "camera_timelapse_support": 1}
+        self.assertEqual(plugin.print_features("cloud:42", {"features": some}), {
+            "auto_leveling_support": True, "vibration_compensation_support": False,
+            "flow_calibration_support": False, "camera_timelapse_support": False})
+        self.assertEqual(plugin.print_features("cloud:42", {}), dict.fromkeys(on, False))
+        self.assertEqual(plugin.print_features("cloud:42", {"transport": "rinkhals", "features": on}), dict.fromkeys(on, False))
+        options = plugin.printsetup.offered_options({**plugin.settings.DEFAULTS, "flow_calibration": True, "timelapse": True},
+                                                    plugin.print_features("cloud:42", {"transport": "cloud", "features": on}),
+                                                    {k: True for k in plugin.printsetup.OPTIONS}, {})
+        self.assertEqual({(o["key"], o["on"], o["lock"]) for o in options}, {(k, True, "") for k in plugin.printsetup.OPTIONS})
+
     def test_openers_run_on_the_ui_thread(self):
         """Review r2 (Gemini): a link, the Anycubic sign-in or the diagnostics folder opened from a worker thread, where
         OrcaSlicer refuses to start a program without asking. They run here (the UI thread) instead."""

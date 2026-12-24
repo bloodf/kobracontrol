@@ -117,6 +117,15 @@ BUSY = 2
 MISS_AGAIN = 300.0              # s before a busy printer's job that was not found is looked for again
 ORDERS = {"print": 1, "pause": 2, "resume": 3, "stop": 4}
 SEND_ORDER = "/work/operation/sendOrder"
+# Which print options each model takes over the cloud (Anycubic Slicer Next 2.0.0.7: CloudClient::PrintOptions, GET with
+# an empty body; RemotePrintingDialog::SetFunctionObj reads option[].name). Not yet verified live on a printer.
+PRINT_OPTIONS_PATH = "/v2/device/getPrintOption"
+PRINT_OPTIONS_TTL = 3600.0      # s an account's answer is kept (per sign-in)
+PRINT_OPTIONS_RETRY = 300.0     # s before a connection asks again after a failure
+# option name in that answer -> the info/report feature it switches on for a cloud printer (ai_detect, dry_mode: never)
+CLOUD_PRINT_OPTIONS = {"auto_leveling": "auto_leveling_support",
+                       "vibration_compensation": "vibration_compensation_support",
+                       "flow_calibration": "flow_calibration_support", "camera_timelapse": "camera_timelapse_support"}
 # ACE orders (hass-anycubic_cloud const/enums.py AnycubicOrderID)
 DRY_ORDER, FEED_ORDER, SLOT_ORDER, AUTO_FEED_ORDER = 1207, 1208, 1211, 1212
 # Read only: asks the printer for its boxes, answered on the account's MQTT as multiColorBox/report (Anycubic Slicer
@@ -619,6 +628,7 @@ class Account:
         self._missed = {}   # printer id -> clock() before which its printing job is not looked for again (active_project)
         self.links = {}   # (broker host, port) -> cloudlink.AccountLink: the account's one MQTT session (cloudlink.shared)
         self.login_state = uuid.uuid4().hex   # the browser sign-in's state: only its address is taken
+        self._options = None   # (identity, clock() it expires, print_options() answer): never an error
 
     def _refresh_locked(self, force=False):
         """Another OrcaSlicer window may have renewed, signed in or signed out. No network I/O under this lock."""
@@ -792,6 +802,7 @@ class Account:
             self._renewals = ()
             self.broker_renewed = None
             self._expired = False
+            self._options = None
 
     def renew(self):
         """The broker refused the workbench token (a later sign-in elsewhere rotates it): make a new one from the
@@ -893,6 +904,31 @@ class Account:
             error.order_refused = path == SEND_ORDER and code not in (None, 1, INVALID_TOKEN)
             raise error
         return answer
+
+    def print_options(self):
+        """{str(machine_type): frozenset of CLOUD_PRINT_OPTIONS names} from GET PRINT_OPTIONS_PATH, kept for
+        PRINT_OPTIONS_TTL per sign-in (a sign-in, sign-out or another account asks again). Malformed entries are
+        skipped; a failure raises and is not kept."""
+        owner = self.identity
+        kept = self._options
+        if kept is not None and kept[0] is owner and self.clock() < kept[1]:
+            return kept[2]
+        answer = self.call("GET", PRINT_OPTIONS_PATH, owner=owner)
+        found = {}
+        for entry in answer.get("data") if isinstance(answer.get("data"), list) else ():
+            if not isinstance(entry, dict):
+                continue
+            model = _int(entry.get("machine_type"))
+            if model is None:
+                continue
+            options = entry.get("option") if isinstance(entry.get("option"), list) else ()
+            found[str(model)] = frozenset(o.get("name") for o in options
+                                          if isinstance(o, dict) and isinstance(o.get("name"), str)
+                                          and o.get("name") in CLOUD_PRINT_OPTIONS)
+        with self._lock:
+            if owner is self._identity:
+                self._options = (owner, self.clock() + PRINT_OPTIONS_TTL, found)
+        return found
 
     def printers(self):
         """The account's FDM printers: [{"id", "key", "name", "machine_type", "device_status", "is_printing", ...}]."""
@@ -1075,13 +1111,14 @@ class Account:
 
         return self.call("POST", SEND_ORDER, body, owner=owner, before_send=prepare)
 
-    def start_print(self, pid, file_id, ams=None, data=None, task=None, *, owner=None, guard=None):
+    def start_print(self, pid, file_id, ams=None, data=None, task=None, *, owner=None, guard=None, supported=None):
         """Order 1 for an uploaded file, after a fresh look: the printer is online and runs no job (one that started
         while the file uploaded is never interrupted). Only "No file found" is retried. ams: the print/start
         ams_settings ({"use_ams", "ams_box_mapping"}): the cloud order takes the same entries as `ams_info`
         (hass-anycubic_cloud AnycubicProjectCtrlOrderRequest); none for a printer without an ACE. data: the order's
         data instead of the cloud file's (a file on the printer: local_print_data). task: the print window's options as
-        the LAN print/start's task_settings (kobra.print_file_payload): see task_settings()."""
+        the LAN print/start's task_settings (kobra.print_file_payload); supported: the printer's cloud print options
+        (print_options()): see task_settings()."""
         def require_idle(entry):
             if busy(entry) or self.active_project(pid, entry) is not None:
                 raise CloudError(tr(IS_BUSY) % (entry.get("name") or pid))
@@ -1092,7 +1129,7 @@ class Account:
             ams_info = {"use_ams": True, "ams_box_mapping": mapping} if mapping and (ams or {}).get("use_ams") else None
             if data is None:
                 data = {"filetype": 0, "file_key": "", "file_name": "", "file_id": int(file_id), "hollow_param": None,
-                        "task_settings": task_settings(task), "is_delete_file": 0, "matrix": "",
+                        "task_settings": task_settings(task, supported), "is_delete_file": 0, "matrix": "",
                         "project_type": 1, "punching_param": None, "slice_param": None, "slice_size": None,
                         "template_id": 0}
             attempt = 0
@@ -1230,28 +1267,43 @@ def busy(entry):
 
 
 VERIFIED_TASK = {"ai_detect", "camera_timelapse"}   # order 1 task_settings seen accepted live (Bob-41)
+TASK_OPTIONS = ("auto_leveling", "vibration_compensation", "flow_calibration")
 
 
-def task_settings(lan=None):
+def cloud_option_features(supported):
+    """The info/report features a cloud printer has from its print options (Account.print_options): every one
+    explicit, True only for an option the cloud lists for its model."""
+    supported = supported or ()
+    return {feature: option in supported for option, feature in CLOUD_PRINT_OPTIONS.items()}
+
+
+def task_settings(lan=None, supported=None):
     """Order 1's task_settings from the LAN print/start's (kobra.print_file_payload), so a cloud print carries the
     print window's options. ai_detect and camera_timelapse are the cloud's own names (Bob-41's live order,
-    hass-anycubic_cloud AnycubicBaseStartPrintRequest); timelapse maps onto camera_timelapse. flow_calibration:
-    UNVERIFIED over the cloud, no reference sends it; it goes under the LAN's name (the printer's PrintStart reads it)
-    and only when on, so a print without it is the verified order byte for byte. auto_leveling and
-    vibration_compensation are never sent (owner, 2026-12-13: unverified keys stay out of cloud orders), nor drying
-    (dry_mode, drying_settings): it stays behind DRYING_ENABLED."""
+    hass-anycubic_cloud AnycubicBaseStartPrintRequest); timelapse maps onto camera_timelapse. supported: the options
+    the cloud lists for the printer's model (Account.print_options). Anycubic Slicer Next 2.0.0.7
+    (RemoteManger::SendRemotePrint) sends auto_leveling, vibration_compensation and flow_calibration as 0/1 for each
+    one listed, so they go the same way, and not at all when not listed. Without `supported` an option goes only when
+    on, so a print without any is the verified order byte for byte. Drying (dry_mode, drying_settings) never goes: it
+    stays behind DRYING_ENABLED, and Slicer Next does not send it either."""
     lan = lan if isinstance(lan, dict) else {}
     timelapse = lan.get("timelapse")
-    out = {"ai_detect": 0, "camera_timelapse": 1 if isinstance(timelapse, dict) and timelapse.get("status") else 0}
-    if lan.get("flow_calibration"):
-        out["flow_calibration"] = 1
+    timelapse = isinstance(timelapse, dict) and timelapse.get("status") \
+        and (supported is None or "camera_timelapse" in supported)
+    out = {"ai_detect": 0, "camera_timelapse": 1 if timelapse else 0}
+    for key in TASK_OPTIONS:
+        if supported is None:
+            if lan.get(key):
+                out[key] = 1
+        elif key in supported:
+            out[key] = 1 if lan.get(key) else 0
     return out
 
 
-def local_print_data(filename, filetype, task=None):
+def local_print_data(filename, filetype, task=None, supported=None):
     """Order 1's data for a file already on the printer (filetype 1) or its USB stick (2): hass-anycubic_cloud
     data_models/orders.py AnycubicStartPrintRequestLocal / Udisk, the file in the root folder."""
-    return {"filetype": filetype, "file_key": "", "file_name": "", "task_settings": task_settings(task),
+    return {"filetype": filetype, "file_key": "", "file_name": "", "task_settings": task_settings(task, supported),
             "filename": filename, "filepath": "/"}
 
 
@@ -1462,9 +1514,10 @@ class CloudPrinter:
     def start_print(self, payload, timeout=15, place="cloud", *, cloud_file=None, guard=None):
         name, task = payload.get("filename"), payload.get("task_settings")
         if place in PLACES:
+            supported = self.conn.cloud_options
             self._account.start_print(self.conn.printer_id, 0, payload.get("ams_settings"),
-                                      local_print_data(name, PLACES[place][3], task), task=task, owner=self._owner,
-                                      guard=guard)
+                                      local_print_data(name, PLACES[place][3], task, supported), task=task,
+                                      owner=self._owner, guard=guard, supported=supported)
         else:
             listed = bool(payload.get(kobra.LISTED))
 
@@ -1478,7 +1531,7 @@ class CloudPrinter:
 
             check()
             self._account.start_print(self.conn.printer_id, cloud_file.file_id, payload.get("ams_settings"),
-                                      task=task, owner=self._owner, guard=check)
+                                      task=task, owner=self._owner, guard=check, supported=self.conn.cloud_options)
             if not listed:
                 with self._files_lock:
                     if self._uploads.get(name) is cloud_file:
@@ -1606,6 +1659,9 @@ class CloudConnection(connection.Connection):
         self._live_box_at = 0.0    # time.monotonic() of this session's last box report over MQTT, 0 = none yet
         self._box_query_at = 0.0   # time.monotonic() from which the boxes are asked for again (BOX_INFO_ORDER)
         self._home_error = ""      # the last /v5/printer/home failure, logged once
+        # the cloud's print options for this printer's model (Account.print_options): None until read; a model the
+        # answer leaves out has none. _options_at: time.monotonic() before which a failed read is not tried again.
+        self._cloud_options, self._options_at, self._options_error = None, 0.0, ""
         self.camera_report = None   # the printer's last video/report, for the page's cloud camera (cloud_camera.py)
         # Rinkhals' Moonraker at the printer's LAN address (rinkhals.MoonrakerPrinter) while it answers: CloudPrinter
         # sends moves and the fan there, and the view gives its MJPEG camera. lan_for (the service sets it): () -> that
@@ -1614,6 +1670,8 @@ class CloudConnection(connection.Connection):
 
     def view(self):
         view = {**self.state.view(), "transport": "cloud", "upload_url": "cloud", "cloud_video": self.camera_report}
+        # only the options the cloud lists for the model, never one it does not (or before it has answered)
+        view["features"] = {**(view.get("features") or {}), **cloud_option_features(self._cloud_options)}
         creds = getattr(self.printer, "creds", None)   # the spool holder's material, kept as on the LAN (connection.view)
         held = self.holders.get(creds.device_id) if self.holders is not None and creds is not None else None
         if held:
@@ -1622,6 +1680,11 @@ class CloudConnection(connection.Connection):
         if side is not None and side.connected:
             view.update(rinkhals_host=side.host, camera_url=rinkhals.CAMERA % rinkhals._bracket(side.host))
         return view
+
+    @property
+    def cloud_options(self):
+        """The print options the cloud takes for this printer (task_settings' `supported`); none before it answered."""
+        return self._cloud_options or frozenset()
 
     def stop(self):
         self.side = None
@@ -1714,6 +1777,7 @@ class CloudConnection(connection.Connection):
             if owner is not self._owner:
                 self._owner = owner
                 self.cloud_files, self.cloud_uploads, self.camera_report = {}, {}, None
+            self._cloud_options, self._options_at = None, 0.0   # read again for this session (Account keeps it)
             entry = self.account._fresh(self.printer_id)   # may renew the session: the token is read after it
             token = self.account._data.get("token")   # the session the broker may refuse
             creds, _ = self.account.mqtt_credentials(entry)
@@ -1843,7 +1907,33 @@ class CloudConnection(connection.Connection):
             return
         self.state.apply("info/report", info_report(entry, project))
         self.last_seen = time.time()
+        if self._poll_options() is False:
+            return False
         return self._poll_boxes(initial)
+
+    def _poll_options(self):
+        """The cloud's print options for the printer's model, until read; after a failure again PRINT_OPTIONS_RETRY s
+        later. A model the answer leaves out has none. Returns False when the failure ended the session."""
+        if self._cloud_options is not None or time.monotonic() < self._options_at:
+            return None
+        model = _int(self.state.view().get("mode_id"))
+        try:
+            found = self.account.print_options()
+        except kobra.KobraError as e:
+            self._options_at = time.monotonic() + PRINT_OPTIONS_RETRY
+            if str(e) != self._options_error:
+                self._options_error = str(e)
+                self.log("kobracontrol: %s: Anycubic Cloud print options not read (%s)" % (self.host, e))
+            if self.raw_reports is not None:
+                self.raw_reports.note("printOptions/cloud", {"machine_type": model, "error": str(e)})
+            return False if self._auth_failed(e) else None
+        self._options_error = ""
+        self._cloud_options = found.get(str(model), frozenset()) if model is not None else frozenset()
+        if self.raw_reports is not None:
+            self.raw_reports.note("printOptions/cloud", {"machine_type": model, "listed": str(model) in found,
+                                                         "options": sorted(self._cloud_options)})
+        self._notify()
+        return None
 
     def _poll_boxes(self, initial):
         """The spool holder and the ACE units: the cloud's own copy over REST until the printer reports them over MQTT,

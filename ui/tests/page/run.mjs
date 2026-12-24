@@ -4832,6 +4832,45 @@ test('anycubic cloud: Files lists the cloud storage, prints without options, no 
   await until(() => cmds('files').length === 3, 'the printer asked');
   eq(last('cmd', 'files').args, {place: 'printer'}, 'the printer list names its place');
 `);
+test('anycubic cloud: the print options the cloud lists for the model are offered and sent; the others stay off (#235)', `
+  await connect(); await post(CONFIG({settings: {...SETTINGS, auto_leveling: true, vibration_compensation: false, flow_calibration: true, timelapse: true}}));
+  const cloudView = features => VIEW({transport: 'cloud', features, can: {pause: false, resume: false, stop: false, move: false, heat: false, feed: false, print: true}});
+  const none = {auto_leveling_support: false, vibration_compensation_support: false, flow_calibration_support: false, camera_timelapse_support: false};
+  await post({type: 'status', data: cloudView(none)});
+  await tab('files');
+  await until(() => last('cmd', 'files'), 'files asked');
+  await reply(last('cmd', 'files'), {files: [{name: 'cover.gcode', size: 2048, timestamp: 1764600000}]});
+  await click(fileRow('cover.gcode'));
+  await reply(last('cmd', 'file_details'), {name: 'cover.gcode', thumbnail: null});
+  await until(() => byTest('print-start'), 'print button');
+  assert(byTest('print-options').disabled && byTest('options-cloud'), 'none listed yet: off, with the reason');
+  // getPrintOption answers after the file was chosen: leveling and time-lapse for this model, not vibration or flow
+  await post({type: 'status', data: cloudView({...none, auto_leveling_support: true, camera_timelapse_support: true})});
+  await until(() => !byTest('print-options').disabled, 'the options turn on');
+  eq(byTest('options-cloud'), null, 'no "not available" note any more');
+  eq(qa('[data-test="print-options"] input[data-opt]').map(i => i.dataset.opt), ['auto_leveling', 'timelapse'], 'only the listed options');
+  eq([q('input#opt-level').checked, q('input#opt-tl').checked], [true, true], 'each starts from its setting');
+  await click(q('input#opt-tl'));
+  await post({type: 'status', data: cloudView({...none, auto_leveling_support: true, camera_timelapse_support: true, flow_calibration_support: 'yes'})});
+  await settle();
+  eq([q('input#opt-tl').checked, q('input#opt-flow')], [false, null], 'a status update keeps what the user set; only true counts as listed');
+  await click(byTest('print-start')); await yes();
+  eq(Object.fromEntries(['auto_leveling', 'vibration_compensation', 'flow_calibration', 'timelapse'].map(k => [k, last('cmd', 'file_print').args[k]])),
+    {auto_leveling: true, vibration_compensation: false, flow_calibration: false, timelapse: false}, 'the listed options as set, the others off');
+  await reply(last('cmd', 'file_print'), {started: 'cover.gcode'});
+  await until(() => !byTest('print-panel'), 'panel closes when printing');
+  // all four listed (a Kobra S1): every switch, and each sent as set
+  await post({type: 'status', data: cloudView({auto_leveling_support: true, vibration_compensation_support: true, flow_calibration_support: true, camera_timelapse_support: true})});
+  await click(fileRow('cover.gcode'));
+  await reply(last('cmd', 'file_details'), {name: 'cover.gcode', thumbnail: null});
+  await until(() => byTest('print-start') && q('input#opt-vib'), 'all four switches');
+  eq(qa('[data-test="print-options"] input[data-opt]').map(i => [i.dataset.opt, i.checked]),
+    [['auto_leveling', true], ['vibration_compensation', false], ['flow_calibration', true], ['timelapse', true]], 'every switch from the settings');
+  await click(q('input#opt-vib'));
+  await click(byTest('print-start')); await yes();
+  eq(Object.fromEntries(['auto_leveling', 'vibration_compensation', 'flow_calibration', 'timelapse'].map(k => [k, last('cmd', 'file_print').args[k]])),
+    {auto_leveling: true, vibration_compensation: true, flow_calibration: true, timelapse: true}, 'every option as set');
+`);
 test('settings: Setup guide opens the start wizard; already open is said plainly', `
   await ready();
   await tab('settings');

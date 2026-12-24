@@ -129,7 +129,8 @@ def lan_check(search, probe, extra=()):
 
 
 RAW_KEPT, RAW_CHARS = 40, 2000   # the raw printer reports kept for a report (Settings > Diagnostics, off by default)
-RAW_TYPES = ("multiColorBox/", "properties/", "info/")   # what an unknown model's support needs: slots, Print Assist
+# what an unknown model's support needs: slots, Print Assist, its cloud print options
+RAW_TYPES = ("multiColorBox/", "properties/", "info/", "printOptions/")
 
 
 class RawReports:

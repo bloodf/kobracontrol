@@ -4,6 +4,12 @@ All notable changes are listed here, in the [Keep a Changelog](https://keepachan
 
 ## [Unreleased]
 
+## [0.36.0] - 2026-12-24
+
+### Added
+
+- Over Anycubic Cloud, a print can now carry auto-leveling, vibration compensation, flow calibration and time-lapse, for the printer models the cloud lists them for. Kobra Control reads that list as Anycubic Slicer Next 2.0.0.7 does (`GET /v2/device/getPrintOption`) and sends the options the way it does. The Files tab and the print setup window show only the options listed for your printer; a model the cloud lists none for keeps them off, as before. If Anycubic refuses a print with these options, it is sent once more without them. Taken from Anycubic Slicer Next 2.0.0.7 and not yet tried on a real Kobra S1. GitHub #235, thanks @luizbon.
+
 ## [0.35.2] - 2026-12-23
 
 ### Fixed

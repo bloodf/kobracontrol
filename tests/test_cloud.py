@@ -1028,16 +1028,25 @@ class CloudConnectionTests(unittest.TestCase):
         self.assertTrue(start["ams_info"]["use_ams"] and start["ams_info"]["ams_box_mapping"])
         self.assertIn("not on the printer", self.run_cmd("file_print", name="gone.gcode", place="usb")["error"])
 
-    def test_cloud_file_print_never_carries_leveling_or_vibration(self):
-        """KBR-008 (owner, 2026-12-13): auto_leveling and vibration_compensation are unverified over Anycubic Cloud, so a
-        cloud order never carries them, whatever a page asked for."""
+    def test_cloud_file_print_carries_only_the_listed_options(self):
+        """GitHub #235: a cloud order carries the options GET /v2/device/getPrintOption lists for the printer's model,
+        whatever a page asked for, as Anycubic Slicer Next 2.0.0.7 does; none before that answer (FakeApi refuses it at
+        first) or for a model it leaves out (KBR-008 still holds there)."""
         self.with_ace()
         self.printer_files([{"filename": "a.gcode", "size": 10, "timestamp": 1764600000, "is_dir": False}])
-        self.run_cmd("file_print", name="a.gcode", place="printer", auto_leveling=True, vibration_compensation=True, timelapse=True)
-        task = self.orders[-1]["data"]["task_settings"]
-        self.assertNotIn("auto_leveling", task)
-        self.assertNotIn("vibration_compensation", task)
-        self.assertEqual(task["camera_timelapse"], 1)
+        ask = dict(auto_leveling=True, vibration_compensation=True, flow_calibration=True, timelapse=True)
+        self.run_cmd("file_print", name="a.gcode", place="printer", **ask)
+        self.assertEqual(self.orders[-1]["data"]["task_settings"], {"ai_detect": 0, "camera_timelapse": 0})
+        self.assertFalse(any(service.status_data(self.conn.view())[0]["features"].get(f) for f in cloud.CLOUD_PRINT_OPTIONS.values()))
+        self.api.answers[cloud.PRINT_OPTIONS_PATH] = {"code": 1, "data": [
+            {"machine_type": 20021, "name": "Kobra 2 Pro", "option": [{"name": "auto_leveling"}, {"name": "camera_timelapse"}]}]}
+        self.conn._options_at = 0.0   # the retry after the refusal, now
+        self.conn.poll_now()
+        self.assertEqual(self.conn.cloud_options, frozenset({"auto_leveling", "camera_timelapse"}))
+        self.run_cmd("file_print", name="a.gcode", place="printer", **ask)
+        self.assertEqual(self.orders[-1]["data"]["task_settings"], {"ai_detect": 0, "camera_timelapse": 1, "auto_leveling": 1})
+        self.run_cmd("file_print", name="a.gcode", place="printer", auto_leveling=False, timelapse=False)
+        self.assertEqual(self.orders[-1]["data"]["task_settings"], {"ai_detect": 0, "camera_timelapse": 0, "auto_leveling": 0})
 
     def test_no_printer_file_delete_during_a_paused_job(self):
         self.printer_files([{"filename": "a.gcode", "size": 10, "timestamp": 1764600000, "is_dir": False}])

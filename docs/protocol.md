@@ -249,6 +249,26 @@ on. Auto-leveling follows the same rule with its setting (on by default), since 
 ticked. Vibration compensation is never offered (`SelectMachine.cpp` passes false), so the plugin's own
 setting is used for OrcaSlicer prints.
 
+Over Anycubic Cloud the options depend on the printer's model. Source: Anycubic Slicer Next 2.0.0.7 (macOS,
+`libcloud_sdk_cpp.dylib` and the slicer binary). **Not yet verified live** on a Kobra S1 or any other printer.
+
+- `GET /v2/device/getPrintOption` (`CloudClient::PrintOptions`) on the workbench API host, signed as every call, with an
+  empty body. `data` is a list of `{machine_type, name, option: [{function_name, function_des, name}, ...]}`, one entry
+  per model. `RemotePrintingDialog::SetFunctionObj` shows a switch for each `option[].name` among `auto_leveling`,
+  `vibration_compensation`, `camera_timelapse` and `flow_calibration` (also `ai_detect` and `dry_mode`, which
+  kobracontrol leaves off).
+- `RemoteManger::SendRemotePrint` then sends the print as order 1 (`POST /work/operation/sendOrder`, `project_id` 0)
+  with `data.task_settings` holding `ai_detect`, `camera_timelapse`, `auto_leveling`, `vibration_compensation` and
+  `flow_calibration` as `0`/`1` (no `dry_mode` or `drying_settings`).
+
+kobracontrol reads the list once per connection (the account keeps it for an hour, asked again after a failure
+five minutes later) and matches the printer's model code against `machine_type`. Only the listed options show in
+the Files tab and the print setup window, and only they go in the order, as `0`/`1`. Before the list is read, when it
+can't be read, or for a model it leaves out, no option is offered and the order is the verified
+`{"ai_detect": 0, "camera_timelapse": 0}`. If Anycubic refuses an order with the extra options, it goes once more with
+only `ai_detect` and `camera_timelapse`. Save diagnostics includes what the list gave for the printer
+(`printOptions/cloud`).
+
 ### What the printer reads from the G-code
 
 Observed on firmware 2.0.2.8: `file/fileDetails` for a file on the printer gives the picture as a PNG

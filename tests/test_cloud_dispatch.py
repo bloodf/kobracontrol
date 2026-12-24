@@ -561,6 +561,7 @@ class PrintFlow(unittest.TestCase):
     def test_cancel_prevents_renewal_replay_missing_file_retry_and_option_fallback(self):
         cancelled = threading.Event()
         self.api.answers[LOGIN] = lambda _: cancelled.set() or ROTATED
+        self.conn._cloud_options = frozenset({"flow_calibration"})   # listed by getPrintOption: the option goes (#235)
         for refusal in ({"code": cloud.INVALID_TOKEN}, {"code": 0, "msg": "No file found"},
                         {"code": 0, "msg": "params error"}):
             with self.subTest(refusal=refusal):

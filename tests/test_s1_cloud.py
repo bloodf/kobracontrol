@@ -172,7 +172,7 @@ class Fixture(unittest.TestCase):
 
 class CloudFiles(Fixture):
     def test_list_print_delete(self):
-        conn = mock.Mock(account=self.account, printer_id="848000")
+        conn = mock.Mock(account=self.account, printer_id="848000", cloud_options=frozenset())
         printer = cloud.CloudPrinter(conn, mock.Mock())
         listed = printer.list_files()
         newer, cover = [row.pop("cloud_file") for row in listed]
@@ -213,7 +213,7 @@ class CloudAceOrders(Fixture):
 
     @mock.patch.object(cloud, "DRYING_ENABLED", True)
     def test_orders(self):
-        conn = mock.Mock(account=self.account, printer_id="848000")
+        conn = mock.Mock(account=self.account, printer_id="848000", cloud_options=frozenset())
         printer = cloud.CloudPrinter(conn, mock.Mock())
         self.assertTrue(printer.set_dry([0], {"status": 1, "target_temp": 50, "duration": 240, "remain_time": 240}))
         self.assertTrue(printer.set_dry([0], {"status": 0}))

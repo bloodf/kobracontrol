@@ -110,15 +110,15 @@ PRINT_OPTIONS = ("auto_leveling", "vibration_compensation", "flow_calibration", 
 
 
 def supported_task(view, task):
-    """The print options, with the ones info/report `features` marks unsupported turned off. A printer that
-    has not reported its features yet keeps the user's choice."""
+    """The print options, with the ones the printer does not take turned off. On the LAN those info/report
+    `features` marks unsupported (a printer that has not reported its features yet keeps the user's choice); over
+    Anycubic Cloud every one its print options do not list (cloud.CloudConnection.view); through Rinkhals all."""
     features = view.get("features") or {}
+    transport = view.get("transport")
     task = dict(task or {})
-    for option, feature in (("auto_leveling", "auto_leveling_support"),
-                            ("vibration_compensation", "vibration_compensation_support"),
-                            ("flow_calibration", "flow_calibration_support"),
-                            ("timelapse", "camera_timelapse_support")):
-        if view.get("transport") == "rinkhals" or features.get(feature) is False:
+    for option, feature in printsetup.FEATURES.items():
+        if transport == "rinkhals" or (features.get(feature) is not True if transport == "cloud"
+                                       else features.get(feature) is False):
             task[option] = False
     return task
 

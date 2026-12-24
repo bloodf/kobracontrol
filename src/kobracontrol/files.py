@@ -11,6 +11,7 @@ import re
 import threading
 
 import ace
+import jobs
 import kobra
 import printsetup
 import profiles
@@ -286,8 +287,12 @@ class FilesMixin:
         if any(t >= 0 for t in chosen):
             mapping, _ = printsetup.chosen_mapping(chosen, list(filaments or []), view["slots"], view["mode"])
         via_cloud = getattr(printer, "uploaded", None) is not None
-        if via_cloud:   # Anycubic Cloud: these two are unverified there and never go (cloud.task_settings)
-            auto_leveling = vibration_compensation = False
+        if via_cloud:   # Anycubic Cloud: only the options its print options list for the model (jobs.supported_task)
+            task = jobs.supported_task({**view, "transport": "cloud"}, {
+                "auto_leveling": auto_leveling, "vibration_compensation": vibration_compensation,
+                "flow_calibration": flow_calibration, "timelapse": timelapse})
+            auto_leveling, vibration_compensation, flow_calibration, timelapse = (
+                task[k] for k in ("auto_leveling", "vibration_compensation", "flow_calibration", "timelapse"))
         cloud = via_cloud and where.get("place", "cloud") == "cloud"
         if pending and cloud:   # the temporary upload is not in the storage list
             listed = [{"filename": name, "size": pending["size"], "cloud_file": pending["cloud_file"]}]

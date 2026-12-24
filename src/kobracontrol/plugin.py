@@ -2613,9 +2613,13 @@ _open_dialogs_lock = threading.Lock()
 
 
 def print_features(host, data):
-    """Neither Anycubic Cloud nor Rinkhals forwards the print setup switches."""
-    if cloud.printer_id(host or "") or data.get("transport") == "rinkhals":
+    """Rinkhals forwards none of the print setup switches. Anycubic Cloud only those its print options list for the
+    printer's model (cloud.CloudConnection.view: True there, anything else off); the LAN what info/report says."""
+    if data.get("transport") == "rinkhals":
         return {feature: False for feature in printsetup.FEATURES.values()}
+    if cloud.printer_id(host or ""):
+        features = data.get("features") or {}
+        return {feature: features.get(feature) is True for feature in printsetup.FEATURES.values()}
     return data.get("features")
 
 

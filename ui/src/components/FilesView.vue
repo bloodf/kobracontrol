@@ -29,14 +29,13 @@ import { issueText, issueTone } from '../print/slots';
 type Place = 'local' | 'videos' | 'printer' | 'usb';
 const place = ref<Place>('local');
 // Over Anycubic Cloud 'local' is the account's cloud files, and the printer's own files and its USB stick are two more
-// places (cloud.py CloudPrinter.list_files, orders 101-104): no time-lapses, no file details, no print options (the
-// cloud order takes none).
+// places (cloud.py CloudPrinter.list_files, orders 101-104): no time-lapses, no file details, and only the print options
+// the cloud lists for the printer's model (cloud.py CloudConnection.view).
 const onCloud = computed(() => s.status?.transport === 'cloud');
 const cloudFiles = computed(() => onCloud.value && place.value === 'local');
 const onRinkhals = computed(() => s.status?.transport === 'rinkhals');
-const noOptions = computed(() => onCloud.value || onRinkhals.value);
 // Time-lapses are listed for a connected printer (idle or printing).
-const hasVideos = computed(() => s.phase === 'connected' && !noOptions.value);
+const hasVideos = computed(() => s.phase === 'connected' && !onCloud.value && !onRinkhals.value);
 const placeOk = (p: Place) => p === 'local' || (p === 'videos' ? hasVideos.value : onCloud.value);
 /** The place argument of the file commands: only the cloud's printer and USB lists name one. */
 const where = () => (onCloud.value && place.value !== 'local' && place.value !== 'videos' ? { place: place.value } : {});
@@ -214,17 +213,36 @@ const fileKey = computed(() => JSON.stringify([target.value, one.value, revision
 const slotKey = computed(() => JSON.stringify([s.status?.mode, s.status?.loaded_slot,
   s.status?.slots.map(sl => [sl.tray, sl.type, sl.color, sl.status, sl.usable])]));
 const options = ref({ leveling: true, vibration: true, flow: false, timelapse: false });
-// Over Anycubic Cloud no option applies (reason.cloud; plugin.print_features says the same to the print window): the
-// switches show off and the print sends them off, never a default the user can't see or change.
+type Option = keyof typeof options.value;
 const OFF = { leveling: false, vibration: false, flow: false, timelapse: false };
-// Flow calibration and time-lapse only where the printer says it has them (info/report features; unknown = offered).
-const canFlow = computed(() => s.status?.features?.flow_calibration_support !== false);
-const canTimelapse = computed(() => s.status?.features?.camera_timelapse_support !== false);
+// An option only where the printer takes it: on the LAN unless info/report features say it has not (unknown = offered);
+// over Anycubic Cloud only when the cloud lists it for the model (features true; plugin.print_features does the same
+// for the print window); through Rinkhals never (it starts the file by name).
+const supports = (feature: string) => (onRinkhals.value ? false
+  : onCloud.value ? s.status?.features?.[feature] === true : s.status?.features?.[feature] !== false);
+const canLevel = computed(() => supports('auto_leveling_support'));
+const canVibration = computed(() => supports('vibration_compensation_support'));
+const canFlow = computed(() => supports('flow_calibration_support'));
+const canTimelapse = computed(() => supports('camera_timelapse_support'));
+const can = computed<Record<Option, boolean>>(() => ({ leveling: canLevel.value, vibration: canVibration.value, flow: canFlow.value, timelapse: canTimelapse.value }));
+// None applies (reason.cloud, files.optionsRinkhals): the switches show off and the print sends them off, never a
+// default the user can't see or change.
+const noOptions = computed(() => onRinkhals.value || (onCloud.value && !Object.values(can.value).some(Boolean)));
+/** Each option from the settings where the printer takes it, off where it does not. */
+function initialOptions(): Record<Option, boolean> {
+  const st = config.value?.settings, on = can.value;
+  return { leveling: on.leveling && st?.auto_leveling !== false, vibration: on.vibration && st?.vibration_compensation !== false,
+    flow: on.flow && st?.flow_calibration === true, timelapse: on.timelapse && st?.timelapse === true };
+}
 // The print options start from the settings for each file chosen (not again when only the printer answers anew).
-watch(fileKey, () => {
-  const st = config.value?.settings;
-  options.value = noOptions.value ? { ...OFF } : { leveling: st?.auto_leveling !== false, vibration: st?.vibration_compensation !== false, flow: st?.flow_calibration === true,
-    timelapse: st?.timelapse === true };
+watch(fileKey, () => { options.value = noOptions.value ? { ...OFF } : initialOptions(); });
+// Over Anycubic Cloud the options can arrive after a file was chosen: one that becomes available starts from its
+// setting, one that goes away turns off, and the others keep what the user set.
+watch(can, (now, before) => {
+  const changed = (Object.keys(now) as Option[]).filter(k => now[k] !== before[k]);
+  if (!changed.length) return;
+  const start = initialOptions();
+  options.value = { ...options.value, ...Object.fromEntries(changed.map(k => [k, start[k]])) };
 });
 // Another printer with the same file name selected has other slots: its details are read again once it answers
 // (a new generation), never from the printer being left.
@@ -287,21 +305,21 @@ const pending = computed(() => !details.value && !detailsError.value);
 const printOff = computed(() => !selectedFile.value || pending.value || files.loading || (cloudFiles.value && listPending.value) || !!controlsOff.value
   || busy.value.print || tracker.isBusy('print') || pickBlocked.value || (picked.value && !pick.value));
 const printKey = computed(() => JSON.stringify([fileKey.value, slotKey.value, options.value, chosen(), issues.value,
-  mismatch.value, info.value?.model_ok, info.value?.printer_model, detailsError.value, canFlow.value, canTimelapse.value]));
+  mismatch.value, info.value?.model_ok, info.value?.printer_model, detailsError.value, can.value]));
 async function print() {
   const name = one.value, key = printKey.value, generation = s.info?.generation;
   const current = () => !disposed && !printOff.value && printKey.value === key;
   if (!name || generation == null || !current()) return;
   const o = noOptions.value ? OFF : options.value;
-  const flow = canFlow.value && o.flow, timelapse = canTimelapse.value && o.timelapse;
   const slotWarn = pick.value ? [...choice.value!.blocking, ...choice.value!.warnings].map(issueLine).join('\n') : mismatch.value ? t('files.mat.warn', { list: mismatch.value }) : '';
   const warn = [detailsError.value ? t('files.detailsError', { error: detailsError.value }) : '', slotWarn,
     info.value && !info.value.model_ok ? t('files.modelOther', { model: info.value.printer_model }) : ''].filter(Boolean).join('\n');
   // The options are the switches right above the button: the question does not read them back, only what is wrong.
   if (!await ask({ title: t('confirm.print.title'), text: t('confirm.print.text', { name, printer: printerName.value }) + (warn ? '\n' + warn : ''),
     yes: t('confirm.print.yes'), no: t('common.cancel'), danger: !!warn }, current) || !current()) return;
-  const r = await run({ key: 'print', label: t('act.print'), cmd: 'file_print', generation, args: { name, revision: revision.value, auto_leveling: o.leveling, vibration_compensation: o.vibration,
-    flow_calibration: flow, timelapse, ...chosen(), ...where() },
+  const r = await run({ key: 'print', label: t('act.print'), cmd: 'file_print', generation, args: { name, revision: revision.value,
+    auto_leveling: canLevel.value && o.leveling, vibration_compensation: canVibration.value && o.vibration,
+    flow_calibration: canFlow.value && o.flow, timelapse: canTimelapse.value && o.timelapse, ...chosen(), ...where() },
     okText: t('ok.print'), timeoutMs: 60000 });
   if (r.ok && key === printKey.value) files.selected = [];
 }
@@ -465,12 +483,12 @@ const labels = computed<OuiFileBrowserLabels>(() => {
           </ul>
           <p v-if="mismatch" class="fv-warn" role="alert" data-test="mat-warn">{{ t('files.mat.warn', { list: mismatch }) }}</p>
         </div>
-        <!-- Over Anycubic Cloud the print order takes no options: the same switches, off, with the reason. -->
+        <!-- When none applies (a cloud model with no print options, Rinkhals): the same switches, off, with the reason. -->
         <fieldset class="fv-opts" :disabled="noOptions" :aria-describedby="noOptions ? 'opt-why' : undefined" data-test="print-options">
           <legend class="oui-label">{{ t('files.options') }}</legend>
           <p v-if="noOptions" id="opt-why" class="oui-meta" :data-test="onCloud ? 'options-cloud' : 'options-rinkhals'">{{ t(onCloud ? 'reason.cloud' : 'files.optionsRinkhals') }}</p>
-          <label class="fv-opt" for="opt-level"><span>{{ t('files.autoLeveling') }}</span><ToggleSwitch v-model="options.leveling" input-id="opt-level" data-opt="auto_leveling" /></label>
-          <label class="fv-opt" for="opt-vib"><span>{{ t('files.vibration') }}</span><ToggleSwitch v-model="options.vibration" input-id="opt-vib" data-opt="vibration_compensation" /></label>
+          <label v-if="noOptions || canLevel" class="fv-opt" for="opt-level"><span>{{ t('files.autoLeveling') }}</span><ToggleSwitch v-model="options.leveling" input-id="opt-level" data-opt="auto_leveling" /></label>
+          <label v-if="noOptions || canVibration" class="fv-opt" for="opt-vib"><span>{{ t('files.vibration') }}</span><ToggleSwitch v-model="options.vibration" input-id="opt-vib" data-opt="vibration_compensation" /></label>
           <label v-if="canFlow" class="fv-opt" for="opt-flow"><span>{{ t('files.flow') }}</span><ToggleSwitch v-model="options.flow" input-id="opt-flow" data-opt="flow_calibration" /></label>
           <label v-if="canTimelapse" class="fv-opt" for="opt-tl"><span>{{ t('files.timelapse') }}</span><ToggleSwitch v-model="options.timelapse" input-id="opt-tl" data-opt="timelapse" /></label>
         </fieldset>
