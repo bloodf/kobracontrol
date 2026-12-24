@@ -13,7 +13,7 @@
   },
   "dependencies": {
     "@orca-plugins/ui-foundation": "github:bloodf/orca-ui-foundation#v6.1.0",
-    "agora-rtc-sdk-ng": "4.24.10",
+    "agora-rtc-sdk-ng": "4.25.0",
     "clsx": "2.1.1",
     "reka-ui": "2.12.0",
     "tailwind-merge": "3.7.3",
