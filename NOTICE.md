@@ -85,7 +85,7 @@ SOFTWARE.
 ## Agora Web SDK (cloud camera)
 
 The Anycubic Cloud camera (`cloud_camera.py`, `ui/src/core/cloudCamera.ts`) plays through the
-[Agora Web SDK](https://www.npmjs.com/package/agora-rtc-sdk-ng), `agora-rtc-sdk-ng` 4.24.10, copyright Agora Inc.
+[Agora Web SDK](https://www.npmjs.com/package/agora-rtc-sdk-ng), `agora-rtc-sdk-ng` 4.25.0, copyright Agora Inc.
 Its package declares the MIT licence (`"license": "MIT"` in its `package.json`; the package carries no separate licence
 file). The plugin ships its minified build unmodified, copyright header included, as `agora-rtc.min.js` next to the
 page; the page runs it only when a cloud camera is turned on. The build bundles its dependencies, which carry their
