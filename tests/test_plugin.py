@@ -22,6 +22,9 @@ import audit_guard  # noqa: E402
 import fake_orca  # noqa: E402
 from fake_kobra import HOLDER_BOX, FakeKobra, make_tls_files  # noqa: E402
 import test_service  # noqa: E402
+from test_cloud import ACCESS, FakeApi  # noqa: E402
+from test_cloud_box import ACE_PRO, HOLDER, HOME, KOBRA_X, home, live  # noqa: E402
+from test_cloud_print_options import option_list  # noqa: E402
 from test_service import ACE0, FakeCamera, make_3mf, wait  # noqa: E402
 
 orca = fake_orca.install_orca(preset={"name": "Anycubic Kobra X 0.4 nozzle", "printer_model": "Anycubic Kobra X",
@@ -30,6 +33,7 @@ orca = fake_orca.install_orca(preset={"name": "Anycubic Kobra X 0.4 nozzle", "pr
                               filament_meta={"Generic PLA @System": {"filament_id": "OGFL99"}})
 import ace  # noqa: E402
 import certs  # noqa: E402
+import cloud  # noqa: E402
 import i18n  # noqa: E402
 import kobra  # noqa: E402
 import plugin  # noqa: E402
@@ -2420,6 +2424,79 @@ class PrintPageSize(unittest.TestCase):
         self.assertEqual(self.boot(plugin.page_html("auto", "print", fits)), fits)
         small = {"job": {"name": "cube", "thumbnail": "QUJD"}, "slots": []}
         self.assertEqual(self.boot(plugin.page_html("auto", "print", small)), small)
+
+
+class ServiceRawReports(unittest.TestCase):
+    """Save diagnostics' "Add raw printer reports" over Anycubic Cloud (GitHub #235): the service's RawReports reach the
+    CloudConnection it makes, and turning the option on later still adds the print options read once per session."""
+
+    def setUp(self):
+        self.dir = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, self.dir)
+        self.api = FakeApi()
+        self.api.printers = [dict(KOBRA_X)]
+        self.api.answers[cloud.PRINT_OPTIONS_PATH] = option_list((20030, ["auto_leveling"]))
+        self.api.answers[HOME] = home(HOLDER, ACE_PRO, has_multi_color_box=1)
+
+        def no_fetch(host, port=18910):
+            raise kobra.KobraError("no network in this test")
+        self.svc = service.Service(lambda m: None, lambda m: None, cert_dir=self.dir, tls=lambda: None, http_port=1,
+                                   mqtt_port=1, fetch=no_fetch, camera_factory=FakeCamera, relay_factory=FakeCamera,
+                                   spoolman_factory=test_service.FakeSpoolman, search=lambda: [], **test_service.MORE_READERS)
+        self.addCleanup(self.svc.close)
+        self.svc.cloud = cloud.Account(os.path.join(self.dir, "cloud.json"), http=self.api, sleep=lambda s: None)
+        self.svc.cloud.sign_in(ACCESS)
+        self.svc.diag_dir = os.path.join(self.dir, "diag")
+        os.mkdir(self.svc.diag_dir)
+
+    def connect(self):
+        with mock.patch.object(cloud.CloudConnection, "start"):   # polled by hand: no thread, no broker
+            conn = self.svc.connection("cloud:52074")
+        conn.state.set_model("20030", "")
+        conn.printer = mock.Mock()
+        return conn
+
+    def raw(self):
+        return [line.split(" ", 2)[1] for line in self.svc.raw_reports.lines()]
+
+    def test_the_cloud_connection_records_into_the_service(self):
+        plugin.set_raw_reports(self.svc, True)
+        conn = self.connect()
+        self.assertIs(conn.raw_reports, self.svc.raw_reports)
+        conn._poll(initial=True)
+        conn._report("multiColorBox/report", live(HOLDER, ACE_PRO))
+        self.assertEqual([t for t in self.raw() if t != "info/report"],
+                         ["printOptions/cloud", "multiColorBox/cloud", "multiColorBox/report"])
+        text = self.svc.cmd_diagnostics()["text"]
+        raw = text.split("Raw printer reports", 1)[1]
+        for suffix in ("printOptions/cloud", "multiColorBox/cloud", "multiColorBox/report"):
+            self.assertIn(suffix, raw)
+        self.assertNotIn("(none yet", raw)
+
+    def test_turning_it_on_later_replays_the_print_options_once(self):
+        conn = self.connect()
+        conn._poll_options()
+        self.assertEqual(self.svc.raw_reports.lines(), [], "off by default")
+        plugin.set_raw_reports(self.svc, True)
+        self.assertEqual(self.raw(), ["printOptions/cloud"])
+        self.assertIn('"machine_type":20030,"listed":true,"options":["auto_leveling"]', self.svc.raw_reports.lines()[0])
+        plugin.set_raw_reports(self.svc, True)   # already on: nothing again
+        self.assertEqual(self.raw(), ["printOptions/cloud"])
+        plugin.set_raw_reports(self.svc, False)
+        self.assertEqual(self.svc.raw_reports.lines(), [])
+        plugin.set_raw_reports(self.svc, True)
+        self.assertEqual(self.raw(), ["printOptions/cloud"])
+
+    def test_a_failed_read_is_replayed_too_and_a_new_session_forgets_it(self):
+        self.api.answers[cloud.PRINT_OPTIONS_PATH] = {"code": 0, "msg": "busy"}
+        conn = self.connect()
+        conn._poll_options()
+        plugin.set_raw_reports(self.svc, True)
+        self.assertIn('"error"', self.svc.raw_reports.lines()[0])
+        conn._last_options_report = None   # what _open() does for a new session
+        plugin.set_raw_reports(self.svc, False)
+        plugin.set_raw_reports(self.svc, True)
+        self.assertEqual(self.svc.raw_reports.lines(), [])
 
 
 if __name__ == "__main__":

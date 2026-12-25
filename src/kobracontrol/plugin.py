@@ -429,10 +429,24 @@ def _unuse(name):
 
 
 def set_raw_reports(svc, on):
-    """Settings > Diagnostics "Add raw printer reports": kept only while on, forgotten when turned off."""
+    """Settings > Diagnostics "Add raw printer reports": kept only while on, forgotten when turned off. Turned on,
+    each open connection adds what it read only once per session (CloudConnection.replay_raw_reports)."""
+    was = svc.raw_reports.enabled
     svc.raw_reports.enabled = bool(on)
     if not on:
         svc.raw_reports.clear()
+    elif not was:
+        lock, conns = getattr(svc, "lock", None), getattr(svc, "connections", None)
+        if conns is not None:
+            if lock is not None:
+                with lock:
+                    snapshot = list(conns.values())
+            else:
+                snapshot = list(conns.values())
+            for conn in snapshot:
+                replay = getattr(conn, "replay_raw_reports", None)
+                if callable(replay):
+                    replay()
 
 
 def service(publish=None):

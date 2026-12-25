@@ -779,6 +779,7 @@ class CloudOpen(unittest.TestCase):
         account = mock.Mock()
         account._fresh.return_value = {"name": "Shop K2"}
         account.mqtt_credentials.return_value = (kobra.Credentials("x", "u", "p", "dev", "20021"), "pcf_x")
+        account.print_options.return_value = {}   # Account.print_options: {machine_type: options}, none listed here
         conn = cloud.CloudConnection("cloud:52074", account, lambda m: None, tls=lambda: None)
         with mock.patch.object(cloud.cloudlink, "LinkedPrinter", lambda *a, **k: inners.append(self.Inner()) or inners[-1]), \
                 mock.patch.object(conn, "_poll", lambda initial=False: poll(inners[-1])):

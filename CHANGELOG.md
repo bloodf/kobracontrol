@@ -4,6 +4,17 @@ All notable changes are listed here, in the [Keep a Changelog](https://keepachan
 
 ## [Unreleased]
 
+## [0.36.1] - 2026-12-24
+
+### Fixed
+
+- **Add raw printer reports** in **Save diagnostics** no longer stays empty over Anycubic Cloud. The cloud connection now records into the report, so the print options the cloud lists for the printer (`printOptions/cloud`) and the ACE and spool holder reports show up. Turning the option on while already connected adds the print options read for this session right away, without reconnecting. GitHub #235, thanks @luizbon.
+- Web access no longer drops a status update when a poll answer is lost: polls carry an acknowledgement so the missed update is sent again. Behind an HTTPS proxy, the web access session cookie is marked `Secure`.
+- When OrcaSlicer refuses the Anycubic Cloud MQTT connection, Kobra Control waits for **Retry** or a new sign-in instead of trying again on a timer.
+- The cloud camera works with Agora SDK 4.25.0, which added new access point domains to its lists.
+- Settings are saved as new files readable only by you (`0600`) and moved into place, so a crash never leaves a half-written file.
+- A cloud print that was sent no longer shows as failed when the status refresh right after it fails.
+
 ## [0.36.0] - 2026-12-24
 
 ### Added

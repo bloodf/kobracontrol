@@ -1662,6 +1662,8 @@ class CloudConnection(connection.Connection):
         # the cloud's print options for this printer's model (Account.print_options): None until read; a model the
         # answer leaves out has none. _options_at: time.monotonic() before which a failed read is not tried again.
         self._cloud_options, self._options_at, self._options_error = None, 0.0, ""
+        # the last printOptions/cloud raw report, replayed when Save diagnostics' raw reports are turned on later
+        self._last_options_report = None
         self.camera_report = None   # the printer's last video/report, for the page's cloud camera (cloud_camera.py)
         # Rinkhals' Moonraker at the printer's LAN address (rinkhals.MoonrakerPrinter) while it answers: CloudPrinter
         # sends moves and the fan there, and the view gives its MJPEG camera. lan_for (the service sets it): () -> that
@@ -1778,6 +1780,7 @@ class CloudConnection(connection.Connection):
                 self._owner = owner
                 self.cloud_files, self.cloud_uploads, self.camera_report = {}, {}, None
             self._cloud_options, self._options_at = None, 0.0   # read again for this session (Account keeps it)
+            self._last_options_report = None
             entry = self.account._fresh(self.printer_id)   # may renew the session: the token is read after it
             token = self.account._data.get("token")   # the session the broker may refuse
             creds, _ = self.account.mqtt_credentials(entry)
@@ -1931,16 +1934,24 @@ class CloudConnection(connection.Connection):
             if str(e) != self._options_error:
                 self._options_error = str(e)
                 self.log("kobracontrol: %s: Anycubic Cloud print options not read (%s)" % (self.host, e))
+            self._last_options_report = {"machine_type": model, "error": str(e)}
             if self.raw_reports is not None:
-                self.raw_reports.note("printOptions/cloud", {"machine_type": model, "error": str(e)})
+                self.raw_reports.note("printOptions/cloud", self._last_options_report)
             return False if self._auth_failed(e) else None
         self._options_error = ""
         self._cloud_options = found.get(str(model), frozenset()) if model is not None else frozenset()
+        self._last_options_report = {"machine_type": model, "listed": str(model) in found,
+                                     "options": sorted(self._cloud_options)}
         if self.raw_reports is not None:
-            self.raw_reports.note("printOptions/cloud", {"machine_type": model, "listed": str(model) in found,
-                                                         "options": sorted(self._cloud_options)})
+            self.raw_reports.note("printOptions/cloud", self._last_options_report)
         self._notify()
         return None
+
+    def replay_raw_reports(self):
+        """Raw reports just turned on: the print options are read once per session, so their last answer goes in now
+        rather than after the next reconnect (GitHub #235)."""
+        if self.raw_reports is not None and self._last_options_report is not None:
+            self.raw_reports.note("printOptions/cloud", self._last_options_report)
 
     def _poll_boxes(self, initial):
         """The spool holder and the ACE units: the cloud's own copy over REST until the printer reports them over MQTT,

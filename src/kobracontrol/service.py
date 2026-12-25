@@ -410,7 +410,7 @@ class Service(LocatingMixin, FilesMixin, JobsMixin, StockMixin, UsageMixin, Clou
                     raise kobra.KobraError(tr("Anycubic Cloud is off: turn it on under Settings > Anycubic Cloud"))
                 conn = self.cloud_connection(host)
                 conn.lan_for = lambda: self.cloud_lan_host(host)
-                conn.holders = self.holders
+                conn.holders, conn.raw_reports = self.holders, self.raw_reports
                 conn.add_listener(self._on_change)
                 self.connections[host] = conn
             elif fresh:
