@@ -2650,6 +2650,8 @@ def ask_print(name, plate_index, plate, host, trays, filaments, task, cancel_fn,
     job = {"name": name, "plate": plate_index,
            "seconds": plate["seconds"], "grams": plate["grams"], "metres": round(plate["metres"], 2),
            "thumbnail": plate["thumbnail"]}
+    if plate.get("kobra_x"):   # Kobra X changes timed from the G-code (gcode_check.swap_estimate)
+        job["kobra_x"] = plate["kobra_x"]
     ctx = {}
 
     def build(at, pid=None):

@@ -20,11 +20,14 @@ import SlotPicker from './SlotPicker.vue';
 import { issueText as issueTextOf, issueTone, slotName } from './slots';
 
 interface Option { key: string; on: boolean; lock: '' | 'setting' | 'unsupported' }
+/** Kobra X filament changes timed and weighed from the G-code's ";;;" change commands (gcode_check.swap_estimate). */
+interface KobraX { changes: number; swap_s: number; fixed_s: number; orca_s: number; seconds: number; purge_counted: boolean;
+  purge_g: number; grams: number }
 interface Data {
   printer: { name: string; host: string; state: string; can_print: boolean; model?: string; rinkhals?: boolean;
     /** Kobra print setup before OrcaSlicer's upload, printer busy: the file may be stored without printing. */ upload_only?: boolean;
     /** The saved printer in use and the ones to pick from (Settings > Printers; none: no choice). */ id?: string; choices?: { id: string; name: string; address?: string }[] };
-  job: { name?: string; plate?: number; seconds?: number; grams?: number; metres?: number; thumbnail?: string };
+  job: { name?: string; plate?: number; seconds?: number; grams?: number; metres?: number; thumbnail?: string; kobra_x?: KobraX };
   filaments: PdFilament[]; slots: PdSlot[]; trays: Record<string, number>; options: Option[];
   /** "<filament>:<tray>" pairs whose colours differ, judged by the plugin (filmatch.delta_e). */ colour_far?: string[];
   auto_feed: boolean | null; remember: boolean;
@@ -99,7 +102,22 @@ const canPrint = computed(() => !locked.value && !blocked.value && (!choice.valu
 const why = computed(() => locked.value ? '' : blocked.value ? t('pd.blocked') : !canPrint.value ? t('pd.needAck') : '');
 const stateText = computed(() => tMaybe(`status.state.${state.value}`, state.value));
 const lockText = (o: Option) => (o.lock ? t(o.lock === 'setting' ? 'pd.lock.setting' : 'pd.lock.unsupported') : '');
-const usage = computed(() => [D.job.grams ? fmt.grams(D.job.grams) : '', D.job.metres ? `${fmt.number(D.job.metres, 2)} m` : '']
+// A Kobra X G-code with timed changes: the time with them in place of OrcaSlicer's fixed time per change, and the
+// grams with the purge OrcaSlicer does not count (none added when it does).
+const kx = computed(() => D.job.kobra_x);
+const grams = computed(() => (kx.value && !kx.value.purge_counted ? kx.value.grams : D.job.grams));
+const kxTime = computed(() => {
+  const k = kx.value;
+  if (!k) return '';
+  const p = { n: k.changes, each: fmt.number(k.swap_s / Math.max(1, k.changes), 1), orca: fmt.duration(k.orca_s), fixed: fmt.number(k.fixed_s, 0) };
+  return t(k.fixed_s > 0 ? 'pd.kx.replaced' : 'pd.kx.added', p);
+});
+const kxPurge = computed(() => {
+  const k = kx.value;
+  if (!k) return '';
+  return k.purge_counted ? t('pd.kx.purgeCounted') : k.purge_g > 0 ? t('pd.kx.purge', { g: `${fmt.number(k.purge_g, 1)} g` }) : '';
+});
+const usage = computed(() => [grams.value ? fmt.grams(grams.value) : '', D.job.metres ? `${fmt.number(D.job.metres, 2)} m` : '']
   .filter(Boolean).join(' / '));
 
 function pick(f: number, tray: number) { trays[String(f)] = tray; }
@@ -158,8 +176,10 @@ onBeforeUnmount(() => document.removeEventListener('keydown', onKey, true));
       <div class="pd-about">
         <span class="pd-for">{{ t('pd.for', { model: D.printer.model || 'Anycubic' }) }}<template v-if="D.job.plate"> · {{ t('pd.plate', { n: D.job.plate }) }}</template></span>
         <dl class="pd-facts">
-          <div v-if="D.job.seconds"><dt><OuiIcon :icon="clock" :size="15" /><span>{{ t('pd.time') }}</span></dt><dd class="oui-num">{{ fmt.duration(D.job.seconds) }}</dd></div>
-          <div v-if="usage"><dt><OuiIcon :icon="spool" :size="15" /><span>{{ t('pd.use') }}</span></dt><dd class="oui-num">{{ usage }}</dd></div>
+          <div v-if="kx || D.job.seconds"><dt><OuiIcon :icon="clock" :size="15" /><span>{{ t('pd.time') }}</span></dt><dd class="oui-num">{{ fmt.duration(kx ? kx.seconds : D.job.seconds) }}</dd>
+            <dd v-if="kxTime" class="pd-kx" data-test="kx-time">{{ kxTime }}</dd></div>
+          <div v-if="usage"><dt><OuiIcon :icon="spool" :size="15" /><span>{{ t('pd.use') }}</span></dt><dd class="oui-num">{{ usage }}</dd>
+            <dd v-if="kxPurge" class="pd-kx" data-test="kx-purge">{{ kxPurge }}</dd></div>
         </dl>
       </div>
     </section>
@@ -255,6 +275,7 @@ onBeforeUnmount(() => document.removeEventListener('keydown', onKey, true));
 .pd-facts > div { display: grid; gap: 1px; }
 .pd-facts dt { display: inline-flex; align-items: center; gap: 6px; font-size: var(--oui-text-sm); color: var(--oui-muted); }
 .pd-facts dd { margin: 0; font-size: var(--oui-text-lg); font-weight: 700; }
+.pd-facts dd.pd-kx { font-size: var(--oui-text-sm); font-weight: 400; color: var(--oui-muted); }
 .pd-section { display: grid; gap: var(--oui-s2); }
 .pd-chips { display: flex; flex-wrap: wrap; gap: var(--oui-s2); }
 .pd-issues { display: grid; gap: 2px; margin: 0; padding: 0; list-style: none; }

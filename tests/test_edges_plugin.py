@@ -2811,6 +2811,22 @@ class AskPrint(PluginCase):
         self.assertIn("the printer changed", str(caught.exception))
 
 
+    def test_the_page_gets_the_kobra_x_change_estimate_only_when_the_gcode_has_one(self):
+        svc = FakeSvc()
+        svc.print_snapshot.return_value = (DATA, {})
+        self.patch(plugin, "service", lambda publish=None: svc)
+        pages = []
+        self.patch(plugin, "_show_print_dialog", lambda page, host, cancel, data, build:
+                   (pages.append(page) or {"cancelled": True}, data))
+        sample = os.path.join(ROOT, "tests", "fixtures", "issue239_orca.gcode")
+        for path in (sample, os.path.join(ROOT, "tests", "fixtures", "gcode", "good.gcode")):
+            with self.assertRaises(printsetup.Cancelled):
+                plugin.ask_print("cube", 1, printsetup.gcode_summary(path), "10.0.0.2", [], [], {}, None)
+        self.assertEqual(pages[0]["job"]["kobra_x"]["changes"], 2)
+        self.assertEqual(pages[0]["job"]["kobra_x"]["fixed_s"], 38)
+        self.assertNotIn("kobra_x", pages[1]["job"])
+
+
 class RememberChoice(PluginCase):
     def test_off_keeps_no_memory(self):
         plugin.get_store().update({"remember_print_options": False})

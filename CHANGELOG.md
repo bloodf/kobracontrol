@@ -4,6 +4,13 @@ All notable changes are listed here, in the [Keep a Changelog](https://keepachan
 
 ## [Unreleased]
 
+## [0.37.0] - 2026-12-27
+
+### Added
+
+- Kobra print setup times each Kobra X filament change from the sliced G-code. Anycubic's change G-code writes the change it times between `; FLUSH_START` and `; FLUSH_END` as `;;;` lines (`M400 P<ms>` waits, `G1` moves and extrusions, `SET_VELOCITY_LIMIT`), which Anycubic Slicer Next counts and OrcaSlicer reads as comments. Kobra Control adds them up for every change and puts them in place of the fixed time OrcaSlicer counts per change (`machine_load_filament_time`, plus the unload and tool change times), so the print time in the print setup window no longer depends on a guessed 38 s, or on 0 s. A note under the time names the number of changes, their average time and OrcaSlicer's own estimate. On the two changes attached to the issue it gives 36.1 s and 32.0 s, where Anycubic Slicer Next gives 36.4 s and 32.1 s. Blocks inside the settings block are never read. GitHub #239, thanks @SuhovDE.
+- The print setup window also adds the purge of those changes to the filament weight, with each filament's own diameter and density (1.75 mm and 1.24 g/cm³ when the G-code gives none). When OrcaSlicer counts the purge already (`; EXTERNAL_PURGE` in the change G-code, or purge in the prime tower), nothing is added and the window says so. G-code without these blocks, such as single-colour prints and the Kobra 3 and S1, shows the same as before.
+
 ## [0.36.1] - 2026-12-24
 
 ### Fixed

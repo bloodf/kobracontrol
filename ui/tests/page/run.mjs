@@ -5293,6 +5293,27 @@ test('print setup: Portuguese, narrow window, no auto feed without an ACE', PD_H
   const a = q('[data-option="auto_leveling"]').getBoundingClientRect(), b = q('[data-option="vibration_compensation"]').getBoundingClientRect();
   assert(b.top >= a.bottom - 1, 'one column of options');
 `, { boot: {...PD, data: {...PRINT_DATA, auto_feed: null}}, lang: 'pt-BR', pref: 'pt-BR', size: [380, 800] });
+// GitHub #239: a Kobra X G-code's changes timed from its ";;;" commands (gcode_check.swap_estimate).
+const KX = {changes: 385, orca_changes: 385, swap_s: 13090, fixed_s: 38, orca_s: 24949, seconds: 23409, purge_counted: false, purge_g: 51.6, grams: 89.3};
+test('print setup: Kobra X changes replace OrcaSlicer\'s fixed time and add the uncounted purge', PD_HELP + `
+  await until(() => sent().some(m => m.ready), 'ready posted');
+  const facts = text(q('.pd-facts'));
+  assert(facts.includes('6 h 30 min') && !facts.includes('2 h 3 min'), 'the timed print time: ' + facts);
+  eq(text(byTest('kx-time')), 'Kobra X: 385 filament changes timed from the G-code, 34.0 s each, in place of OrcaSlicer’s fixed 38 s (OrcaSlicer: 6 h 55 min)', 'time note');
+  assert(facts.includes('89 g / 14.18 m'), 'grams with the purge: ' + facts);
+  eq(text(byTest('kx-purge')), 'Includes 51.6 g purged at the filament changes, which OrcaSlicer does not count', 'purge note');
+  assert(document.documentElement.scrollWidth <= innerWidth, 'no horizontal scroll');
+`, { boot: {...PD, data: {...PRINT_DATA, job: {...PRINT_DATA.job, kobra_x: KX}}} });
+test('print setup: Kobra X purge OrcaSlicer counts already is not added; no change time in OrcaSlicer', PD_HELP + `
+  await until(() => sent().some(m => m.ready), 'ready posted');
+  assert(text(q('.pd-facts')).includes('43 g / 14.18 m'), 'OrcaSlicer grams: ' + text(q('.pd-facts')));
+  eq(text(byTest('kx-purge')), 'The purge at the filament changes is already in OrcaSlicer’s estimate', 'purge note');
+  assert(text(byTest('kx-time')).includes('which OrcaSlicer does not count'), 'time note: ' + text(byTest('kx-time')));
+`, { boot: {...PD, data: {...PRINT_DATA, job: {...PRINT_DATA.job, kobra_x: {...KX, fixed_s: 0, purge_counted: true, purge_g: 0, grams: 42.5}}}} });
+test('print setup: no Kobra X change estimate, no notes', PD_HELP + `
+  await until(() => sent().some(m => m.ready), 'ready posted');
+  assert(!byTest('kx-time') && !byTest('kx-purge'), 'nothing added');
+`, { boot: PD });
 // ------------------------------------------------------------------ settings pages (seven, each about one thing)
 const PAGES = ['conn-h', 'printers-h', 'print-h', 'sm-s-h', 'bridge-h', 'web-h', 'needs-h'];
 const PAGES_JS = `

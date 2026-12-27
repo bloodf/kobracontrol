@@ -11,6 +11,7 @@ import xml.etree.ElementTree as ET
 import zipfile
 
 import ace
+import gcode_check
 import kobra
 import spoolman
 from filmatch import DELTA_E_FAR, delta_e
@@ -95,7 +96,8 @@ def _seconds(text):
 def gcode_summary(path):
     """plate_summary's answer from a plain G-code file (OrcaSlicer's print-host upload, before it is sent): the PNG
     preview, the time, the grams and metres, and each used filament's type and colour from the header, the
-    statistics and the settings block. Reads at most GCODE_HEAD + GCODE_TAIL bytes; never raises."""
+    statistics and the settings block. Reads at most GCODE_HEAD + GCODE_TAIL bytes, and the whole file only when it
+    holds Kobra X filament change blocks: then "kobra_x" is gcode_check.swap_estimate's answer. Never raises."""
     out = {"thumbnail": "", "seconds": 0, "grams": 0.0, "metres": 0.0, "filaments": {}, "virtual": []}
     try:
         with open(path, "rb") as f:
@@ -130,6 +132,9 @@ def gcode_summary(path):
         used = grams[i] if i < len(grams) else 0.0
         if (used > 0) if grams else (not named or i in named):
             out["filaments"][i] = {"type": typ, "colour": colours[i] if i < len(colours) else "", "grams": used}
+    estimate = gcode_check.swap_estimate(path, values, out["seconds"], out["grams"])
+    if estimate:
+        out["kobra_x"] = estimate
     return _physical(out)
 
 
