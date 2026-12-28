@@ -4,6 +4,10 @@ All notable changes are listed here, in the [Keep a Changelog](https://keepachan
 
 ## [Unreleased]
 
+### Fixed
+
+- The dashboard and Stock tab keep a spool visible while the ACE reports that it is feeding or retracting that slot. Actions that need a ready slot still require status 5. A gap in the reported slot list no longer shifts other spools to the left on the printer picture. GitHub #235.
+
 ## [0.37.0] - 2026-12-27
 
 ### Added

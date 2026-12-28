@@ -263,11 +263,14 @@ def slot_activity_map(boxes, global_loaded, mode, pending_load_slot=-1):
         status = _num(fs.get("current_status"), -1)
         local = _num(fs.get("slot_index"), -1)
         ftype = _num(fs.get("type"), -1)
-        if status in (-1, 10, 11) or local < 0:
+        if status < 0 or status in (10, 11) or local < 0:
             continue
         box_slots = box.get("slots") or []
-        fed = next((s for i, s in _indexed(box_slots, max(len(box_slots), 1)) if i == local), None)
-        if fed is None or _num(fed.get("status"), 0) != READY_STATUS:
+        limit = 4 if _box_id(box) >= 0 else (3 if mode == "ace_hub" else max(len(box_slots), 1))
+        fed = next((s for i, s in _indexed(box_slots, limit) if i == local), None)
+        # ACE 2 Pro can leave READY while feeding (#235). An active feed identifies the slot for display only.
+        # Empty slots (0), missing slots and a stale loaded_slot alone still give no evidence of material.
+        if fed is None or _num(fed.get("status"), 0) <= 0:
             continue
         act = {1: "loading", 2: "unloading"}.get(ftype)
         if act is None:

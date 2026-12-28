@@ -611,6 +611,19 @@ test('ACE card: units, slots, loaded slot, empty slot, activity', `
   assert(!/toolhead|\\bT[1-4]\\b/i.test(text(byTest('ace-card'))), 'no U1 wording');
 `);
 
+test('ACE 2 Pro: transient loading shows the material, without letting the user feed it again', `
+  const slots = SLOTS().map(s => s.global_index === 3 ? {...s, status: 4, activity: 'loading', usable: false, color: [255, 255, 0]} : s);
+  await ready(VIEW({transport: 'cloud', slots, loaded_slot: -1}));
+  const card = q('[data-slot="3"]');
+  assert(text(card).includes('PLA') && text(card).includes('Loading') && !text(card).includes('Empty'), text(card));
+  assert(q('.oui-spool', card) && q('.oui-slot-strip', card), 'a reel and its colour stay visible');
+  assert(q('[data-feed="3"]').disabled && q('[data-retract="3"]').disabled, 'no feed or retract until ready');
+  eq(q('[data-feed="3"]').title, 'Loading…', 'disabled reason matches activity');
+  assert(!text(card).includes('No filament'), 'screen readers get the activity too');
+  await post({type: 'status', data: VIEW({slots: slots.map(s => ({...s, activity: ''})), loaded_slot: -1})});
+  assert(text(q('[data-slot="3"]')).includes('Empty'), 'no stale activity');
+`);
+
 test('slot cards: the OrcaSlicer preset the Device tab reports, by a clean name only; Change remembers another', `
   await ready(VIEW());
   await until(() => last('preset_matches'), 'the cards ask for the presets once the slots are known');

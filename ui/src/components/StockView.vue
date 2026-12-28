@@ -11,6 +11,7 @@ import { s, openLink, openSettings, run, tracker, loadStock, loadSpools, linkCon
 import { config, spoolmanSet as configured } from '../app/settings';
 import { t, tn, tMaybe, fmt } from '../core/i18n';
 import { allowed, remote } from '../core/host';
+import { showsMaterial } from '../core/figure';
 import { family, groupSlots, hexOf } from '../core/logic';
 import type { Slot, Spool } from '../app/types';
 
@@ -51,9 +52,9 @@ const chosenLabel = computed(() => (targetSlot.value ? slotName(targetSlot.value
 // What is in each slot: the Spoolman spool linked to it, else what the printer reports.
 const inSlot = (sl: Slot) => {
   const spool = sl.spool_id != null ? s.spools.find(x => x.id === sl.spool_id) ?? rows.value.find(x => x.id === sl.spool_id) ?? null : null;
-  const ready = sl.status === 5;
-  return { ready, colour: ready ? spool?.colour || hexOf(sl.color) || null : null, colours: ready && spool?.colours?.length ? spool.colours : null,
-    fraction: ready ? spoolFraction(spool?.remaining, spool?.initial) ?? (typeof sl.percent === 'number' ? Math.max(0, Math.min(1, sl.percent / 100)) : null) : null,
+  const present = showsMaterial(sl);
+  return { present, colour: present ? spool?.colour || hexOf(sl.color) || null : null, colours: present && spool?.colours?.length ? spool.colours : null,
+    fraction: present ? spoolFraction(spool?.remaining, spool?.initial) ?? (typeof sl.percent === 'number' ? Math.max(0, Math.min(1, sl.percent / 100)) : null) : null,
     name: spool ? spool.name : sl.material_name || sl.type || t('slot.noType'),
     meta: spool ? [spool.material, typeof spool.remaining === 'number' ? fmt.grams(spool.remaining) : ''].filter(Boolean).join(' · ') : t('slot.notLinked') };
 };
@@ -162,7 +163,7 @@ async function link(r: Spool) {
                   :data-stock-target="sl.global_index" @click="slotKey = sl.global_index">
             <span class="oui-slot-badge oui-num">{{ sl.index + 1 }}</span>
             <OuiSpool :color="inSlot(sl).colour" :colors="inSlot(sl).colours" :fraction="inSlot(sl).fraction" :size="32" />
-            <span v-if="inSlot(sl).ready" class="sc-target-id"><span class="oui-strong oui-truncate">{{ inSlot(sl).name }}</span><span class="oui-meta oui-num oui-truncate">{{ inSlot(sl).meta }}</span></span>
+            <span v-if="inSlot(sl).present" class="sc-target-id"><span class="oui-strong oui-truncate">{{ inSlot(sl).name }}</span><span class="oui-meta oui-num oui-truncate">{{ inSlot(sl).meta }}</span></span>
             <span v-else class="sc-target-id oui-muted">{{ t('slot.empty') }}</span>
           </button>
         </template>

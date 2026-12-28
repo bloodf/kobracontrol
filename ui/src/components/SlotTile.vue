@@ -9,6 +9,7 @@ import { s, run, tracker, busy, controlsOff, printerName, linkSpool, stale, whyI
 import { presetLabels } from '../core/match';
 import { ask } from '../core/dialog';
 import { t, fmt } from '../core/i18n';
+import { showsMaterial } from '../core/figure';
 import { family, hexOf } from '../core/logic';
 import { levelTone, slotFraction } from '../core/spool-level';
 import type { Slot } from '../app/types';
@@ -21,15 +22,16 @@ const props = defineProps<{ slot: Slot; label: string }>();
 const TYPES = ['PLA', 'PLA+', 'PLA-CF', 'PETG', 'PETG-CF', 'ABS', 'ASA', 'TPU', 'PA', 'PA-CF', 'PC', 'PVA', 'HIPS'];
 const key = computed(() => props.slot.global_index);
 const ready = computed(() => props.slot.status === 5);
+const present = computed(() => showsMaterial(props.slot));
 const loaded = computed(() => s.status?.loaded_slot === key.value);
 const colour = computed(() => hexOf(props.slot.color));
 const linked = computed(() => (props.slot.spool_id != null ? s.spools.find(x => x.id === props.slot.spool_id) ?? null : null));
 const typeName = computed(() => [props.slot.brand, props.slot.material_name || props.slot.type].filter(Boolean).join(' ') || t('slot.noType'));
 // The name is the Spoolman spool when one is linked, else what the printer reports for the slot.
-const name = computed(() => (!ready.value ? null : linked.value ? `${linked.value.vendor} ${linked.value.name}`.trim() : typeName.value));
+const name = computed(() => (!present.value ? null : linked.value ? `${linked.value.vendor} ${linked.value.name}`.trim() : typeName.value));
 // Under it: the linked spool's material (never its Spoolman number) (its name is the picker's trigger). An unlinked slot's name already is
 // its material, so its line only says that no spool is linked, and nothing when there are no spools to link.
-const meta = computed(() => (!ready.value ? null : linked.value ? linked.value.material
+const meta = computed(() => (!present.value ? null : linked.value ? linked.value.material
   : props.slot.spool_id != null ? t('pick.unknown') : s.spools.length ? t('slot.notLinked') : ''));
 /** The slot's name opens the picker: it has a spool, and there is a list to pick another from. */
 const metaPicks = computed(() => ready.value && props.slot.spool_id != null && s.spools.length > 0);
@@ -68,7 +70,8 @@ const feedOff = computed(() => editOff.value || !ready.value || tracker.isBusy(`
 // and say it in their tooltip. While the printer refuses feeding (a print), Feed and Retract are not drawn at all: seven
 // cards of greyed buttons for hours say nothing. This slot's own feed under way keeps them (its spinner).
 const whyId = computed(() => pageWhy(busy.value.feed) ?? (!ready.value ? `slot-why-${key.value}` : undefined));
-const feedWhy = computed(() => whyText('feed') ?? (!ready.value ? t('reason.slotEmpty') : undefined));
+const slotWhy = computed(() => present.value ? state.value?.text : t('reason.slotEmpty'));
+const feedWhy = computed(() => whyText('feed') ?? (!ready.value ? slotWhy.value : undefined));
 const showFeed = computed(() => !busy.value.feed || tracker.isBusy(`feed:${key.value}`));
 // The printer unloads whatever is loaded, whichever slot is asked: with another slot loaded, Retract is that slot's.
 const otherLoaded = computed(() => (s.status?.loaded_slot ?? -1) >= 0 && !loaded.value);
@@ -183,8 +186,8 @@ function fitList() {
 </script>
 
 <template>
-  <OuiSlot ref="card" class="kc-slot" :label="String(slot.index + 1)" :name="name" :material="meta" :color="ready ? colour || null : null"
-           :colors="ready && linked?.colours?.length ? linked.colours : null" :remaining="ready ? level : null" :initial="1"
+  <OuiSlot ref="card" class="kc-slot" :label="String(slot.index + 1)" :name="name" :material="meta" :color="present ? colour || null : null"
+           :colors="present && linked?.colours?.length ? linked.colours : null" :remaining="present ? level : null" :initial="1"
            :active="loaded && !stale" :empty-label="t('slot.empty')"
            :aria-label="label" :data-slot="key">
     <template v-if="state" #state><OuiStatus :state="state.state" :title="state.title ?? state.text" data-test="slot-state">{{ state.text }}</OuiStatus></template>
@@ -208,7 +211,7 @@ function fitList() {
     </template>
 
     <span class="oui-sr">{{ t('slot.name', { n: slot.index + 1 }) }}</span>
-    <span v-if="!ready" :id="`slot-why-${key}`" class="oui-sr">{{ t('reason.slotEmpty') }}</span>
+    <span v-if="!ready" :id="`slot-why-${key}`" class="oui-sr">{{ slotWhy }}</span>
     <span v-else-if="otherLoaded" :id="`slot-other-${key}`" class="oui-sr">{{ t('reason.otherLoaded') }}</span>
 
     <form v-if="editing" class="sl-form" @submit.prevent="saveEdit">

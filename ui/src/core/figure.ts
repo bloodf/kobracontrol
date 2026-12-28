@@ -2,7 +2,12 @@
 import { hexOf } from './logic.ts';
 
 export interface FigureSlotIn { global_index: number; box_id: number; index: number; status: number; color: number[]; type: string;
-  material_name?: string; spool_id: number | null }
+  material_name?: string; spool_id: number | null; activity?: string }
+
+/** A moving filament can leave status 5 temporarily. This never grants permission to use the slot. */
+export function showsMaterial(sl: Pick<FigureSlotIn, 'status' | 'activity'>): boolean {
+  return sl.status === 5 || (sl.status > 0 && (sl.activity === 'loading' || sl.activity === 'unloading'));
+}
 export interface FigureSpoolIn { id: number; material: string; colour?: string; colours?: string[] }
 export interface FigureSpool {
   /** 1..4, left to right as numbered on the holder. */ n: number;
@@ -25,10 +30,10 @@ export function hexColour(raw: unknown): string {
 export function figureSpools(slots: readonly FigureSlotIn[], spools: readonly FigureSpoolIn[], bound: Record<number, number>, loaded: number): FigureSpool[] {
   const head = slots.filter(sl => sl.box_id < 0);
   const first = Math.min(...slots.map(sl => sl.box_id));
-  const four = [...(head.length ? head : slots.filter(sl => sl.box_id === first))].sort((a, b) => a.index - b.index).slice(0, 4);
+  const four = head.length ? head : slots.filter(sl => sl.box_id === first);
   return [0, 1, 2, 3].map(i => {
-    const sl = four[i];
-    if (!sl || sl.status !== 5) return { n: i + 1, empty: true, colors: [], material: '', active: false, source: 'empty' as const };
+    const sl = four.find(slot => slot.index === i);
+    if (!sl || !showsMaterial(sl)) return { n: i + 1, empty: true, colors: [], material: '', active: false, source: 'empty' as const };
     const id = bound[sl.global_index] ?? sl.spool_id;
     const sp = id == null ? undefined : spools.find(x => x.id === id);
     const multi = (sp?.colours ?? []).map(hexColour).filter(Boolean);

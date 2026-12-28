@@ -210,6 +210,17 @@ class Activity(unittest.TestCase):
         c = box(2, four(), feed_status=fs(5, 9, 1))
         self.assertEqual(ace.slot_activity_map([a, b, c, box(3, [])], -1, "ace_direct"), {})
 
+    def test_ace_feed_keeps_transient_material_visible_without_making_it_usable(self):
+        # #235: the transient status code is unknown. Use the explicit feed event, never infer activity from a code.
+        for transient in (1, 4, 7):
+            a = box(1, [slot(3, status=transient), slot(0)], feed_status=fs(3, 3, 1))
+            self.assertEqual(ace.slot_activity_map([a], -1, "ace_direct"), {7: "loading"})
+            slots, _ = ace.aggregate_slots([a], "ace_direct")
+            self.assertFalse(ace.slot_usable_for_print(slots[0], "ace_direct"))
+            self.assertEqual(ace.slot_activity_map([a], -1, "ace_direct", pending_load_slot=4), {})
+            for end in (-1, 10, 11):
+                self.assertEqual(ace.slot_activity_map([dict(a, feed_status=fs(end, 3, 1))], -1, "ace_direct"), {})
+
     def test_loaded_marker_added_once(self):
         a = box(0, four(), feed_status=fs(5, 1, 2))
         self.assertEqual(ace.slot_activity_map([a], 1, "ace_direct"), {1: "unloading"})

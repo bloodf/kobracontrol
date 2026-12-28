@@ -54,6 +54,16 @@ test('the print head slots are the four spools; a missing fourth (head with ACE)
   assert.deepEqual(list[2], { n: 3, empty: true, colors: [], material: '', active: false, source: 'empty' });
 });
 
+test('an ACE feed keeps the correct position and material without treating an idle slot as occupied', () => {
+  const [first, second, third] = figureSpools([
+    slot(1, 0, 1, { status: 4, activity: 'loading' }), slot(2, 0, 2, { status: 4, activity: '' }),
+  ], [], {}, -1);
+  assert.deepEqual([first.empty, second.empty, third.empty], [true, false, true]);
+  assert.equal(second.material, 'PLA');
+  assert.deepEqual(second.colors, ['#e5484d']);
+  assert.equal(second.active, false);
+});
+
 test('an ACE slot loaded through the head is not one of the four', () => {
   assert.ok(figureSpools([slot(0, -1, 0), slot(3, 0, 0)], [], {}, 3).every(x => !x.active));
 });
