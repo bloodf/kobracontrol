@@ -1,11 +1,11 @@
 # Orca Cloud description
 
-The listing text for <https://cloud.orcaslicer.com/p/59c786285255>, in English only: paste the block into the listing's description. It stays well under 4000 characters and links to the README for everything else. The four pictures are read from `main` on `raw.githubusercontent.com`, so they show once the commit that adds them is merged. Which image goes in which listing slot is in [release.md](release.md). Keep the plugin list in step with the README's "More plugins by bloodf".
+The listing text for <https://cloud.orcaslicer.com/p/59c786285255>, in English only: paste the block into the listing's description. It stays under 4000 characters and links to the README for everything else. The four pictures are read from `main` on `raw.githubusercontent.com`, so they show once the commit that adds them is merged. Which image goes in which listing slot is in [release.md](release.md). Keep the plugin list in step with the README's "More plugins by bloodf".
 
 ```markdown
 Print from OrcaSlicer, monitor an Anycubic printer and match filaments to ACE slots.
 
-[Read the full guide](https://github.com/bloodf/kobracontrol/blob/main/README.md)
+[Guide](https://github.com/bloodf/kobracontrol)
 
 ## Check your model
 
@@ -14,31 +14,31 @@ Print from OrcaSlicer, monitor an Anycubic printer and match filaments to ACE sl
 - Kobra 2 Pro, Plus and Max use experimental Anycubic Cloud on stock firmware.
 - Unknown model codes connect read-only.
 
-## Connect through Anycubic Cloud
+## Anycubic Cloud
 
-Leave LAN mode off. Anycubic Slicer Next can stay closed. In **Settings > Anycubic Cloud**, choose **Sign in at Anycubic**. Finish in your browser, paste the final address privately into Kobra Control and choose your printer.
+With LAN mode off, open **Settings > Anycubic Cloud > Sign in at Anycubic**. Sign in via browser, paste the final address privately into Kobra Control and select your printer.
 
-## Set up a LAN printer
+## LAN
 
 1. In OrcaSlicer 2.5.0 or newer, subscribe and activate Kobra Control under Plugins. Turn on LAN mode on the printer.
 2. Open the Kobra Control tab and select your printer. Use **Check again** in **Settings > General** for connection or permission problems.
 3. Leave **Use printer agents** off under Preferences > Developer. Select the Kobra preset, save the printer and process presets, then slice.
 
-![Send prints over your local network](https://raw.githubusercontent.com/bloodf/kobracontrol/main/assets/orca-cloud/kobracontrol-feature-01-lan-en.png)
+![LAN printing](https://raw.githubusercontent.com/bloodf/kobracontrol/main/assets/orca-cloud/kobracontrol-feature-01-lan-en.png)
 
 **Print and Send.** Check the destination and slots before sending from OrcaSlicer. Paste each printer's key from **Settings > Upload bridge** into its OrcaSlicer preset to always print there.
 
-![Keep an eye on your print](https://raw.githubusercontent.com/bloodf/kobracontrol/main/assets/orca-cloud/kobracontrol-feature-02-status-en.png)
+![Dashboard](https://raw.githubusercontent.com/bloodf/kobracontrol/main/assets/orca-cloud/kobracontrol-feature-02-status-en.png)
 
 **Dashboard.** Rearrange status, camera and controls. Actions depend on firmware and connection. On LAN, **Skip objects** skips single items during a print.
 
-The camera runs at up to 30 fps. Plain HTTP MJPEG, such as Rinkhals `mjpg-streamer`, needs no ffmpeg. RTSP and H.264 cameras play in the built-in player. Other streams need ffmpeg (some Linux builds lack FLV). Set your own stream under **Settings > Printing**.
+Camera up to 30 fps. HTTP MJPEG, RTSP and H.264 play directly. Other streams need ffmpeg (some Linux builds lack FLV). Set a stream in **Settings > Printing**.
 
-![Manage the filament in each slot](https://raw.githubusercontent.com/bloodf/kobracontrol/main/assets/orca-cloud/kobracontrol-feature-03-ace-en.png)
+![ACE slots](https://raw.githubusercontent.com/bloodf/kobracontrol/main/assets/orca-cloud/kobracontrol-feature-03-ace-en.png)
 
 **ACE.** Check presets, feed or retract filament and link spools to Spoolman. Spoolman with HTTP Basic Auth works. Cloud and Rinkhals leave heating and ACE drying off. Rinkhals needs LAN mode to start a print.
 
-![Choose files before you print](https://raw.githubusercontent.com/bloodf/kobracontrol/main/assets/orca-cloud/kobracontrol-feature-04-files-en.png)
+![Files](https://raw.githubusercontent.com/bloodf/kobracontrol/main/assets/orca-cloud/kobracontrol-feature-04-files-en.png)
 
 **Files.** Review file and material warnings before starting. Rinkhals picks its own slots. On cloud, check the selected storage.
 
@@ -53,6 +53,8 @@ No telemetry. Independent project, not made or supported by Anycubic. English, P
 ## More plugins by bloodf
 
 [Organizer](https://cloud.orcaslicer.com/p/5bf381fd42d4) · [Embedder](https://cloud.orcaslicer.com/p/58222d4f9e52) · [Print Calculator](https://cloud.orcaslicer.com/p/521c07cf6de2) · [Spooler](https://cloud.orcaslicer.com/p/50c35dcbd6f3) · [U1 Control](https://cloud.orcaslicer.com/p/55b8c347d443)
+
+Source only · [Flashforge Control](https://github.com/bloodf/flashforgecontrol) · [Creality Control](https://github.com/bloodf/crealitycontrol)
 
 [Source code](https://github.com/bloodf/kobracontrol) · GPL-3.0-only
 ```
