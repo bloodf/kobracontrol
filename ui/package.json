@@ -15,7 +15,7 @@
     "@orca-plugins/ui-foundation": "github:bloodf/orca-ui-foundation#v6.1.1",
     "agora-rtc-sdk-ng": "4.25.0",
     "clsx": "2.1.1",
-    "reka-ui": "2.13.0",
+    "reka-ui": "2.13.1",
     "tailwind-merge": "3.7.3",
     "vue": "3.5.48"
   },
@@ -27,6 +27,6 @@
     "typescript": "7.1.2",
     "vite": "8.4.6",
     "vite-plugin-singlefile": "2.3.4",
-    "vue-tsc": "3.4.4"
+    "vue-tsc": "3.4.5"
   }
 }
