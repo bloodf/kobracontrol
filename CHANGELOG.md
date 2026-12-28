@@ -4,6 +4,10 @@ All notable changes are listed here, in the [Keep a Changelog](https://keepachan
 
 ## [Unreleased]
 
+### Added
+
+- Kobra X print setup shows purge in metres and grams by filament and the adjusted print cost when prices are available. When Kobra Control tracks usage in Spoolman, you can include purge from a complete set of change commands for the current print. This is off by default. A flush matrix estimate for custom profiles only changes the displayed material and cost. GitHub #239.
+
 ### Fixed
 
 - The dashboard and Stock tab keep a spool visible while the ACE reports that it is feeding or retracting that slot. Actions that need a ready slot still require status 5. A gap in the reported slot list no longer shifts other spools to the left on the printer picture. GitHub #235.

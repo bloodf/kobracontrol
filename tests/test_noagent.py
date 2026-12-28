@@ -121,6 +121,56 @@ class PrintSetup(test_plugin.Base):
         self.assertEqual((filename, used, filaments), ("cube.gcode", {0: 3}, [{"index": 0, "weight": 3.0}]))
         self.assertIsNone(plugin._service.bridge_pending_for(self.fake.host))
 
+    def purge_job(self, report=True, url="http://127.0.0.1:7912", tool=0):
+        self.path = gcode_file(self.tmp, GCODE + (
+            "; printer_model = Anycubic Kobra X\n; total filament change = 1\n; filament_density = 1.24,1.24\n"
+            "; filament_diameter = 1.75,1.75\n; FLUSH_START\n;;; G1 E100 F300\nT%d ; inline\n; FLUSH_END\n" % tool))
+        svc = plugin._service
+        opts = dict(svc.job_options(self.fake.host), spoolman_url=url, spoolman_report_usage=report)
+        return mock.patch.object(svc, "job_options", return_value=opts)
+
+    def test_purge_is_added_only_to_the_chosen_spool_from_the_actual_slice(self):
+        with self.purge_job():
+            result, windows = self.setup(lambda d: {"trays": {"0": d["slots"][3]["tray"]}, "book_purge": True,
+                                                    "weights": {"0": 999}, "purge": [{"tool": 0, "grams": 999}]})
+            self.assertEqual(result.status, "success", result.message)
+            estimate = windows[0]["job"]["kobra_x"]
+            self.assertTrue(estimate["bookable"])
+            self.assertEqual(self.upload(), {"name": "cube.gcode"})
+            self.assertEqual(len(self.booked), 1)
+            (_, mapping, filaments), _ = self.booked[0]
+            self.assertEqual(mapping, {0: 3})
+            self.assertEqual(filaments, [{"index": 0, "weight": 3 + estimate["purge"][0]["grams"]}])
+            self.assertIsNone(plugin.take_setup(printsetup.read_setup(self.path)))
+
+    def test_purge_needs_explicit_consent_and_a_mapped_destination_kobra_control_books(self):
+        for opts, answer, offered in (({}, {}, True), ({}, {"book_purge": 1}, True),
+                                      ({"report": False}, {"book_purge": True}, False),
+                                      ({"url": ""}, {"book_purge": True}, False),
+                                      ({"tool": 1}, {"book_purge": True}, False)):
+            with self.subTest(opts=opts, answer=answer), self.purge_job(**opts):
+                result, windows = self.setup(answer)
+                self.assertEqual(result.status, "success", result.message)
+                self.assertEqual(windows[0]["job"]["kobra_x"]["bookable"], offered)
+                self.assertEqual(plugin.take_setup(printsetup.read_setup(self.path))["weights"], {0: 3.0})
+
+    def test_switching_to_another_model_drops_the_purge_choice(self):
+        svc = plugin._service
+        data, names = svc.print_snapshot(self.fake.host)
+        other = dict(data, mode_id="20024", model="Anycubic Kobra S1")
+
+        def switch(page, host, cancel_fn, snapshot, build):
+            self.assertTrue(page["job"]["kobra_x"]["bookable"])
+            with mock.patch.object(svc, "print_snapshot", return_value=(other, names)):
+                next_page, latest = build("127.0.0.2")
+            self.assertFalse(next_page["job"]["kobra_x"]["bookable"])
+            return {"book_purge": True}, latest
+
+        with self.purge_job(), mock.patch.object(plugin, "_show_print_dialog", switch):
+            result, _ = self.setup({})
+            self.assertEqual(result.status, "success", result.message)
+            self.assertEqual(plugin.take_setup(printsetup.read_setup(self.path))["weights"], {0: 3.0})
+
     def test_send_uploads_only(self):
         self.assertEqual(self.setup({}).__getitem__(0).status, "success")
         self.assertEqual(self.upload(start=False), {"name": "cube.gcode"})

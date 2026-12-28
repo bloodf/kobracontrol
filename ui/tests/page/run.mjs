@@ -5323,6 +5323,38 @@ test('print setup: Kobra X purge OrcaSlicer counts already is not added; no chan
   eq(text(byTest('kx-purge')), 'The purge at the filament changes is already in OrcaSlicer’s estimate', 'purge note');
   assert(text(byTest('kx-time')).includes('which OrcaSlicer does not count'), 'time note: ' + text(byTest('kx-time')));
 `, { boot: {...PD, data: {...PRINT_DATA, job: {...PRINT_DATA.job, kobra_x: {...KX, fixed_s: 0, purge_counted: true, purge_g: 0, grams: 42.5}}}} });
+const KX_DETAIL = {...KX, source: 'commands', metres: 31.48, cost: 2.12, bookable: true,
+  purge: [{ tool: 0, grams: 31.5, metres: 10.55 }, { tool: 2, grams: 20.1, metres: 6.75 }]};
+const PD_KX = {...PD, data: {...PRINT_DATA, job: {...PRINT_DATA.job, kobra_x: KX_DETAIL}}};
+test('print setup: Kobra X per-filament waste, cost and one-print opt-in', PD_HELP + `
+  await until(() => sent().some(m => m.ready), 'ready posted');
+  assert(text(q('.pd-facts')).includes('89 g / 31.48 m'), 'metres include purge');
+  await click(q('.pd-kx-details summary'));
+  const detail = text(q('.pd-kx-details'));
+  assert(detail.includes('Filament 1') && detail.includes('Filament 3') && detail.includes('6.750 m') && detail.includes('2.12'), detail);
+  assert(document.documentElement.scrollWidth <= innerWidth, 'no horizontal scroll with details');
+  assert(!q('#pd-book-purge').checked, 'off by default');
+  await click(q('#pd-book-purge'));
+  await click(byTest('print'));
+  eq(submits()[0].book_purge, true, 'consent for this print');
+  assert(!('weights' in submits()[0]), 'weights never sent by page');
+`, { boot: PD_KX, size: [380, 800] });
+test('print setup: a printer change clears purge consent', PD_HELP + `
+  await until(() => sent().some(m => m.ready), 'ready posted');
+  await click(q('#pd-book-purge'));
+  assert(q('#pd-book-purge').checked, 'chosen');
+  const B = JSON.parse(q('#kobra-boot').textContent).data;
+  await post({page: {...B, printer: {...B.printer, id: 'b'}}});
+  await until(() => !q('#pd-book-purge').checked, 'choice cleared');
+  await click(byTest('print'));
+  assert(!('book_purge' in submits()[0]), 'no consent on another printer');
+`, { boot: PD_KX });
+test('print setup: a matrix estimate keeps slice time, with no booking option', PD_HELP + `
+  await until(() => sent().some(m => m.ready), 'ready posted');
+  assert(!byTest('kx-time') && !q('#pd-book-purge'), 'no timed changes or booking');
+  assert(text(byTest('kx-purge')).includes('matrix'), 'label the approximation');
+  assert(text(q('.pd-facts')).includes('2 h 3 min'), 'slice time');
+`, { boot: {...PD, data: {...PRINT_DATA, job: {...PRINT_DATA.job, kobra_x: {...KX_DETAIL, source: 'matrix', bookable: false}}}} });
 test('print setup: no Kobra X change estimate, no notes', PD_HELP + `
   await until(() => sent().some(m => m.ready), 'ready posted');
   assert(!byTest('kx-time') && !byTest('kx-purge'), 'nothing added');

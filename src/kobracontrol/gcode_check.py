@@ -154,11 +154,12 @@ def match_shapes(names, shapes):
 # for each change instead, and counts none of the purge unless "; EXTERNAL_PURGE <mm>" is in the template.
 FLUSH_START = b"; FLUSH_START"
 FLUSH_END = b"; FLUSH_END"
+_MARKER_EOL = re.compile(rb"[ \t]*\r?(?:\n|$)")
 CONFIG_START = b"; CONFIG_BLOCK_START"
 FLUSH_MAX = 256 * 1024     # bytes: a longer "block" is no change template and is left out
 POSITION_BACK = 64 * 1024  # bytes before a block where the nozzle's last X, Y and Z are looked for
 _AXIS = {a: re.compile(rb"^G[0-3](?=[ \t])[^;\n]*?[ \t]" + a.encode() + rb"(-?\d*\.?\d+)", re.M) for a in "XYZ"}
-_TOOL = re.compile(r"^T(\d{1,2})[ \t]*$")
+_TOOL = re.compile(r"^T(\d{1,2})[ \t]*(?:;.*)?$")
 DIAMETER, DENSITY = 1.75, 1.24   # mm, g/cm³: a filament whose own values the G-code does not give
 
 
@@ -205,13 +206,18 @@ def flush_block(lines, position, limits):
     Every move starts and ends at rest; E is relative unless the block says M82."""
     pos = list(position)
     seconds, net_e, feed, speed, accel, relative, e_at = 0.0, 0.0, 0.0, math.inf, math.inf, True, 0.0
-    tool, external, timed = None, False, False
+    tool, external, timed, selections = None, False, False, 0
     for raw in lines:
         line = raw.strip()
+        external = external or line.lstrip("; \t").upper().startswith("EXTERNAL_PURGE")
         if not line.startswith(";;;"):
             found = _TOOL.match(line)
-            tool = int(found.group(1)) if found else tool
-            external = external or line.lstrip("; \t").upper().startswith("EXTERNAL_PURGE")
+            if found:
+                selections += 1
+                tool = int(found.group(1)) if selections == 1 else None
+            elif re.match(r"^G0?[0-3](?!\d)[^;]*E", line, re.I):
+                # A custom profile also extrudes directly. OrcaSlicer counts this motion already.
+                external = True
             continue
         command = line[3:].split(";", 1)[0].strip()   # Anycubic Slicer Next rewrites some as ";;; G1 E1;;; G1 E1 F300"
         name = command.split(" ", 1)[0].upper()
@@ -256,13 +262,18 @@ def _skipped(at, ranges):
     return any(start <= at < end for start, end in ranges)
 
 
-def _blocks(mm):
-    """(start, lines) of each FLUSH_START .. FLUSH_END block outside the settings block(s): a template there is text."""
+def _config_ranges(mm):
     configs, at = [], mm.find(CONFIG_START)
     while at >= 0:
         end = mm.find(CONFIG_END, at)
         configs.append((at, end if end >= 0 else len(mm)))
         at = mm.find(CONFIG_START, end) if end >= 0 else -1
+    return configs
+
+
+def _blocks(mm):
+    """(start, lines) of each FLUSH_START .. FLUSH_END block outside the settings block(s): a template there is text."""
+    configs = _config_ranges(mm)
     at = mm.find(FLUSH_START)
     while at >= 0:
         line_end = mm.find(b"\n", at)
@@ -270,7 +281,9 @@ def _blocks(mm):
         whole = (at == 0 or mm[at - 1:at] == b"\n") and not mm[at + len(FLUSH_START):line_end].strip()
         end = mm.find(b"\n" + FLUSH_END, at) if whole and not _skipped(at, configs) else -1
         if end >= 0 and end - at <= FLUSH_MAX:
-            yield at, mm[line_end:end].decode("utf-8", "replace").splitlines()
+            after = end + 1 + len(FLUSH_END)
+            if _MARKER_EOL.match(mm, after):
+                yield at, mm[line_end:end].decode("utf-8", "replace").splitlines()
         at = mm.find(FLUSH_START, max(end, line_end))
 
 
@@ -283,41 +296,140 @@ def _position(mm, at):
     return out
 
 
-def swap_estimate(path, values, orca_seconds, orca_grams):
-    """The Kobra X filament changes of a sliced G-code, timed and weighed from Anycubic's ";;;" change commands:
-    {"changes": blocks timed, "orca_changes": OrcaSlicer's "total filament change" or None, "swap_s": their seconds,
-    "fixed_s": what OrcaSlicer adds per change (load + unload + tool change time), "orca_s", "seconds": the print
-    time with the timed changes in place of the fixed ones, "purge_counted": OrcaSlicer counts the purge already
-    (EXTERNAL_PURGE in a block or purge_in_prime_tower), "purge_g": grams of purge it does not count (0 when it
-    does), "grams": the print's grams with them}. The purge of a change is its net extrusion (what leaves the
-    nozzle when it is as full afterwards as before), charged to the filament it changes to. None when the G-code
-    has no such block (other printers, single colour); never raises. Reads the whole file once (mmap)."""
+def _has_external(mm):
+    """An external purge outside the settings template already contributes to OrcaSlicer's totals."""
+    configs = _config_ranges(mm)
+    return any(not _skipped(m.start(), configs) for m in re.finditer(rb";[ \t]*EXTERNAL_PURGE\b", mm, re.I))
+
+
+def _matrix(mm, values, changes):
+    """Millimetres per destination for a custom Kobra X profile with no change template to time.
+    OrcaSlicer GCode::append_full_config already scales and rounds flush_volumes_matrix. A tool may be
+    selected more than once. Fail closed if we cannot reconstruct the whole sequence or a purge is reused."""
+    if not changes or b"generated by OrcaSlicer" not in mm[:4096]:
+        return None
+    if any(str(values.get(k, "")).strip().lower() in TRUE for k in
+           ("flush_into_infill", "flush_into_objects", "flush_into_support")):
+        return None
+    matrix = [_number(v) for v in values.get("flush_volumes_matrix", "").split(",")]
+    n = math.isqrt(len(matrix))
+    grab = _number(values.get("grab_length", "0"))
+    if not (2 <= n <= 32 and n * n == len(matrix) and grab is not None and 0 <= grab <= 1000):
+        return None
+    if any(v is None or not 0 <= v <= 10000 for v in matrix) or any(matrix[i * n + i] for i in range(n)):
+        return None
+    diameters = _list(values, "filament_diameter", None)
+    if len(diameters) != n or any(not d or not 0.5 <= d <= 4 for d in diameters):
+        return None
+    lengths, last, count = {}, None, 0
+    configs = _config_ranges(mm)
+    for match in re.finditer(rb"^T(\d{1,3})[ \t]*(?:;[^\r\n]*)?\r?$", mm, re.M):
+        if _skipped(match.start(), configs):
+            continue
+        tool = int(match[1])
+        if tool >= n:
+            return None
+        if last is not None and last != tool:
+            volume = max(0, matrix[last * n + tool] - 2.4 * grab)
+            lengths[tool] = lengths.get(tool, 0) + volume / (math.pi * diameters[tool] ** 2 / 4)
+            count += 1
+        last = tool
+    return lengths if count == changes and any(lengths.values()) else None
+
+
+def _cost(values, extra, virtual):
+    """Orca's total plus the uncounted purge, in the profile's currency. No price is different from zero."""
+    def numbers(key):
+        return [_number(s) for s in re.split("[,;]", values.get(key, ""))]
+
+    weights, prices, costs = numbers("filament used [g]"), numbers("filament_cost"), numbers("filament cost")
+    total = _first(values, "total filament cost") if not virtual else None
+    if any(w is None or w < 0 for w in weights) or any(i >= len(weights) for i in extra):
+        return None
+    base = purge = 0.0
+    for i, weight in enumerate(weights):
+        if i in virtual or not (weight or extra.get(i)):
+            continue
+        rate = prices[i] / 1000 if i < len(prices) and prices[i] is not None else None
+        cost = costs[i] if i < len(costs) else None
+        if cost is not None and cost < 0:
+            return None
+        if rate is None and weight and cost is not None:
+            rate = cost / weight
+        if rate is None or rate < 0:
+            return None
+        base += cost if cost is not None else weight * rate
+        purge += extra.get(i, 0) * rate
+    result = (total if total is not None else base) + purge
+    return round(result, 2) if math.isfinite(result) and result >= 0 else None
+
+
+def swap_estimate(path, values, orca_seconds, orca_grams, orca_metres=0, virtual=()):
+    """Replace fixed time only for timed commands. Keep the original slice intact. Purge belongs to the
+    destination filament. A matrix estimate affects display only and never changes print time or inventory."""
     limits = {"speed_e": _first(values, "machine_max_speed_e"),
               "accel_e+": _first(values, "machine_max_acceleration_extruding"),
               "accel_e-": _first(values, "machine_max_acceleration_retracting")}
+    changes = _first(values, "total filament change")
+    changes = int(changes) if changes is not None and 0 <= changes <= 1e7 and changes.is_integer() else None
+    model = values.get("printer_model", "").strip().lower()
+    kobra_x = model in ("anycubic kobra x", "kobra x")
+    if model and not kobra_x:
+        return None
+    counted = str(values.get("purge_in_prime_tower", "")).strip().lower() in TRUE
     try:
         with open(path, "rb") as f, mmap.mmap(f.fileno(), 0, access=mmap.ACCESS_READ) as mm:
-            if mm.find(FLUSH_START) < 0:
+            has_template = mm.find(FLUSH_START) >= 0
+            if not has_template and not kobra_x:
                 return None
-            found = [flush_block(lines, _position(mm, at), limits) for at, lines in _blocks(mm)]
-    except (OSError, ValueError):
-        return None
-    timed = [b for b in found if b["timed"]]
-    if not timed:
+            timed = [block for at, lines in _blocks(mm)
+                     if (block := flush_block(lines, _position(mm, at), limits))["timed"]]
+            counted = (counted or any(b["external"] for b in timed) or b"generated by AnycubicSlicerNext" in mm[:4096]
+                       or _has_external(mm))
+            if not timed:
+                if has_template or counted or virtual:
+                    return None
+                lengths = _matrix(mm, values, changes)
+                if not lengths:
+                    return None
+    except (OSError, OverflowError, ValueError):
         return None
     fixed = sum(max(0.0, _first(values, k) or 0.0) for k in
                 ("machine_load_filament_time", "machine_unload_filament_time", "machine_tool_change_time"))
     swap = sum(b["seconds"] for b in timed)
-    counted = any(b["external"] for b in timed) or str(values.get("purge_in_prime_tower", "")).strip().lower() in TRUE
-    diameters, densities = _list(values, "filament_diameter", DIAMETER), _list(values, "filament_density", DENSITY)
-    purge = 0.0
-    for b in timed if not counted else ():
-        if b["tool"] is not None and b["net_e"] > 0:
-            d = diameters[b["tool"]] if b["tool"] < len(diameters) else DIAMETER
-            rho = densities[b["tool"]] if b["tool"] < len(densities) else DENSITY
-            purge += b["net_e"] * math.pi * d * d / 4 * rho / 1000
-    changes = _first(values, "total filament change")
-    return {"changes": len(timed), "orca_changes": int(changes) if changes is not None and changes >= 0 else None,
+    if not math.isfinite(swap + fixed * max(1, len(timed))) or not math.isfinite(orca_grams + orca_metres):
+        return None
+    weights = [_number(w) for w in values.get("filament used [g]", "").split(",")]
+    bookable = bool(kobra_x and timed and len(timed) == changes and not counted and not virtual
+                    and all(w is not None and w >= 0 for w in weights))
+    if timed:
+        lengths = {}
+        for b in timed:
+            tool, length = b["tool"], b["net_e"]
+            if (counted or tool is None or tool in virtual or not 0 < length <= 10000
+                    or ("filament used [g]" in values and tool >= len(weights))):
+                bookable = False
+                continue
+            if tool >= len(weights) or not weights[tool]:
+                bookable = False
+            lengths[tool] = lengths.get(tool, 0) + length
+    diameters, densities = _list(values, "filament_diameter", None), _list(values, "filament_density", None)
+    extra, rows = {}, []
+    for tool, length in sorted(lengths.items()):
+        if not length:
+            continue
+        d = diameters[tool] if tool < len(diameters) else None
+        rho = densities[tool] if tool < len(densities) else None
+        if not d or not rho:
+            bookable = False
+        if (d and not 0.5 <= d <= 4) or (rho and not 0.1 <= rho <= 10):
+            return None
+        extra[tool] = length * math.pi * (d or DIAMETER) ** 2 / 4 * (rho or DENSITY) / 1000
+        rows.append({"tool": tool, "metres": round(length / 1000, 6), "grams": round(extra[tool], 5)})
+    purge = sum(extra.values())
+    return {"source": "commands" if timed else "matrix", "changes": len(timed) or changes, "orca_changes": changes,
             "swap_s": round(swap, 1), "fixed_s": round(fixed, 1), "orca_s": int(orca_seconds),
             "seconds": max(0, round(orca_seconds - fixed * len(timed) + swap)), "purge_counted": counted,
-            "purge_g": round(purge, 2), "grams": round(orca_grams + purge, 2)}
+            "purge_g": round(purge, 2), "grams": round(orca_grams + purge, 2), "purge": rows,
+            "metres": round(orca_metres + sum(lengths.values()) / 1000, 6) if orca_metres else None,
+            "cost": _cost(values, extra, virtual) if rows else None, "bookable": bookable and purge >= 0.01}

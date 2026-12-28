@@ -96,8 +96,8 @@ def _seconds(text):
 def gcode_summary(path):
     """plate_summary's answer from a plain G-code file (OrcaSlicer's print-host upload, before it is sent): the PNG
     preview, the time, the grams and metres, and each used filament's type and colour from the header, the
-    statistics and the settings block. Reads at most GCODE_HEAD + GCODE_TAIL bytes, and the whole file only when it
-    holds Kobra X filament change blocks: then "kobra_x" is gcode_check.swap_estimate's answer. Never raises."""
+    statistics and settings block. Kobra X change commands or a custom profile's tool sequence can add an
+    optional "kobra_x" estimate. The original slice statistics stay unchanged."""
     out = {"thumbnail": "", "seconds": 0, "grams": 0.0, "metres": 0.0, "filaments": {}, "virtual": []}
     try:
         with open(path, "rb") as f:
@@ -132,7 +132,7 @@ def gcode_summary(path):
         used = grams[i] if i < len(grams) else 0.0
         if (used > 0) if grams else (not named or i in named):
             out["filaments"][i] = {"type": typ, "colour": colours[i] if i < len(colours) else "", "grams": used}
-    estimate = gcode_check.swap_estimate(path, values, out["seconds"], out["grams"])
+    estimate = gcode_check.swap_estimate(path, values, out["seconds"], out["grams"], out["metres"], skip)
     if estimate:
         out["kobra_x"] = estimate
     return _physical(out)
@@ -172,7 +172,8 @@ def read_setup(path):
 
 def _num(text, kind=float):
     try:
-        return kind(float(text))
+        value = float(text)
+        return kind(value) if math.isfinite(value) else kind(0)
     except (TypeError, ValueError, OverflowError):
         return kind(0)
 

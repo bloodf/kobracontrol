@@ -22,7 +22,8 @@ import { issueText as issueTextOf, issueTone, slotName } from './slots';
 interface Option { key: string; on: boolean; lock: '' | 'setting' | 'unsupported' }
 /** Kobra X filament changes timed and weighed from the G-code's ";;;" change commands (gcode_check.swap_estimate). */
 interface KobraX { changes: number; swap_s: number; fixed_s: number; orca_s: number; seconds: number; purge_counted: boolean;
-  purge_g: number; grams: number }
+  purge_g: number; grams: number; source?: 'commands' | 'matrix'; metres?: number | null; cost?: number | null;
+  bookable?: boolean; purge?: { tool: number; grams: number; metres: number }[] }
 interface Data {
   printer: { name: string; host: string; state: string; can_print: boolean; model?: string; rinkhals?: boolean;
     /** Kobra print setup before OrcaSlicer's upload, printer busy: the file may be stored without printing. */ upload_only?: boolean;
@@ -41,6 +42,7 @@ const trays = reactive<Record<string, number>>({ ...D.trays });
 const options = reactive<Record<string, boolean>>(Object.fromEntries(D.options.map(o => [o.key, o.on])));
 const autoFeed = ref(D.auto_feed);
 const remember = ref(D.remember);
+const bookPurge = ref(false);
 const sent = ref(false);
 const refreshing = ref(false);
 const settingsSent = ref(false);
@@ -57,6 +59,7 @@ function pickPrinter(id: string) {
 }
 function usePage(p: Data) {
   Object.assign(D, p);
+  bookPurge.value = false;
   slots.value = p.slots;
   state.value = p.printer.state;
   canPrintNow.value = p.printer.can_print !== false;
@@ -106,18 +109,21 @@ const lockText = (o: Option) => (o.lock ? t(o.lock === 'setting' ? 'pd.lock.sett
 // grams with the purge OrcaSlicer does not count (none added when it does).
 const kx = computed(() => D.job.kobra_x);
 const grams = computed(() => (kx.value && !kx.value.purge_counted ? kx.value.grams : D.job.grams));
+const metres = computed(() => kx.value?.metres ?? D.job.metres);
+const seconds = computed(() => kx.value && kx.value.source !== 'matrix' ? kx.value.seconds : D.job.seconds);
 const kxTime = computed(() => {
   const k = kx.value;
-  if (!k) return '';
+  if (!k || k.source === 'matrix') return '';
   const p = { n: k.changes, each: fmt.number(k.swap_s / Math.max(1, k.changes), 1), orca: fmt.duration(k.orca_s), fixed: fmt.number(k.fixed_s, 0) };
   return t(k.fixed_s > 0 ? 'pd.kx.replaced' : 'pd.kx.added', p);
 });
 const kxPurge = computed(() => {
   const k = kx.value;
   if (!k) return '';
-  return k.purge_counted ? t('pd.kx.purgeCounted') : k.purge_g > 0 ? t('pd.kx.purge', { g: `${fmt.number(k.purge_g, 1)} g` }) : '';
+  if (k.purge_counted) return t('pd.kx.purgeCounted');
+  return k.purge_g > 0 ? t(k.source === 'matrix' ? 'pd.kx.matrix' : 'pd.kx.purge', { g: `${fmt.number(k.purge_g, k.purge_g < 1 ? 2 : 1)} g` }) : '';
 });
-const usage = computed(() => [grams.value ? fmt.grams(grams.value) : '', D.job.metres ? `${fmt.number(D.job.metres, 2)} m` : '']
+const usage = computed(() => [grams.value ? fmt.grams(grams.value) : '', metres.value ? `${fmt.number(metres.value, 2)} m` : '']
   .filter(Boolean).join(' / '));
 
 function pick(f: number, tray: number) { trays[String(f)] = tray; }
@@ -127,6 +133,7 @@ function print() {
   if (!canPrint.value) return;
   sent.value = true;
   bridge.submit({ name: name.value, trays: { ...trays }, options: { ...options }, remember: remember.value, printer: printerId.value,
+    ...(kx.value?.bookable && bookPurge.value ? { book_purge: true } : {}),
     acknowledged: choice.value.warnings.map(w => w.id), ...(autoFeed.value === null ? {} : { auto_feed: autoFeed.value }) });
 }
 function upload() {
@@ -176,16 +183,26 @@ onBeforeUnmount(() => document.removeEventListener('keydown', onKey, true));
       <div class="pd-about">
         <span class="pd-for">{{ t('pd.for', { model: D.printer.model || 'Anycubic' }) }}<template v-if="D.job.plate"> · {{ t('pd.plate', { n: D.job.plate }) }}</template></span>
         <dl class="pd-facts">
-          <div v-if="kx || D.job.seconds"><dt><OuiIcon :icon="clock" :size="15" /><span>{{ t('pd.time') }}</span></dt><dd class="oui-num">{{ fmt.duration(kx ? kx.seconds : D.job.seconds) }}</dd>
+          <div v-if="seconds || kxTime"><dt><OuiIcon :icon="clock" :size="15" /><span>{{ t('pd.time') }}</span></dt><dd class="oui-num">{{ fmt.duration(seconds) }}</dd>
             <dd v-if="kxTime" class="pd-kx" data-test="kx-time">{{ kxTime }}</dd></div>
           <div v-if="usage"><dt><OuiIcon :icon="spool" :size="15" /><span>{{ t('pd.use') }}</span></dt><dd class="oui-num">{{ usage }}</dd>
-            <dd v-if="kxPurge" class="pd-kx" data-test="kx-purge">{{ kxPurge }}</dd></div>
+            <dd v-if="kxPurge" class="pd-kx" data-test="kx-purge">{{ kxPurge }}</dd>
+            <dd v-if="kx?.purge?.length" class="pd-kx">
+              <details class="pd-kx-details">
+                <summary>{{ t('pd.kx.details') }}</summary>
+                <div v-for="row in kx.purge" :key="row.tool" class="oui-num">{{ t('files.mat.name', { n: row.tool + 1 }) }} · {{ fmt.number(row.grams, 2) }} g / {{ fmt.number(row.metres, 3) }} m</div>
+                <div v-if="kx.cost != null">{{ t('pd.kx.cost', { cost: fmt.number(kx.cost, 2) }) }}</div>
+              </details>
+            </dd></div>
         </dl>
       </div>
     </section>
 
     <section aria-labelledby="pd-fils" class="pd-section">
       <h2 id="pd-fils" class="oui-sr">{{ t('pd.filaments') }}</h2>
+      <label v-if="kx?.bookable && !uploadOnly" class="pd-check" for="pd-book-purge">
+        <Checkbox v-model="bookPurge" input-id="pd-book-purge" :disabled="locked" binary />{{ t('pd.kx.book') }}
+      </label>
       <p v-if="D.printer.rinkhals" class="pd-note">{{ t('files.pick.rinkhals') }}</p>
       <div class="pd-chips">
         <SlotPicker v-for="f in D.filaments" :key="f.index" :filament="f" :slots="slots" :tray="trays[String(f.index)] ?? -1"
@@ -276,6 +293,8 @@ onBeforeUnmount(() => document.removeEventListener('keydown', onKey, true));
 .pd-facts dt { display: inline-flex; align-items: center; gap: 6px; font-size: var(--oui-text-sm); color: var(--oui-muted); }
 .pd-facts dd { margin: 0; font-size: var(--oui-text-lg); font-weight: 700; }
 .pd-facts dd.pd-kx { font-size: var(--oui-text-sm); font-weight: 400; color: var(--oui-muted); }
+.pd-kx-details { overflow-wrap: anywhere; }
+.pd-kx-details summary { cursor: pointer; color: var(--oui-text); font-weight: 600; }
 .pd-section { display: grid; gap: var(--oui-s2); }
 .pd-chips { display: flex; flex-wrap: wrap; gap: var(--oui-s2); }
 .pd-issues { display: grid; gap: 2px; margin: 0; padding: 0; list-style: none; }

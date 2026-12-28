@@ -727,7 +727,11 @@ def print_setup(ctx):
         choice = {"host": host, "trays": trays, "filaments": [], "task": task, "auto_feed": None, "name": name,
                   "remember": lambda: None}
     warn(svc.check_gcode(path))
-    key = keep_setup({**choice, "sliced_name": name, "weights": {i: f["grams"] for i, f in plate["filaments"].items()}})
+    weights = {i: f["grams"] for i, f in plate["filaments"].items()}
+    if choice.pop("book_purge", False):   # only this print, only the extra grams measured in the sliced file
+        for row in plate["kobra_x"]["purge"]:
+            weights[row["tool"]] += row["grams"]
+    key = keep_setup({**choice, "sliced_name": name, "weights": weights})
     with open(path, "a", encoding="utf-8", newline="\n") as f:
         f.write("\n" + printsetup.setup_line({"id": key}))
     if choice.get("upload_only"):
@@ -2650,9 +2654,19 @@ def ask_print(name, plate_index, plate, host, trays, filaments, task, cancel_fn,
     job = {"name": name, "plate": plate_index,
            "seconds": plate["seconds"], "grams": plate["grams"], "metres": round(plate["metres"], 2),
            "thumbnail": plate["thumbnail"]}
-    if plate.get("kobra_x"):   # Kobra X changes timed from the G-code (gcode_check.swap_estimate)
-        job["kobra_x"] = plate["kobra_x"]
+    kx = plate.get("kobra_x")
     ctx = {}
+
+    def can_book(at, data):
+        """Kobra Control owns usage here, and every destination has a physical filament to map."""
+        if not kx or not kx.get("bookable") or not data["can"]["print"] or data.get("transport") == "rinkhals":
+            return False
+        model = (profiles.get(data.get("mode_id")) or {}).get("name") or data.get("model")
+        if profiles.key(model) != "kobra x" or not all(
+                plate["filaments"].get(r["tool"], {}).get("grams", 0) > 0 for r in kx["purge"]):
+            return False
+        opts = svc.job_options(at)
+        return opts["spoolman_report_usage"] is True and bool(clean(opts["spoolman_url"]))
 
     def build(at, pid=None):
         """The dialog's page for the printer at `at` (again when the user picks another printer in it: the one in use
@@ -2675,7 +2689,9 @@ def ask_print(name, plate_index, plate, host, trays, filaments, task, cancel_fn,
                    "id": shown_id, "rinkhals": data.get("transport") == "rinkhals",
                    "choices": [{"id": p["id"], "name": p["name"], "address": p["host"] or ("Anycubic Cloud" if p["cloud"] else "")}
                                for p in cfg["printers"]] if entry else []}
-        return printsetup.page_data(printer, job, fils, data, names, start, options, auto_feed,
+        ctx["bookable"] = can_book(at, data)
+        shown_job = {**job, "kobra_x": {**kx, "bookable": ctx["bookable"]}} if kx else job
+        return printsetup.page_data(printer, shown_job, fils, data, names, start, options, auto_feed,
                                     cfg["remember_print_options"]), data
 
     page, data = build(host, printer_id)
@@ -2695,6 +2711,7 @@ def ask_print(name, plate_index, plate, host, trays, filaments, task, cancel_fn,
         host, choice["remember"], {o["key"]: choice["task"][o["key"]] for o in options if not o["lock"]}]
     return {"host": host, "trays": ids, "filaments": described, "task": choice["task"], "auto_feed": feed,
             "name": printsetup.task_name(choice["name"], job["name"]),
+            "book_purge": ctx["bookable"] and answer.get("book_purge") is True and can_book(host, data),
             "remember": (lambda: remember_choice(*args)) if args is not None else (lambda: None),
             # the same, as data: a choice another OrcaSlicer window takes (keep_setup)
             "remember_args": args}
