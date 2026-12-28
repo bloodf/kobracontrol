@@ -159,7 +159,7 @@ def apply(planned, orca, log=print):
 
 # --- Text ----------------------------------------------------------------------------------------
 
-LANGUAGES = {"en": "en", "pt": "pt-BR", "es": "es", "de": "de", "zh": "zh-CN", "pl": "pl", "cs": "cs", "ru": "ru"}
+LANGUAGES = {"en": "en", "pt": "pt-BR", "es": "es", "de": "de", "zh": "zh-CN", "pl": "pl", "cs": "cs", "ru": "ru", "it": "it"}
 
 TEXT = {
     "en": {
@@ -227,6 +227,14 @@ TEXT = {
                       "many": "Добавьте {value} слотов для филамента кнопкой + над списком филаментов и синхронизируйте снова."},
         "colour_by_hand": "Осталось задать только цвета: нажмите на цвет каждого филамента и подберите такой же, так как этот OrcaSlicer не позволяет плагинам задавать цвета.",
         "slot_failed": "Не изменено: филамент {value}.",
+    },
+    "it": {
+        "done": "Filamenti del progetto impostati dalla stampante.",
+        "same": "I filamenti del progetto corrispondono già alla stampante.",
+        "add_slots": {"one": "Aggiungi {value} posizione per il filamento con + sopra l'elenco dei filamenti, poi sincronizza di nuovo.",
+                      "other": "Aggiungi {value} posizioni per i filamenti con + sopra l'elenco dei filamenti, poi sincronizza di nuovo."},
+        "colour_by_hand": "Restano solo i colori: fai clic sul colore di ogni filamento per abbinarlo, perché questo OrcaSlicer non permette ai plugin di impostare i colori.",
+        "slot_failed": "Non modificato: filamento {value}.",
     },
 }
 
