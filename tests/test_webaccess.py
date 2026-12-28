@@ -411,7 +411,7 @@ class Role(unittest.TestCase):
     def test_allowed(self):
         for ok in ({"type": "hello"}, {"type": "lease", "camera": True}, {"type": "cmd", "cmd": "set_temp"},
                    {"type": "fleet", "printer": "p2", "action": "pause"},
-                   {"type": "cmd", "cmd": "file_print"}, {"type": "fleet"}, {"type": "video_ack"}):
+                   {"type": "cmd", "cmd": "file_print"}, {"type": "cmd", "cmd": "cloud_camera"}, {"type": "fleet"}, {"type": "video_ack"}):
             self.assertTrue(webaccess.allowed(ok), ok)
         for no in ({"type": "save_settings"}, {"type": "ui_language"}, {"type": "dashboard"}, {"type": "preset_pick"},
                    {"type": "allow_now"}, {"type": "allow_hosts"}, {"type": "check_requirements"}, {"type": "sync_project"},

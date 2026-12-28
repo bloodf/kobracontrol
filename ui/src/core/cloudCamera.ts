@@ -3,15 +3,17 @@
 // not part of this page: it is run once, on the first start, under the page's script nonce (the Device tab's CSP).
 // Stopping only leaves the channel: the printer stops streaming once its last viewer is gone.
 import type { EncryptionMode, IAgoraRTC, IAgoraRTCClient } from 'agora-rtc-sdk-ng';
+import { KvsViewer, type KvsTicket } from './kinesis.ts';
 
 export interface AgoraTicket {
   kind: 'agora'; appid: string; channel: string; token: string | null; uid: number | string | null;
   printer_uid: number | string | null; encryption: { mode: string; key: string; salt: string };
 }
 /** The plugin's answer to cloud_camera: a ticket, or why there is none (nothing was sent to the printer). */
-export type Ticket = AgoraTicket | { kind: 'lan' | 'none' | 'kvs' };
+export type Ticket = AgoraTicket | KvsTicket | { kind: 'lan' | 'none' };
 export type CloudCamState = 'off' | 'loading' | 'live' | 'error';
-/** unsupported: no WebRTC in this web view; linux: Anycubic's cloud camera does not run on Linux; none: the printer
+/** unsupported: no WebRTC in this web view; linux: the same in OrcaSlicer on Linux, where a
+ *  browser can play it over web access; none: the printer
  *  has no camera; kvs: a camera type not supported yet; expired: the viewing token ran out (start again); nokey: the
  *  ticket names an encryption mode without its key or salt. */
 export type CloudCamError = 'unsupported' | 'linux' | 'none' | 'kvs' | 'sdk' | 'ticket' | 'join' | 'nokey' | 'timeout' | 'left' | 'network' | 'expired';
@@ -64,6 +66,7 @@ export interface CloudCameraApi {
 
 export class CloudCamera {
   private client: IAgoraRTCClient | null = null;
+  private kvs: KvsViewer | null = null;
   private timer = 0;
   private run = 0;   // the current start; a stop or a newer start makes an older one's callbacks do nothing
   private published = false;   // the printer published its picture in this run
@@ -82,8 +85,7 @@ export class CloudCamera {
   async start(): Promise<void> {
     const run = ++this.run;
     const can = webrtcSupport();
-    if (onLinux()) return this.onState('error', 'linux');
-    if (!can.rtc || !can.secure || !can.subtle) return this.onState('error', 'unsupported');
+    if (!can.rtc || !can.secure || !can.subtle) return this.onState('error', onLinux() ? 'linux' : 'unsupported');
     this.onState('loading');   // at once: a second press finds it starting
     this.published = false;
     await this.leave();
@@ -97,7 +99,8 @@ export class CloudCamera {
       t = await asked;
     } catch (e) { return this.fail(run, 'ticket', e instanceof Error ? e.message : String(e)); }
     if (run !== this.run) return;
-    if (t.kind !== 'agora') return this.fail(run, t.kind === 'kvs' ? 'kvs' : 'none');
+    if (t.kind === 'kvs') return this.watchKvs(run, t);
+    if (t.kind !== 'agora') return this.fail(run, 'none');
     const { mode, key, salt } = t.encryption;
     // a channel that says it is encrypted but lacks its key or salt would join and never show a picture
     if (mode && (!key || !salt)) return this.fail(run, 'nokey');
@@ -113,13 +116,7 @@ export class CloudCamera {
       try {
         await client.subscribe(user, 'video');
         const track = user.videoTrack?.getMediaStreamTrack();
-        const v = this.video();
-        if (!track || !v || run !== this.run) return;
-        v.srcObject = new MediaStream([track]);
-        v.muted = true;
-        await v.play();
-        window.clearTimeout(this.timer);
-        if (run === this.run) this.onState('live');
+        if (track) await this.show(run, track);
       } catch { this.fail(run, 'join'); }
     });
     // Only the printer leaving ends the picture; other viewers of the account come and go.
@@ -136,6 +133,28 @@ export class CloudCamera {
     if (this.client !== client) { client.removeAllListeners(); await client.leave().catch(() => undefined); }
   }
 
+  private async show(run: number, track: MediaStreamTrack): Promise<void> {
+    const v = this.video();
+    if (!v || run !== this.run) return;
+    v.srcObject = new MediaStream([track]);
+    v.muted = true;
+    await v.play();
+    window.clearTimeout(this.timer);
+    if (run === this.run) this.onState('live');
+  }
+
+  /** The older cameras: Amazon Kinesis Video, no SDK (kinesis.ts). */
+  private watchKvs(run: number, t: KvsTicket): void {
+    if (!t.region || !t.channel) return this.fail(run, 'kvs');
+    if (this.failedN > this.startN) return this.fail(run, 'network');
+    this.timer = window.setTimeout(() => this.fail(run, 'timeout'), NO_VIDEO_MS);
+    this.kvs = new KvsViewer(t, {
+      track: track => { this.published = true; this.show(run, track).catch(() => this.fail(run, 'join')); },
+      failed: why => this.fail(run, why),
+    });
+    void this.kvs.start();
+  }
+
   /** Leave the channel and show nothing. Never a stopCapture: it would cut every other viewer. */
   async stop(): Promise<void> {
     const run = ++this.run;
@@ -150,10 +169,11 @@ export class CloudCamera {
     // the start failing on the printer: only a report that came after this run asked (not one left from before)
     if (r.action === 'startCapture' && ['pushFailed', 'initFailed', 'connectError'].includes(r.state)) {
       this.failedN = r.n;
-      if (this.client && (this.published || r.n > this.startN)) this.fail(this.run, 'network');
+      if ((this.client || this.kvs) && (this.published || r.n > this.startN)) this.fail(this.run, 'network');
       return;
     }
-    if (!this.client) return;
+    if (r.action === 'startCapture' && r.state === 'pushStarted') this.kvs?.started();
+    if (!this.client && !this.kvs) return;
     if (!this.published) return;   // a report left from the session before this start
     // code 200: another viewer stopped it; no code at all is unknown, not the printer stopping
     if ((r.action === 'stopCapture' || r.state === 'pushStopped') && r.code != null && r.code !== 200) this.fail(this.run, 'left');
@@ -170,6 +190,8 @@ export class CloudCamera {
     window.clearTimeout(this.timer);
     const c = this.client;
     this.client = null;
+    this.kvs?.close();
+    this.kvs = null;
     const v = this.video();
     if (v) v.srcObject = null;
     if (c) { c.removeAllListeners(); try { await c.leave(); } catch { /* already gone */ } }

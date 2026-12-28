@@ -112,10 +112,19 @@ class Command(unittest.TestCase):
         self.assertEqual(len(self.orders), 2, "each start asks again (a fresh token)")
         self.assertFalse([line for line in self.logs if SECRET in line or "k3y" in line], "no token or key in the log")
 
-    def test_kvs_printer_sends_nothing(self):
-        self.api.printers[0]["features"] = [{"name": "shengwang_rdt_support", "value": False}]
-        self.assertEqual(self.svc.cmd_cloud_camera(), {"kind": "kvs"})
-        self.assertEqual(self.orders, [])
+    def test_kvs_printer_gets_aws_credentials_for_its_own_channel(self):
+        self.api.printers[0].update(features=[{"name": "shengwang_rdt_support", "value": False}], key="printerkey")
+        self.api.send_order = lambda body: self.orders.append(body) or {"code": 1, "data": {"token": ORDER_DATA["token"]}}
+        self.assertEqual(self.svc.cmd_cloud_camera(), {"kind": "kvs", "region": "us-east-2", "channel": "printerkey",
+                                                       "access_key": "id", "secret_key": "sk", "session_token": "st"})
+        self.assertEqual(self.orders, [{"order_id": 1001, "printer_id": 52074}])
+        self.api.send_order = lambda body: {"code": 1, "data": {"token": {"region": "us-east-2"}}}
+        with self.assertRaises(cloud.CloudError):
+            self.svc.cmd_cloud_camera()
+
+    def test_the_answer_decides_an_agora_channel_plays_over_agora(self):
+        self.api.printers[0]["features"] = []
+        self.assertEqual(self.svc.cmd_cloud_camera()["kind"], "agora")
 
     def test_features_from_printer_home_when_the_entry_has_none(self):
         del self.api.printers[0]["features"]
@@ -123,7 +132,9 @@ class Command(unittest.TestCase):
         self.assertEqual(self.svc.cmd_cloud_camera()["kind"], "agora")
         self.assertEqual(self.api.paths().count(HOME), 1)
         self.api.answers[HOME] = {"code": 1, "data": {"features": AGORA}}   # not where the cloud puts them
-        self.assertEqual(self.svc.cmd_cloud_camera(), {"kind": "kvs"})
+        self.api.printers[0]["key"] = "k"
+        self.api.send_order = lambda body: {"code": 1, "data": {"token": ORDER_DATA["token"]}}
+        self.assertEqual(self.svc.cmd_cloud_camera()["kind"], "kvs")
 
     def test_no_camera_sends_nothing(self):
         self.api.printers[0]["has_camera"] = 0

@@ -64,6 +64,12 @@ CONNECTIONS_MAX = 8            # the page's long poll holds one; OrcaSlicer's re
 CLOUD_CAMERA_CONNECT = tuple("%s://*.%s:*" % (scheme, domain)
                              for domain in ("agora.io", "sd-rtn.com", "rtesvc.com", "rtnsvc.com", "realtimemesh.com", "sdrtnsvc.com")
                              for scheme in ("https", "wss"))
+# Printers without Agora: Amazon Kinesis Video (ui/src/core/kinesis.ts), its control plane and signalling endpoints. A CSP
+# wildcard is the leftmost label only, so the regions are listed instead of opening all of amazonaws.com.
+CLOUD_CAMERA_CONNECT += tuple(url % region for region in (
+    "us-east-1", "us-east-2", "us-west-2", "ca-central-1", "sa-east-1", "eu-west-1", "eu-west-2", "eu-west-3", "eu-central-1",
+    "ap-south-1", "ap-southeast-1", "ap-southeast-2", "ap-northeast-1", "ap-northeast-2")
+    for url in ("https://kinesisvideo.%s.amazonaws.com", "https://*.kinesisvideo.%s.amazonaws.com", "wss://*.kinesisvideo.%s.amazonaws.com"))
 
 
 class Refused(Exception):

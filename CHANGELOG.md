@@ -4,6 +4,11 @@ All notable changes are listed here, in the [Keep a Changelog](https://keepachan
 
 ## [Unreleased]
 
+### Added
+
+- **The Anycubic Cloud camera on Linux.** OrcaSlicer's web view on Linux has no WebRTC, so the picture can come from a small optional helper: `python3 kobra-kamera.py install` sets up a user service that receives it in a hidden Chrome or Chromium, only while somebody watches, and its address goes into the camera stream URL. Without the helper, a browser signed in through Web access plays the cloud camera.
+- Cloud cameras that use Amazon Kinesis Video instead of Agora (experimental: tested against simulated AWS signalling only).
+
 ## [0.37.0] - 2026-12-27
 
 ### Added

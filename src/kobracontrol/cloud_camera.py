@@ -8,12 +8,14 @@ camera start). What is sent, reimplemented from how Anycubic Slicer Next behaves
   POST /work/operation/sendOrder             {"order_id": 1001, "printer_id": <id>, "shengwang_rtc_support": true}:
                                              the cloud tells the printer to stream and answers with the channel:
                                              data.shengwang {appid, channel, rtc_token, client_uid, uid (the printer's
-                                             own Agora uid: the publisher), encryption_*}; data.token is AWS's (unused)
+                                             own Agora uid: the publisher), encryption_*}; data.token {region, tmpSecretId, tmpSecretKey, sessionToken}
+                                             is AWS's
 Nothing goes over MQTT: no start, and never a stopCapture (it would cut every other viewer of the account; the printer
 stops by itself when its last viewer leaves). Stopping is the page leaving the channel.
 
-Printers without shengwang_rdt_support stream through AWS Kinesis Video Streams: not supported yet (kind "kvs"),
-and nothing is sent for them. Tokens and keys go to the page only, never into a log."""
+Printers without shengwang_rdt_support stream through AWS Kinesis Video Streams (kind "kvs", ui/src/core/kinesis.ts): the
+same order without shengwang_rtc_support, and the channel is named after the printer's `key`. The answer decides: an
+Agora channel is played over Agora whatever the feature said. Tokens and keys go to the page only, never into a log."""
 
 import os
 import pkgutil
@@ -74,6 +76,16 @@ def agora_ticket(data):
                            "key": str(sw.get("encryption_key") or ""), "salt": salt if isinstance(salt, str) else ""}}
 
 
+def kvs_ticket(data, key):
+    """What the page needs from sendOrder 1001's data to watch over Amazon Kinesis Video: temporary credentials."""
+    token = cloud._obj(cloud._obj(data).get("token"))
+    ticket = {"kind": "kvs", "region": token.get("region"), "channel": key, "access_key": token.get("tmpSecretId"),
+              "secret_key": token.get("tmpSecretKey"), "session_token": token.get("sessionToken")}
+    if not all(isinstance(v, str) and v for v in ticket.values()):
+        raise cloud.CloudError(tr(NO_CHANNEL))
+    return ticket
+
+
 def sdk_text():
     """The SDK's text, read once: from the package (the wheel), or src/kobracontrol/ui during development."""
     global _sdk
@@ -101,8 +113,7 @@ class CloudCameraMixin:
         return {"text": text[part * SDK_PART:(part + 1) * SDK_PART], "parts": parts}
 
     def cmd_cloud_camera(self):
-        """{"kind": "agora", ...} to play; "lan" (not a cloud printer), "none" (no camera) or "kvs" (not supported yet)
-        with nothing sent."""
+        """{"kind": "agora" or "kvs", ...} to play; "lan" (not a cloud printer) or "none" (no camera) with nothing sent."""
         generation = self.generation
         conn = self._conn()
         if not isinstance(conn, cloud.CloudConnection):
@@ -114,12 +125,15 @@ class CloudCameraMixin:
             if not self._current(generation) or self._conn() is not conn or conn._stop.is_set():
                 raise cloud.CloudError(tr("the selected printer changed; nothing was sent to it"))
 
+        key = [None]   # the printer's, from the entry read last
+
         def camera_kind():
             check_target()
             entry = account._fresh(pid)   # also: on the account and online
             check_target()
             if not has_camera(entry):
                 return "none"
+            key[0] = entry.get("key")
             found = entry.get("features")
             if not isinstance(found, (list, dict)):
                 home = account.call("GET", "/v5/printer/home?printer_id=%d" % int(pid),
@@ -129,14 +143,19 @@ class CloudCameraMixin:
             return "agora" if features(found).get(FEATURE) else "kvs"
 
         def before_capture(attempt):
-            if attempt and camera_kind() != "agora":
+            if attempt and camera_kind() != kind:
                 raise cloud.CloudError(tr(NO_CHANNEL))
             check_target()
 
         kind = camera_kind()
-        if kind != "agora":
+        if kind == "none":
             return {"kind": kind}
-        body = {"order_id": ORDER, "printer_id": int(pid), "shengwang_rtc_support": True}
+        body = {"order_id": ORDER, "printer_id": int(pid)}
+        if kind == "agora":
+            body["shengwang_rtc_support"] = True
         answer = account.call("POST", cloud.SEND_ORDER, body, owner=owner, before_send=before_capture)
         check_target()   # a late ticket must not be handed to the next viewer
-        return agora_ticket(answer.get("data"))
+        data = cloud._obj(answer.get("data"))
+        if kind == "agora" or cloud._obj(data.get("shengwang")).get("channel"):
+            return agora_ticket(data)
+        return kvs_ticket(data, str(key[0] or ""))

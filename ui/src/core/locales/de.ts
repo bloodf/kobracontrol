@@ -975,7 +975,7 @@ export const de: Record<MessageKey, string> = {
   'cam.cloud.offHint': "Einschalten, um den Drucker über die Anycubic Cloud zu sehen.",
   'cam.cloud.connecting': "Verbindung zur Kamera über die Anycubic Cloud…",
   'cam.cloud.unsupported': "Dieses OrcaSlicer kann die Cloud-Kamera nicht abspielen: seine Webansicht hat kein WebRTC. Im LAN-Modus funktioniert die Kamera.",
-  'cam.cloud.linux': "Die Cloud-Kamera ist unter Linux nicht verfügbar. Um sie hier zu sehen, den LAN-Modus am Drucker einschalten.",
+  'cam.cloud.linux': "OrcaSlicers eingebaute Ansicht kann die Cloud-Kamera unter Linux nicht abspielen. Dein Browser kann es: Unter Einstellungen > Webzugriff einschalten und diese Seite dort öffnen.",
   'cam.cloud.none': "Laut Anycubic Cloud hat dieser Drucker keine Kamera.",
   'cam.cloud.kvs': "Der Kameratyp dieses Druckers wird über die Anycubic Cloud noch nicht unterstützt. Um sie hier zu sehen, den LAN-Modus am Drucker einschalten.",
   'cam.cloud.sdk': "Der Kamera-Player wurde nicht geladen. Erneut einschalten; wenn es weiter fehlschlägt, Diagnose speichern.",
