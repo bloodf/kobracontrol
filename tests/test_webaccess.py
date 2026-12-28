@@ -422,6 +422,7 @@ class Role(unittest.TestCase):
                    {"type": "cmd", "cmd": "open_diagnostics"}, {"type": "cmd", "cmd": "open_link"},
                    {"type": "cmd", "cmd": "printers_found"}, {"type": "cmd", "cmd": "checkup"},
                    {"type": "cmd", "cmd": "choose_printer"}, {"type": "cmd", "cmd": "search_printer"},
+                   {"type": "cmd", "cmd": "cloud_camera"}, {"type": "cmd", "cmd": "cloud_camera_sdk"},
                    {"type": "cmd"}, {"type": "fleet", "printer": "p2", "use": True}, "hello", None, []):
             self.assertFalse(webaccess.allowed(no), no)
 

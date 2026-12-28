@@ -87,3 +87,48 @@ test("a refusal counted before the plugin's count restarted does not end a new s
   assert.ok(!states.includes('error:network'), states.join());
   await cam.stop();
 });
+
+// GitHub #243: Linux is turned away only when its web view lacks WebRTC, a secure context or crypto.subtle; one that
+// offers all three plays as on macOS and Windows. Each case sets what the web view offers and puts it back after.
+const LINUX = 'Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/605.1.15 (KHTML, like Gecko)';
+const MAC = 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko)';
+const ANDROID = 'Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/537.36 (KHTML, like Gecko)';
+async function startIn(ua: string, offers: { rtc: boolean; secure: boolean; subtle: boolean }) {
+  fakeAgora(async () => {});
+  const g = globalThis as any;
+  const kept = ['navigator', 'crypto', 'isSecureContext', 'RTCPeerConnection'].map(k => [k, Object.getOwnPropertyDescriptor(g, k)] as const);
+  Object.defineProperty(g, 'navigator', { value: { userAgent: ua }, configurable: true });
+  Object.defineProperty(g, 'isSecureContext', { value: offers.secure, configurable: true });
+  Object.defineProperty(g, 'RTCPeerConnection', { value: offers.rtc ? function () {} : undefined, configurable: true, writable: true });
+  if (!offers.subtle) Object.defineProperty(g, 'crypto', { value: {}, configurable: true });
+  const states: string[] = [], asked: string[] = [];
+  const cam = new CloudCamera(() => null, { sdk: async () => { asked.push('sdk'); return { text: '', parts: 1 }; },
+    ticket: async () => { asked.push('ticket'); return { kind: 'none' } as any; } }, (s, e) => states.push(e ? `${s}:${e}` : s));
+  try { await cam.start(); } finally {
+    for (const [k, d] of kept) { if (d) Object.defineProperty(g, k, d); else delete g[k]; }
+  }
+  return { states, asked };
+}
+
+test('Linux with RTCPeerConnection, a secure context and crypto.subtle asks for the ticket like any other system', async () => {
+  const { states, asked } = await startIn(LINUX, { rtc: true, secure: true, subtle: true });
+  assert.deepEqual(states, ['loading', 'error:none'], 'past the check: the ticket decided (no camera here)');
+  assert.deepEqual(asked, ['ticket'], 'the SDK already ran in this page (fakeAgora), so only the ticket');
+});
+
+test('Linux without one of the three says why, on Linux, and asks the plugin for nothing', async () => {
+  for (const offers of [{ rtc: false, secure: true, subtle: true }, { rtc: true, secure: false, subtle: true }, { rtc: true, secure: true, subtle: false }]) {
+    const { states, asked } = await startIn(LINUX, offers);
+    assert.deepEqual(states, ['error:linux'], JSON.stringify(offers));
+    assert.deepEqual(asked, [], 'no SDK and no ticket: ' + JSON.stringify(offers));
+  }
+});
+
+test('other systems without WebRTC keep the general reason, Android too; with it they play as before', async () => {
+  for (const ua of [MAC, ANDROID]) {
+    const { states, asked } = await startIn(ua, { rtc: false, secure: true, subtle: true });
+    assert.deepEqual([states, asked], [['error:unsupported'], []], ua);
+  }
+  const { states } = await startIn(MAC, { rtc: true, secure: true, subtle: true });
+  assert.deepEqual(states, ['loading', 'error:none']);
+});

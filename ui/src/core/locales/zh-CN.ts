@@ -979,7 +979,7 @@ export const zhCN: Record<MessageKey, string> = {
   'cam.cloud.offHint': "开启后可通过 Anycubic Cloud 查看打印机。",
   'cam.cloud.connecting': "正在通过 Anycubic Cloud 连接摄像头…",
   'cam.cloud.unsupported': "此 OrcaSlicer 无法播放云端摄像头：其网页视图不支持 WebRTC。局域网模式下摄像头可用。",
-  'cam.cloud.linux': "云端摄像头在 Linux 上不可用。要在这里查看，请在打印机上开启局域网模式。",
+  'cam.cloud.linux': "Linux 上的此 OrcaSlicer 无法播放云端摄像头：其网页视图不支持 WebRTC。要在这里查看，请在打印机上开启局域网模式。",
   'cam.cloud.none': "Anycubic Cloud 显示此打印机没有摄像头。",
   'cam.cloud.kvs': "Anycubic Cloud 暂不支持此打印机的摄像头类型。要在这里查看，请在打印机上开启局域网模式。",
   'cam.cloud.sdk': "摄像头播放器未能加载。请重新开启；如果仍然失败，请保存诊断信息。",

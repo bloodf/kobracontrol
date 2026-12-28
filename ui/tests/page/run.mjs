@@ -4641,6 +4641,32 @@ test('anycubic cloud camera: why it cannot play, plainly (no camera, camera type
   assert(text(q('.cam-empty')).includes('Bench Kobra is offline on Anycubic Cloud') && byTest('cam-retry'), 'the reason and Turn on: ' + text(q('.cam-empty')));
   eq(cmds('cloud_camera_sdk'), [], 'an SDK already there is not asked for again');
 `);
+test('anycubic cloud camera: on Linux it starts when the web view offers WebRTC, else it says to use LAN mode (GitHub #243)', `
+  await ready(VIEW({transport: 'cloud'}));
+  let ua = 'Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/605.1.15 (KHTML, like Gecko)';
+  Object.defineProperty(navigator, 'userAgent', {get: () => ua});
+  window.AgoraRTC = { setLogLevel() {}, disableLogUpload() {}, createClient() { throw new Error('not expected'); } };
+  assert(typeof RTCPeerConnection === 'function' && isSecureContext && crypto.subtle, 'this web view offers all three');
+  await click(byTest('camera'));
+  await until(() => last('cmd', 'cloud_camera'), 'Linux with WebRTC asks for the ticket');
+  await reply(last('cmd', 'cloud_camera'), {kind: 'kvs'});
+  await until(() => q('.cam-empty[data-reason="kvs"]'), 'the ticket decides, as on macOS');
+  await click(byTest('camera'));
+  const rtc = window.RTCPeerConnection;
+  window.RTCPeerConnection = undefined;
+  await click(byTest('camera'));
+  await until(() => q('.cam-empty[data-reason="linux"]'), 'no WebRTC on Linux');
+  const why = text(q('.cam-empty'));
+  assert(why.includes('on Linux') && why.includes('no WebRTC') && why.includes('LAN mode') && !byTest('cam-retry'), 'says why and what works, no retry: ' + why);
+  eq(cmds('cloud_camera').length, 1, 'no ticket asked without WebRTC');
+  await click(byTest('camera'));
+  ua = 'Mozilla/5.0 (Macintosh)';
+  await click(byTest('camera'));
+  await until(() => q('.cam-empty[data-reason="unsupported"]'), 'elsewhere the general reason stays');
+  eq(cmds('cloud_camera').length, 1, 'still no ticket');
+  eq(cmds('cloud_camera_sdk'), [], 'and no SDK');
+  window.RTCPeerConnection = rtc;
+`);
 test('anycubic cloud camera: Stop then Start during the SDK download waits for it; a channel without its key fails plainly', `
   await ready(VIEW({transport: 'cloud'}));
   Object.defineProperty(navigator, 'userAgent', {get: () => 'Mozilla/5.0 (Macintosh)'});
@@ -5904,6 +5930,7 @@ test('web access: what stays in OrcaSlicer is hidden, or off with one reason', `
   await reply(last('preset_matches'), {matches: [{slot: 2, name: 'Generic PLA', source: 'generic', score: 25, reasons: c[0].reasons, confident: true, candidates: c, remembered_key: ''}]});
   await until(() => q('[data-match="2"] .oui-match-trigger'), 'slot 3 shows its preset');
   assert(q('[data-match="2"] .oui-match-trigger').disabled, 'with no Change: preset_pick stays in OrcaSlicer');
+  Object.defineProperty(navigator, 'userAgent', {get: () => 'Mozilla/5.0 (X11; Linux x86_64)'});   // GitHub #243: Linux with WebRTC too
   await post({type: 'status', data: VIEW({transport: 'cloud'})});
   await until(() => byTest('cam-remote'), 'the cloud camera says it is OrcaSlicer’s');
   assert(text(byTest('cam-remote')).includes(WHY) && !q('[data-test="camera"]', q('.cam-card')), 'instead of a Turn on the server refuses');

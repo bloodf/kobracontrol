@@ -46,7 +46,7 @@ Camera up to 30 fps. HTTP MJPEG, RTSP and H.264 play directly. Other streams nee
 
 Use a trusted network. LAN mode needs no Anycubic account. Spoolman and external cameras are optional. **Web access** is off by default and uses a token. It uses plain HTTP and listens only on this computer unless you pick another address. For remote access use a VPN.
 
-**Anycubic Cloud** is off by default and uses an unofficial interface. Signing in stores tokens locally until sign-out. Cloud printing uploads the sliced file to Anycubic storage. The experimental cloud camera uses Agora and does not work on Linux or Amazon Kinesis cameras. Read the risks in the README first.
+**Anycubic Cloud** is off by default and uses an unofficial interface. Signing in stores tokens locally until sign-out. Cloud printing uploads the sliced file to Anycubic storage. The experimental cloud camera uses Agora. It needs WebRTC in OrcaSlicer's web view, which most Linux builds lack, and does not work with Amazon Kinesis cameras. Read the risks in the README first.
 
 No telemetry. Independent project, not made or supported by Anycubic. English, Português, Español, Deutsch, 简体中文, Polski, Русский.
 

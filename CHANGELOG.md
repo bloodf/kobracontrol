@@ -4,6 +4,8 @@ All notable changes are listed here, in the [Keep a Changelog](https://keepachan
 
 ## [Unreleased]
 
+## [0.38.0] - 2026-12-28
+
 ### Added
 
 - Kobra X print setup shows purge in metres and grams by filament and the adjusted print cost when prices are available. When Kobra Control tracks usage in Spoolman, you can include purge from a complete set of change commands for the current print. This is off by default. A flush matrix estimate for custom profiles only changes the displayed material and cost. GitHub #239.
@@ -11,6 +13,8 @@ All notable changes are listed here, in the [Keep a Changelog](https://keepachan
 ### Fixed
 
 - The dashboard and Stock tab keep a spool visible while the ACE reports that it is feeding or retracting that slot. Actions that need a ready slot still require status 5. A gap in the reported slot list no longer shifts other spools to the left on the printer picture. GitHub #235.
+- The Anycubic Cloud camera is no longer refused on Linux when OrcaSlicer's web view has what it needs: `RTCPeerConnection`, a secure context and `crypto.subtle`, as on macOS and Windows. A Linux web view without them, as in most OrcaSlicer builds, still says why and points to LAN mode, and no ticket is asked for. The camera stays in OrcaSlicer and off in Web access. Not tried on a Linux computer with such a web view yet. Thanks @maxthebai for the idea in GitHub #243.
+- The plugin package now carries `NOTICE.md`, with the third-party credits and MIT notices of the Anycubic Cloud sources and the Agora SDK, next to `LICENSE` and the page's licence texts.
 
 ## [0.37.0] - 2026-12-27
 

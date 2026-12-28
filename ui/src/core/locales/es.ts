@@ -1007,7 +1007,7 @@ export const es: Record<MessageKey, string> = {
   'cam.cloud.offHint': "Enciéndala para ver la impresora a través de Anycubic Cloud.",
   'cam.cloud.connecting': "Conectando con la cámara a través de Anycubic Cloud…",
   'cam.cloud.unsupported': "Este OrcaSlicer no puede mostrar la cámara de la nube: su vista web no tiene WebRTC. En modo LAN la cámara funciona.",
-  'cam.cloud.linux': "La cámara por la nube no está disponible en Linux. Para verla aquí, active el modo LAN en la impresora.",
+  'cam.cloud.linux': "Este OrcaSlicer en Linux no puede mostrar la cámara de la nube: su vista web no tiene WebRTC. Para verla aquí, active el modo LAN en la impresora.",
   'cam.cloud.none': "Anycubic Cloud indica que esta impresora no tiene cámara.",
   'cam.cloud.kvs': "El tipo de cámara de esta impresora aún no es compatible a través de Anycubic Cloud. Para verla aquí, active el modo LAN en la impresora.",
   'cam.cloud.sdk': "El reproductor de la cámara no se cargó. Enciéndala de nuevo; si sigue fallando, guarde el diagnóstico.",

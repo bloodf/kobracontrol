@@ -26,7 +26,7 @@ EXPECTED = {"kobracontrol/%s.py" % n for n in ("__init__", "_assets") + build.MO
                             "licenses/Clsx.txt", "licenses/FloatingUI.txt", "licenses/Lucide.txt", "licenses/Manrope.txt",
                             "licenses/Ohash.txt", "licenses/RekaUI.txt", "licenses/TailwindCSS.txt", "licenses/TailwindMerge.txt",
                             "licenses/TanStackVirtual.txt", "licenses/Vue.txt",
-                            "licenses/VueUse.txt")}   # the twelve notices of ui-foundation 6 (Tailwind CSS 4, Reka UI and what it bundles), no PrimeVue or PrimeUIX
+                            "licenses/VueUse.txt", "licenses/NOTICE.md")}   # the twelve notices of ui-foundation 6 (Tailwind CSS 4, Reka UI and what it bundles), no PrimeVue or PrimeUIX, and NOTICE.md
 # (?<![.\w]): a JS method call such as RegExp .exec( in the embedded page is not Python exec().
 FORBIDDEN = re.compile(r"(?<![.\w])exec\(|(?<![.\w])eval\(|__import__|importlib")
 DYNAMIC_BUILTINS = {"exec", "eval", "compile", "__import__"}
@@ -64,6 +64,11 @@ class WheelTests(unittest.TestCase):
     def test_exact_file_list(self):
         self.assertEqual(set(self.zip.namelist()), EXPECTED)
         self.assertEqual(len(self.zip.namelist()), len(EXPECTED))
+
+    def test_notice_travels_with_the_wheel(self):
+        notice = self.zip.read(DIST_INFO + "licenses/NOTICE.md")
+        self.assertEqual(notice, (ROOT / "NOTICE.md").read_bytes())
+        self.assertIn(b"MIT License", notice)
 
     def test_record_hashes_and_sizes(self):
         rows = {}

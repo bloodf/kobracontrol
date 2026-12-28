@@ -11,7 +11,8 @@ export interface AgoraTicket {
 /** The plugin's answer to cloud_camera: a ticket, or why there is none (nothing was sent to the printer). */
 export type Ticket = AgoraTicket | { kind: 'lan' | 'none' | 'kvs' };
 export type CloudCamState = 'off' | 'loading' | 'live' | 'error';
-/** unsupported: no WebRTC in this web view; linux: Anycubic's cloud camera does not run on Linux; none: the printer
+/** unsupported: no WebRTC in this web view (webrtcSupport); linux: the same on Linux, where most OrcaSlicer web views
+ *  lack it (one that has it plays, as on macOS and Windows); none: the printer
  *  has no camera; kvs: a camera type not supported yet; expired: the viewing token ran out (start again); nokey: the
  *  ticket names an encryption mode without its key or salt. */
 export type CloudCamError = 'unsupported' | 'linux' | 'none' | 'kvs' | 'sdk' | 'ticket' | 'join' | 'nokey' | 'timeout' | 'left' | 'network' | 'expired';
@@ -82,8 +83,7 @@ export class CloudCamera {
   async start(): Promise<void> {
     const run = ++this.run;
     const can = webrtcSupport();
-    if (onLinux()) return this.onState('error', 'linux');
-    if (!can.rtc || !can.secure || !can.subtle) return this.onState('error', 'unsupported');
+    if (!can.rtc || !can.secure || !can.subtle) return this.onState('error', onLinux() ? 'linux' : 'unsupported');
     this.onState('loading');   // at once: a second press finds it starting
     this.published = false;
     await this.leave();

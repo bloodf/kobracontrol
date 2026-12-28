@@ -77,7 +77,7 @@ class UiAssets(unittest.TestCase):
         banned = re.compile(rb"PrimeVue|primevue|@primeuix|PrimeUIX|p-license-host|:lang\(ae,")
         self.assertEqual({n: banned.findall(d)[:3] for n, d in members.items() if banned.search(d)}, {})
         self.assertEqual(sorted(n.rsplit("/", 1)[1] for n in names if "/licenses/" in n),
-                         ["AriaHidden.txt", "Clsx.txt", "FloatingUI.txt", "LICENSE", "Lucide.txt", "Manrope.txt", "Ohash.txt", "RekaUI.txt",
+                         ["AriaHidden.txt", "Clsx.txt", "FloatingUI.txt", "LICENSE", "Lucide.txt", "Manrope.txt", "NOTICE.md", "Ohash.txt", "RekaUI.txt",
                           "TailwindCSS.txt", "TailwindMerge.txt", "TanStackVirtual.txt", "Vue.txt", "VueUse.txt"])
         self.assertNotIn("trimPrimeCss", (ROOT / "ui" / "vite.config.ts").read_text("utf-8"))
 

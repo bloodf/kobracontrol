@@ -137,6 +137,8 @@ def dist_info(project, files):
         raise BuildError("no licence texts in ui/node_modules/@orca-plugins/ui-foundation/licenses: run npm ci in ui/ first")
     for lic in licences:
         meta[di + "licenses/" + lic.name] = lic.read_bytes()
+    # NOTICE.md: the third-party credits, among them the MIT notices of the Anycubic Cloud sources and the Agora SDK
+    meta[di + "licenses/NOTICE.md"] = (ROOT / "NOTICE.md").read_bytes()
     record = []
     for path, data in {**files, **meta}.items():
         digest = base64.urlsafe_b64encode(hashlib.sha256(data).digest()).rstrip(b"=").decode()
