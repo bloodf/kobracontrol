@@ -1024,7 +1024,7 @@ export const pl: Record<PolishKey, string> = {
   'cam.cloud.offHint': "Włącz, aby oglądać drukarkę przez Anycubic Cloud.",
   'cam.cloud.connecting': "Łączenie z kamerą przez Anycubic Cloud…",
   'cam.cloud.unsupported': "Ten OrcaSlicer nie odtworzy kamery z chmury: jego widok WWW nie ma WebRTC. W trybie LAN kamera działa.",
-  'cam.cloud.linux': "Kamera przez chmurę nie jest dostępna w systemie Linux. Aby ją tu zobaczyć, włącz tryb LAN na drukarce.",
+  'cam.cloud.linux': "Wbudowany widok OrcaSlicera nie odtwarza kamery przez chmurę w systemie Linux. Przeglądarka to potrafi: włącz dostęp przez przeglądarkę w ustawieniach i otwórz w niej tę stronę.",
   'cam.cloud.none': "Według Anycubic Cloud ta drukarka nie ma kamery.",
   'cam.cloud.kvs': "Typ kamery tej drukarki nie jest jeszcze obsługiwany przez Anycubic Cloud. Aby ją tu zobaczyć, włącz tryb LAN na drukarce.",
   'cam.cloud.sdk': "Odtwarzacz kamery się nie wczytał. Włącz ponownie; jeśli dalej nie działa, zapisz diagnostykę.",

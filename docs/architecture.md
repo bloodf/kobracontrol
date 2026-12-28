@@ -111,6 +111,7 @@ once when it moved; Spooler does the same with Kobra Control's.
 | `fmp4.py` | The printer's HTTP-FLV (H.264) as fragmented MP4 for the page's player; splits the fragmented MP4 ffmpeg writes; joins fragments into about 15 messages a second | no |
 | `camera.py` | For the tab, one reader at a time (`Service._camera_tick` picks it): `MjpegRelay` (plain HTTP MJPEG, no ffmpeg), `Relay` (HTTP-FLV through `fmp4.py` to the page's player, no ffmpeg), `FfmpegRelay` (RTSP, HTTPS or a login: ffmpeg copies the H.264 to the same player) and `Camera` (the fallback: ffmpeg to JPEG). Pictures are capped at 30 a second | no |
 | `cloud_camera.py` | Anycubic Cloud camera: per-printer features (the printers list's `features`, else `/v5/printer/home` `data.printer.features`), order 1001 for an Agora ticket, the bundled Agora Web SDK (`agora-rtc.min.js`) in parts; the page plays it (`ui/src/core/cloudCamera.ts`). Never a `stopCapture` | no |
+| `camera_helper.py` | The cloud camera inside OrcaSlicer on Linux: when the camera stream URL is the helper's (`helper/kobra_kamera.py`, built by `scripts/build_helper.mjs`), each connection hands it a fresh viewing ticket on 127.0.0.1 before the MJPEG stream is read | no |
 | `files.py` | Printer file list, details, delete, print; time-lapse video list and delete | no |
 | `spoolman.py`, `peers.py`, `spooler_bridge.py`, `stockview.py`, `usage.py` | Spoolman, Spooler presence and stock, filament use | no |
 | `settings.py` | Settings store | no |

@@ -46,7 +46,7 @@ The camera runs at up to 30 fps. Plain HTTP MJPEG, such as Rinkhals `mjpg-stream
 
 Use a trusted network. LAN mode needs no Anycubic account. Spoolman and external cameras are optional. **Web access** is off by default and uses a token. It uses plain HTTP and listens only on this computer unless you pick another address. For remote access use a VPN.
 
-**Anycubic Cloud** is off by default and uses an unofficial interface. Signing in stores tokens locally until sign-out. Cloud printing uploads the sliced file to Anycubic storage. The experimental cloud camera uses Agora and does not work on Linux or Amazon Kinesis cameras. Read the risks in the README first.
+**Anycubic Cloud** is off by default and uses an unofficial interface. Signing in stores tokens locally until sign-out. Cloud printing uploads the sliced file to Anycubic storage. The experimental cloud camera uses Agora or Amazon Kinesis; on Linux it plays in a browser through Web access. Read the risks in the README first.
 
 No telemetry. Independent project, not made or supported by Anycubic. English, Português, Español, Deutsch, 简体中文, Polski, Русский.
 

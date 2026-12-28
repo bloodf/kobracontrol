@@ -55,13 +55,13 @@ KINDS = frozenset(("hello", "lease", "fleet", "config", "frame_ack", "video_ack"
                    "preset_matches"))
 # Service commands: monitoring and the printer controls the page offers. Not: console (typed G-code), assist and rename
 # (the printer's own settings), find_certificate, printers_found (a network search), checkup, diagnostics and its
-# folder, open_link, cloud_* (the account), search_printer / choose_printer (which printer this computer uses).
+# folder, open_link, cloud_* except the camera (the account), search_printer / choose_printer (which printer this computer uses).
 COMMANDS = frozenset((
     "connect", "pause", "resume", "stop", "set_temp", "set_fan", "set_light", "set_speed", "move", "home", "motors_off",
     "objects", "skip_objects", "slot_set", "slot_feed", "slot_retract", "auto_feed", "dry_start", "dry_stop", "device",
     "files", "file_details", "file_print", "file_delete", "bridge_start", "bridge_cancel", "videos", "video_delete",
     "spools", "spools_cache", "bind", "unbind", "remember_tag", "stock", "stock_assign", "usage", "usage_ack",
-    "usage_retry"))
+    "usage_retry", "cloud_camera", "cloud_camera_sdk"))   # a viewing ticket for the selected printer, never the sign-in
 # Plugin messages a remote browser receives (plus its own replies and a cut-down config).
 OUTBOUND = frozenset(("status", "offline", "frame", "video", "camera_error", "notice", "selection_changed",
                       "printers_changed"))

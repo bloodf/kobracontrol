@@ -53,6 +53,7 @@ import spoolman as sm
 import usage
 from locating import ORIGIN_TEXT, RELOCATE_EVERY, LocatingMixin  # noqa: F401  (tests read RELOCATE_EVERY here)
 from jobs import CONNECT_WAIT, PRINT_OPTIONS, JobsMixin, plate_source, remote_name, supported_task  # noqa: F401  (re-exported for callers)
+import camera_helper
 from cloud_camera import CloudCameraMixin
 from files import FilesMixin
 from stockview import StockMixin
@@ -369,7 +370,8 @@ class Service(LocatingMixin, FilesMixin, JobsMixin, StockMixin, UsageMixin, Clou
         self.camera = camera_factory(self._camera_url, self._on_frame, "", self._on_camera_error, log=log)
         self.relay = relay_factory(self._camera_url, self._on_video, self._on_relay_error, log=log)
         self.ffmpeg_relay = ffmpeg_relay_factory(self._camera_url, self._on_video, "", self._on_ffmpeg_relay_error, log=log)
-        self.mjpeg = mjpeg_factory(self._camera_url, self._on_frame, self._on_mjpeg_error, log=log)
+        self.mjpeg = mjpeg_factory(self._camera_url, self._on_frame, self._on_mjpeg_error, log=log,
+                                   connect=camera_helper.connector(self.cmd_cloud_camera))
         # ffmpeg and Anycubic Slicer Next: checked once on a thread of their own when the page first asks
         # (check_requirements), never here. agent_seen: plugin.py's answer to "is our printer agent in use".
         self.requirements, self.agent_seen = requirements.Checker(self._publish_requirements, log), False

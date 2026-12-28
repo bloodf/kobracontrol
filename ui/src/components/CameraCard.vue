@@ -72,7 +72,7 @@ const CLOUD_WHY: Record<CloudCamError, MessageKey> = {
   ticket: 'cam.cloud.ticket', join: 'cam.cloud.join', nokey: 'cam.cloud.nokey', timeout: 'cam.cloud.timeout', left: 'cam.cloud.left', network: 'cam.cloud.network',
   expired: 'cam.cloud.expired',
 };
-// Over web access the cloud camera stays in OrcaSlicer (its ticket is the Anycubic account's): said, never tried.
+// Web access may refuse the camera (webaccess.COMMANDS): said, never tried.
 const cloudOff = remoteOff('cmd', 'cloud_camera') || remoteOff('cmd', 'cloud_camera_sdk');
 const cloudMsg = computed(() => (cloudError.value ? t(CLOUD_WHY[cloudError.value], { error: cloudDetail.value }) : t('cam.cloud.connecting')));
 const cloudStart = () => { void cloudCam.start(); };
