@@ -1997,7 +1997,7 @@ def other_agent(target, browser=False):
 
 # ====================================================================== plugin mesh and start wizard
 
-FOUNDATION = "6.1.0"   # the ui-foundation tag mesh.py and wizard.py come from
+FOUNDATION = "6.1.1"   # the ui-foundation tag mesh.py and wizard.py come from
 _mesh = None
 _guide = None
 _fresh = False   # nothing of Kobra Control's in its storage folder when it was activated: a new install
