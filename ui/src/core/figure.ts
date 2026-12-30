@@ -71,14 +71,15 @@ export function colourName(hex: string): ColourName | '' {
 }
 
 /** Which picture the status card draws for a printer model code (profiles.py): the Kobra X photo with its spools, a
- *  bed slinger (Kobra 3, 3 V2, 3 Max, 4, the Kobra 2 series), an enclosed printer (Kobra S1, S1 Max), else a neutral
+ *  bed slinger (Kobra 3, 3 V2, 3 Max, 3 Max V2, 4, the Kobra 2 series), an enclosed printer (Kobra S1, S1 Max), else a neutral
  *  printer for a model Kobra Control does not know. */
 export type PrinterKind = 'kobra-x' | 'bed' | 'box' | 'generic';
 const KINDS: Record<string, PrinterKind> = { 20030: 'kobra-x', 20024: 'bed', 20026: 'bed', 20027: 'bed', 20028: 'bed',
-  20021: 'bed', 20022: 'bed', 20023: 'bed', 20025: 'box', 20029: 'box' };
+  20032: 'bed', 20021: 'bed', 20022: 'bed', 20023: 'bed', 20025: 'box', 20029: 'box' };
 // The same models by name, for a printer whose model code is not known yet (before its first login) or not sent.
 const BY_NAME: Record<string, string> = { 'kobra x': '20030', 'kobra 3': '20024', 'kobra 3 max': '20026', 'kobra 3 v2': '20027',
-  'kobra 4': '20028', 'kobra s1': '20025', 'kobra s1 max': '20029', 'kobra 2 pro': '20021', 'kobra 2 plus': '20022', 'kobra 2 max': '20023' };
+  'kobra 3 max v2': '20032', 'kobra 4': '20028', 'kobra s1': '20025', 'kobra s1 max': '20029', 'kobra 2 pro': '20021',
+  'kobra 2 plus': '20022', 'kobra 2 max': '20023' };
 export function printerKind(modeId: string | null | undefined, model?: string | null): PrinterKind {
   const byName = BY_NAME[modelLabel('', model).toLowerCase().replace(/\s*combo$/, '')];
   return KINDS[String(modeId ?? '')] ?? (byName ? KINDS[byName] : 'generic');

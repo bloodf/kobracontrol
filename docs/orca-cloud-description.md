@@ -10,7 +10,7 @@ Print from OrcaSlicer, monitor an Anycubic printer and match filaments to ACE sl
 ## Check your model
 
 - Kobra X was tested on firmware 2.0.2.8. With an external ACE Pro over Anycubic Cloud it shows 7 slots (untested).
-- Kobra 3, 3 V2, 3 Max, S1, S1 Max and 4 have experimental LAN support. The 3 and S1 families may need other LAN clients disconnected first.
+- Kobra 3, 3 V2, 3 Max, 3 Max V2, S1, S1 Max and 4 have experimental LAN support. The 3 and S1 families may need other LAN clients disconnected first.
 - Kobra 2 Pro, Plus and Max use experimental Anycubic Cloud on stock firmware.
 - Unknown model codes connect read-only.
 

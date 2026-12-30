@@ -1,10 +1,12 @@
 """What Kobra Control knows about each Anycubic FDM printer, keyed by the model code the printer reports (`modeId`
 in the decrypted /ctrl answer, the second-to-last part of every MQTT topic). Data only. Free of `orca`.
 
-Model codes: anycubic_ha_local const.py and Rinkhals tools.sh (both list 20021-20030). Bed sizes: Anycubic Slicer
-Next's own machine profiles (printable_area / printable_height). Temperature maxima: Anycubic's published
-specifications (store pages, wiki); the Kobra X keeps Kobralink's 320/120 (its profile sets none). The Kobra 2 limits
-are the cloud's `temp_limit` for a Kobra 2 Pro (Bob-41's capture, docs/models.md).
+Model codes: anycubic_ha_local const.py and Rinkhals tools.sh (both list 20021-20030); 20032 is the code a Kobra 3
+Max V2 reports (GitHub #245). Bed sizes: Anycubic Slicer Next's own machine profiles (printable_area /
+printable_height); the Kobra 3 Max V2's from OrcaSlicer's. Temperature maxima: Anycubic's published specifications
+(store pages, wiki); the Kobra 3 Max V2 keeps the 300 of its spec table, not the 350 its store page also names, until a
+tester confirms more. The Kobra X keeps Kobralink's 320/120 (its profile sets none). The Kobra 2 limits are the
+cloud's `temp_limit` for a Kobra 2 Pro (Bob-41's capture, docs/models.md).
 
   verified       a real printer of this model was driven by Kobra Control. Every other model is "experimental: needs
                  testers" in the page and the README: same LAN protocol by every public source, never tried here.
@@ -31,6 +33,8 @@ PROFILES = {
     "20027": dict(name="Anycubic Kobra 3 V2", nozzle_max=300, bed_max=110, bed=(255, 255, 260), feeder="ace",
                   camera="flv", lan=True, single_client=True, verified=False),
     "20026": dict(name="Anycubic Kobra 3 Max", nozzle_max=300, bed_max=90, bed=(426, 420, 501), feeder="ace",
+                  camera="flv", lan=True, single_client=True, verified=False),
+    "20032": dict(name="Anycubic Kobra 3 Max V2", nozzle_max=300, bed_max=90, bed=(426, 420, 501), feeder="ace",
                   camera="flv", lan=True, single_client=True, verified=False),
     "20025": dict(name="Anycubic Kobra S1", nozzle_max=320, bed_max=120, bed=(250, 250, 250), feeder="ace",
                   camera="flv", lan=True, single_client=True, verified=False),

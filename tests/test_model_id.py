@@ -25,6 +25,7 @@ import profiles  # noqa: E402
 
 IDS_26 = {"Anycubic Kobra X": "anycubic-anycubic-kobra-x", "Anycubic Kobra 3": "anycubic-anycubic-kobra-3",
           "Anycubic Kobra 3 V2": "anycubic-anycubic-kobra-3-v2", "Anycubic Kobra 3 Max": "anycubic-anycubic-kobra-3-max",
+          "Anycubic Kobra 3 Max V2": "anycubic-anycubic-kobra-3-max-v2",
           "Anycubic Kobra S1": "anycubic-anycubic-kobra-s1", "Anycubic Kobra S1 Max": "anycubic-anycubic-kobra-s1-max",
           "Anycubic Kobra 2 Pro": "anycubic-anycubic-kobra-2-pro", "Anycubic Kobra 2 Plus": "anycubic-anycubic-kobra-2-plus",
           "Anycubic Kobra 2 Max": "anycubic-anycubic-kobra-2-max"}

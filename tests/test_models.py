@@ -55,6 +55,9 @@ class Table(unittest.TestCase):
         self.assertEqual(profiles.by_name("Anycubic Kobra S1 Max 0.4 nozzle")[0], "20029")
         self.assertEqual(profiles.by_name("Anycubic Kobra S1 0.4 nozzle")[0], "20025")
         self.assertEqual(profiles.by_name("Kobra 3 V2")[0], "20027")
+        self.assertEqual(profiles.get("20032")["name"], "Anycubic Kobra 3 Max V2")   # GitHub #245
+        self.assertEqual(profiles.by_name("Anycubic Kobra 3 Max V2 0.4 nozzle")[0], "20032")
+        self.assertEqual(profiles.by_name("Anycubic Kobra 3 Max 0.4 nozzle")[0], "20026")
         self.assertEqual(profiles.by_name("Prusa MK4"), (None, None))
 
     def test_only_verified_model_is_the_kobra_x(self):
@@ -63,7 +66,7 @@ class Table(unittest.TestCase):
     def test_preset_matching(self):
         yes = ["Anycubic Kobra X 0.4 nozzle", "Anycubic Kobra 3 0.4 nozzle", "Anycubic Kobra 3 V2 0.6 nozzle",
                "Anycubic Kobra S1 Max", "Kobra S1 (user)", "My Kobra 3 Combo", "Anycubic Kobra 4 0.4 nozzle",
-               "Anycubic Kobra 3 Max 0.4 nozzle", "kobra_x"]
+               "Anycubic Kobra 3 Max 0.4 nozzle", "Anycubic Kobra 3 Max V2 0.4 nozzle", "kobra_x"]
         no = ["Anycubic Kobra 2 Pro 0.4 nozzle", "Anycubic Kobra 2 Neo", "Anycubic Kobra 1", "Anycubic Kobra",
               "Bambu Lab X1 Carbon", "Kobra 30", ""]
         for name in yes:
@@ -73,6 +76,8 @@ class Table(unittest.TestCase):
 
     def test_same_model(self):
         self.assertTrue(profiles.same_model("Anycubic Kobra 3", "20024"))
+        self.assertTrue(profiles.same_model("Anycubic Kobra 3 Max V2", "20032"))
+        self.assertFalse(profiles.same_model("Anycubic Kobra 3 Max", "20032"))
         self.assertFalse(profiles.same_model("Anycubic Kobra X", "20024"))
         self.assertTrue(profiles.same_model("", "20024"))
         self.assertFalse(profiles.same_model("Anycubic Kobra 3", "20030"))   # the Kobra X check as before
@@ -88,11 +93,13 @@ class Table(unittest.TestCase):
         self.assertEqual(kobra.model_code({}, {"modelId": 20026}), "20026")
         self.assertEqual(kobra.model_code({"modelName": "Anycubic Kobra 3 Max"}, {}), "20026")
         self.assertEqual(kobra.model_code({}, {"modelName": "Anycubic Kobra S1 Max"}), "20029")
+        self.assertEqual(kobra.model_code({"modelName": "Anycubic Kobra 3 Max V2"}, {}), "20032")
         self.assertEqual(kobra.model_code({}, {}), "20030")   # nothing to go on: the first supported model
 
     def test_limits(self):
         self.assertEqual(profiles.limits("20030"), {"nozzle_max": 320, "bed_max": 120, "chamber_max": 0})
         self.assertEqual(profiles.limits("20026"), {"nozzle_max": 300, "bed_max": 90, "chamber_max": 0})
+        self.assertEqual(profiles.limits("20032"), {"nozzle_max": 300, "bed_max": 90, "chamber_max": 0})
         self.assertEqual(profiles.limits("1"), {"nozzle_max": 0, "bed_max": 0, "chamber_max": 0})
         self.assertEqual(profiles.limits("20029"), {"nozzle_max": 350, "bed_max": 120, "chamber_max": 65})   # Slicer Next 2.0.0.7
 
@@ -182,6 +189,16 @@ class Fleet(unittest.TestCase):
         self.assertEqual(conn.view()["model"], "Anycubic Kobra 3")
         self.assertEqual(self.run_cmd(svc, "set_temp", nozzle=999, bed=999)["result"], {"nozzle": 300, "bed": 110})
         self.assertIn("/20024/", fake.requests[-1]["topic"])
+
+    def test_kobra3_max_v2_is_controlled_not_read_only(self):
+        """GitHub #245: a Kobra 3 Max V2 reports 20032 and was connected read-only."""
+        fake, svc = self.start("20032", "Anycubic Kobra 3 Max V2")
+        conn = svc.connections[fake.host]
+        wait(lambda: conn.connected and conn.view()["mode_id"] == "20032")
+        can = service.can_flags(conn.view())
+        self.assertTrue(all(can[k] for k in ("move", "heat", "feed", "print")), can)
+        self.assertEqual(self.run_cmd(svc, "set_temp", nozzle=999, bed=999)["result"], {"nozzle": 300, "bed": 90})
+        self.assertIn("/20032/", fake.requests[-1]["topic"])
 
     def test_s1max_chamber_target(self):
         """Anycubic Slicer Next 2.0.0.7: machine_type 20029 chamber_temp_limit [0, 65]; tempature/set type 0 with

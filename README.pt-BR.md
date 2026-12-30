@@ -21,7 +21,7 @@
 
 ## ✨ O que faz
 
-O Kobra Control (`kobracontrol`) é um plugin do OrcaSlicer 2.5 para impressoras Anycubic com modo LAN: a Kobra X e, em caráter experimental, a Kobra 3, Kobra 3 V2, Kobra 3 Max, Kobra S1, Kobra S1 Max e Kobra 4. Ele fala direto com a impressora pela rede local, e o Imprimir e o Enviar do próprio OrcaSlicer chegam à impressora por ele sem mudar nenhuma configuração do OrcaSlicer: o Kobra Control abre a janela de preparação dele e inicia a impressão. O modo de agentes de impressora do OrcaSlicer é opcional e o melhor é deixá-lo desligado: assim, a aba Device do OrcaSlicer mostra a página completa do Kobra Control. Ele também cria a aba **Kobra Control**, com painel, câmera, os slots de filamento do ACE, os arquivos da impressora e o Spoolman. Não precisa de conta na nuvem nem de pacotes Python extras; uma conexão opcional pela Anycubic Cloud atende impressoras sem modo LAN.
+O Kobra Control (`kobracontrol`) é um plugin do OrcaSlicer 2.5 para impressoras Anycubic com modo LAN: a Kobra X e, em caráter experimental, a Kobra 3, Kobra 3 V2, Kobra 3 Max, Kobra 3 Max V2, Kobra S1, Kobra S1 Max e Kobra 4. Ele fala direto com a impressora pela rede local, e o Imprimir e o Enviar do próprio OrcaSlicer chegam à impressora por ele sem mudar nenhuma configuração do OrcaSlicer: o Kobra Control abre a janela de preparação dele e inicia a impressão. O modo de agentes de impressora do OrcaSlicer é opcional e o melhor é deixá-lo desligado: assim, a aba Device do OrcaSlicer mostra a página completa do Kobra Control. Ele também cria a aba **Kobra Control**, com painel, câmera, os slots de filamento do ACE, os arquivos da impressora e o Spoolman. Não precisa de conta na nuvem nem de pacotes Python extras; uma conexão opcional pela Anycubic Cloud atende impressoras sem modo LAN.
 
 <p align="center">
   <picture>
@@ -64,6 +64,7 @@ A impressora diz qual é o seu modelo quando o Kobra Control entra, e o Kobra Co
 | Kobra 3, Kobra 3 Combo | 20024 | Experimental | 300 / 110 °C |
 | Kobra 3 V2 | 20027 | Experimental | 300 / 110 °C |
 | Kobra 3 Max | 20026 | Experimental | 300 / 90 °C |
+| Kobra 3 Max V2 | 20032 | Experimental | 300 / 90 °C |
 | Kobra S1, Kobra S1 Combo | 20025 | Experimental | 320 / 120 °C |
 | Kobra S1 Max | 20029 | Experimental | 350 / 120 °C (câmara 65 °C, experimental) |
 | Kobra 4 | 20028 | Experimental | 300 / 100 °C |

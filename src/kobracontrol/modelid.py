@@ -18,8 +18,8 @@ import re
 VENDOR = "Anycubic"
 # The Anycubic models with a machine profile in OrcaSlicer 2.5.3 and on main (resources/profiles/Anycubic/machine).
 WITH_PROFILE = ("Anycubic Kobra X", "Anycubic Kobra 3", "Anycubic Kobra 3 V2", "Anycubic Kobra 3 Max",
-                "Anycubic Kobra S1", "Anycubic Kobra S1 Max", "Anycubic Kobra 2 Pro", "Anycubic Kobra 2 Plus",
-                "Anycubic Kobra 2 Max")
+                "Anycubic Kobra 3 Max V2", "Anycubic Kobra S1", "Anycubic Kobra S1 Max", "Anycubic Kobra 2 Pro",
+                "Anycubic Kobra 2 Plus", "Anycubic Kobra 2 Max")
 _MODEL_ID = re.compile(r"[A-Za-z0-9_. -]{1,128}")
 MAX_PROFILE = 256 * 1024
 

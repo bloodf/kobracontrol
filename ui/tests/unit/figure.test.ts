@@ -88,7 +88,7 @@ test('colour words', () => {
 
 test('the status picture per model: the Kobra X photo, a bed slinger, an enclosed printer, else a neutral one', () => {
   eq(printerKind('20030'), 'kobra-x');
-  for (const id of ['20024', '20026', '20027', '20028', '20021', '20022', '20023']) eq(printerKind(id), 'bed', id);
+  for (const id of ['20024', '20026', '20027', '20028', '20032', '20021', '20022', '20023']) eq(printerKind(id), 'bed', id);
   for (const id of ['20025', '20029']) eq(printerKind(id), 'box', id);
   for (const id of ['', undefined, null, '99999', 'x']) eq(printerKind(id as string), 'generic', String(id));
   eq(printerKind('', 'Kobra X'), 'kobra-x', 'the model code not known yet: by the model name');

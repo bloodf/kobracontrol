@@ -31,6 +31,7 @@ started elsewhere can still be stopped.
 | Kobra 3 / Combo | 20024 | yes (firmware 2.3.3.9 and later) | 300 / 110 | 255 x 255 x 260 | ACE | `:18088/flv` | yes | experimental |
 | Kobra 3 V2 | 20027 | yes | 300 / 110 | 255 x 255 x 260 | ACE | `:18088/flv` | yes | experimental |
 | Kobra 3 Max | 20026 | yes (inferred) | 300 / 90 | 426 x 420 x 501 | ACE | `:18088/flv` | yes | experimental |
+| Kobra 3 Max V2 | 20032 | yes (inferred) | 300 / 90 | 426 x 420 x 501 | ACE | `:18088/flv` | yes | experimental |
 | Kobra S1 / Combo | 20025 | yes | 320 / 120 | 250 x 250 x 250 | ACE | `:18088/flv` | yes | experimental |
 | Kobra S1 Max | 20029 | yes (firmware 2.6.9.6, 2.7.1.4) | 350 / 120 | 350 x 350 x 350 | ACE | `:18088/flv` | yes | experimental |
 | Kobra 4 | 20028 | yes (listed by anycubic_ha_local) | 300 / 100 | 260 x 260 x 260 | ACE | `:18088/flv` | yes | experimental |
@@ -79,11 +80,13 @@ before.
 ## Sources
 
 - Model codes: anycubic_ha_local `custom_components/anycubic/anycubic_local/const.py` and Rinkhals `tools.sh`
-  (both list 20021 to 20030).
-- Bed sizes: Anycubic Slicer Next's own machine profiles (`printable_area`, `printable_height`).
+  (both list 20021 to 20030). The Kobra 3 Max V2's 20032 is the code an owner's printer reported (GitHub #245).
+- Bed sizes: Anycubic Slicer Next's own machine profiles (`printable_area`, `printable_height`). The Kobra 3 Max V2's
+  come from OrcaSlicer's machine profile (`fdm_anycubic_kobra_3_max_v2_common.json`).
 - Temperature maxima: Anycubic's published specifications (store pages and wiki). The Kobra X keeps Kobralink's
   320 / 120 (`packages/shared/src/control.ts`), because its machine profile sets none. The Kobra 2 values are the
-  cloud's `temp_limit` for a Kobra 2 Pro.
+  cloud's `temp_limit` for a Kobra 2 Pro. Anycubic's Kobra 3 Max V2 page lists a 300 °C nozzle in its specification
+  table and 350 °C elsewhere; Kobra Control keeps 300 until a tester confirms the printer takes more.
 - Payloads for the tests (`tests/test_models.py`): the Kobra 3 info report from Rinkhals `docs/firmware/mqtt.md`
   (firmware 2.3.5.3), the Kobra S1 Max reports from anycubic_ha_local `tests/fixtures` (firmware 2.6.9.6). Addresses
   and ids are replaced.
