@@ -4,6 +4,8 @@ All notable changes are listed here, in the [Keep a Changelog](https://keepachan
 
 ## [Unreleased]
 
+## [0.39.0] - 2026-12-30
+
 ### Added
 
 - Kobra 3 Max V2 (model code 20032) support, experimental. It connected read-only before. Now it can heat, move, feed and print like the Kobra 3 Max, with a 300 °C nozzle and 90 °C bed limit, a 426 x 420 x 501 mm bed and one LAN client at a time. OrcaSlicer is told the matching Kobra 3 Max V2 model id. GitHub #245, thanks @rogges107-coder.
