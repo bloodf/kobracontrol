@@ -1779,9 +1779,17 @@ def tray_pick(ctx, slot, spool, linked_id=lambda spool: ""):
 
 
 def as_loaded(slot, spool):
-    """The slot with the material of the Spoolman spool linked to it, when that spool names one."""
-    material = str((spool or {}).get("material") or "").strip()
-    return {**slot, "type": material} if material else slot
+    """The slot with the material of the Spoolman spool linked to it, when that spool names one: refined from the
+    spool's own name/preset for variants Spoolman stores as plain PLA, without downgrading a more specific slot type."""
+    raw = str((spool or {}).get("material") or "").strip()
+    if not raw:
+        return slot
+    material = printsetup.refine_material(raw, "%s %s" % (raw, (spool or {}).get("name") or ""),
+                                          (spool or {}).get("orca_preset") or "")
+    own = str(slot.get("type") or "").strip()
+    if own and printsetup.same_family(material, own) and printsetup._bare_family(material) and not printsetup._bare_family(own):
+        return slot
+    return {**slot, "type": material}
 
 
 def slicer_temp_root():
@@ -2599,7 +2607,8 @@ def job_filaments(params):
     filaments = []
     for i in range(len(trays)):
         item = info[i] if i < len(info) and isinstance(info[i], dict) else {}
-        filaments.append({"colour": str(item.get("sourceColor") or "#FFFFFF"), "type": str(item.get("filamentType") or "")})
+        typ = printsetup.refine_material(str(item.get("filamentType") or ""), filament_id=str(item.get("filamentId") or ""))
+        filaments.append({"colour": str(item.get("sourceColor") or "#FFFFFF"), "type": typ})
     return trays, filaments
 
 

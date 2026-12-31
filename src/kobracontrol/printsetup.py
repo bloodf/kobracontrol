@@ -14,8 +14,9 @@ import ace
 import gcode_check
 import kobra
 import spoolman
-from filmatch import DELTA_E_FAR, delta_e
+from filmatch import DELTA_E_FAR, GENERIC_IDS, delta_e, fillers
 from i18n import tr
+from projectsync import preset_label
 
 OPTIONS = ("auto_leveling", "vibration_compensation", "flow_calibration", "timelapse")
 FEATURES = {"auto_leveling": "auto_leveling_support", "vibration_compensation": "vibration_compensation_support",
@@ -44,13 +45,88 @@ def plate_summary(path, plate_index=1):
             png = "Metadata/plate_%d.png" % plate
             if png in names and z.getinfo(png).file_size <= THUMB_MAX:
                 out["thumbnail"] = base64.b64encode(z.read(png)).decode("ascii")
-            out["virtual"] = zip_virtual(z)
+            project = _zip_project_settings(z)
+            out["virtual"] = virtual_slots(project.get("filament_is_mixed"))
+            presets = _split_list(project.get("filament_settings_id"))
+            fids = _split_list(project.get("filament_id"))
             info = "Metadata/slice_info.config"
             if info in names and z.getinfo(info).file_size <= INFO_MAX:
-                _read_slice_info(ET.fromstring(z.read(info)), plate, out)
+                _read_slice_info(ET.fromstring(z.read(info)), plate, out, presets, fids)
     except (OSError, zipfile.BadZipFile, ET.ParseError, ValueError, KeyError, RecursionError, AttributeError):
         pass
     return _physical(out)
+
+
+_GENERIC_BY_ID = {fid: kind for kind, fid in GENERIC_IDS.items()}
+_PRESET_VARIANTS = {
+    "PLA": (
+        ("PLA High Speed", re.compile(r"\b(?:high[\s_-]*speed|(?:pla[\s_-]*hs|hs[\s_-]*pla))\b", re.I)),
+        ("PLA Matte", re.compile(r"\bmatte\b", re.I)),
+        ("PLA Silk", re.compile(r"\bsilk\b", re.I)),
+        ("PLA+", re.compile(r"(?<![a-z0-9])pla\s*\+(?![a-z0-9])|\b(?:pla[\s_-]*plus|plus[\s_-]*pla)\b", re.I)),
+        ("PLA Marble", re.compile(r"\bmarble\b", re.I)),
+        ("PLA Glow", re.compile(r"\bglow\b", re.I)),
+        ("PLA Galaxy", re.compile(r"\bgalaxy\b", re.I)),
+        ("PLA Metal", re.compile(r"\bmetal\b", re.I)),
+        ("PLA Wood", re.compile(r"\bwood\b", re.I)),
+        ("PLA SE", re.compile(r"\bpla[\s_-]+se\b", re.I)),
+    ),
+    "PETG": (
+        ("PETG+", re.compile(r"(?<![a-z0-9])petg\s*\+(?![a-z0-9])|\b(?:petg[\s_-]*plus|plus[\s_-]*petg)\b", re.I)),
+    ),
+    "ABS": (
+        ("ABS+", re.compile(r"(?<![a-z0-9])abs\s*\+(?![a-z0-9])|\b(?:abs[\s_-]*plus|plus[\s_-]*abs)\b", re.I)),
+    ),
+}
+_LIST_FIELD = re.compile(r'(?:\s*"((?:[^"\\]|\\.)*)"\s*|([^;"]*));')
+_LIST_ESCAPES = {r'\"': '"', r"\\": "\\", r"\n": "\n", r"\r": "\r"}
+
+
+def _split_list(value):
+    """Items of an OrcaSlicer settings list (JSON list or ';'-joined text, quoted when needed), keeping positions."""
+    if isinstance(value, list):
+        return [str(v or "").strip() for v in value]
+    text = "" if value is None else str(value)
+    if not text:
+        return []
+    if '"' not in text:
+        return [item.strip() for item in text.split(";")]
+    text += ";"
+    out, pos = [], 0
+    while pos < len(text):
+        m = _LIST_FIELD.match(text, pos)
+        if not m:
+            return out + [""] * text.count(";", pos)
+        quoted, plain = m.groups()
+        out.append(plain.strip() if quoted is None else re.sub(r"\\.", lambda e: _LIST_ESCAPES.get(e[0], e[0]), quoted))
+        pos = m.end()
+    return out
+
+
+def _bare_family(typ):
+    fam = ace.material_family(typ)
+    return fam if typ and ace.normalize_material(typ) == fam else ""
+
+
+def refine_material(base_type, *names, filament_id=""):
+    """Refine a bare slicer filament_type ('PLA', 'PETG', 'ABS') from its preset id or preset/spool name when
+    OrcaSlicer folds the variant ('PLA Matte', 'PLA High Speed', 'PLA+', 'PLA Silk', ...) into the base polymer.
+    Already-specific types ('PLA-CF', 'PLA+', 'PLA Matte') and names carrying CF/GF fillers stay untouched."""
+    typ = str(base_type or "").strip()
+    fam = _bare_family(typ)
+    if not fam:
+        return typ
+    by_id = _GENERIC_BY_ID.get(str(filament_id or "").strip(), "")
+    if by_id and ace.material_family(by_id) == fam and not fillers(by_id) and not _bare_family(by_id):
+        return by_id
+    for raw in names:
+        label = preset_label(raw)
+        if not label or fillers(label):
+            continue
+        for kind, pattern in _PRESET_VARIANTS.get(fam, ()):
+            if pattern.search(label):
+                return kind
+    return typ
 
 
 def virtual_slots(flags):
@@ -59,15 +135,20 @@ def virtual_slots(flags):
     return [i for i, f in enumerate(flags) if f is True or str(f).strip() == "1"]
 
 
-def zip_virtual(z):
-    """virtual_slots of a .3mf's project settings: [] when they are absent, over INFO_MAX or not JSON, so an optional,
-    damaged file never costs the slice info."""
+def _zip_project_settings(z):
     try:
         with z.open("Metadata/project_settings.config") as f:
             raw = f.read(INFO_MAX + 1)
-        return virtual_slots(json.loads(raw).get("filament_is_mixed")) if len(raw) <= INFO_MAX else []
+        data = json.loads(raw) if len(raw) <= INFO_MAX else None
+        return data if isinstance(data, dict) else {}
     except (KeyError, ValueError, AttributeError, RecursionError, OSError, zipfile.BadZipFile):
-        return []
+        return {}
+
+
+def zip_virtual(z):
+    """virtual_slots of a .3mf's project settings: [] when they are absent, over INFO_MAX or not JSON, so an optional,
+    damaged file never costs the slice info."""
+    return virtual_slots(_zip_project_settings(z).get("filament_is_mixed"))
 
 
 def _physical(out):
@@ -121,6 +202,8 @@ def gcode_summary(path):
     metres = [max(0.0, _num(m)) / 1000 for m in values.get("filament used [mm]", "").split(",") if m.strip()]
     types = [t.strip() for t in values.get("filament_type", "").split(";")]
     colours = [c.strip() for c in values.get("filament_colour", "").split(";")]
+    presets = _split_list(values.get("filament_settings_id"))
+    fids = _split_list(values.get("filament_id"))
     out["virtual"] = virtual_slots(values.get("filament_is_mixed"))
     skip = set(out["virtual"])   # a virtual slot's share is in its components' grams: never counted twice
     out["grams"] = round(sum(g for i, g in enumerate(grams) if i not in skip), 2)
@@ -131,7 +214,10 @@ def gcode_summary(path):
     for i, typ in enumerate(types if any(types) else []):
         used = grams[i] if i < len(grams) else 0.0
         if (used > 0) if grams else (not named or i in named):
-            out["filaments"][i] = {"type": typ, "colour": colours[i] if i < len(colours) else "", "grams": used}
+            preset = presets[i] if i < len(presets) else ""
+            fid = fids[i] if i < len(fids) else ""
+            out["filaments"][i] = {"type": refine_material(typ, preset, filament_id=fid),
+                                   "colour": colours[i] if i < len(colours) else "", "grams": used}
     estimate = gcode_check.swap_estimate(path, values, out["seconds"], out["grams"], out["metres"], skip)
     if estimate:
         out["kobra_x"] = estimate
@@ -184,7 +270,7 @@ def mixed_ids(p):
     return {i for i in (_num(m.get("id"), int) - 1 for m in p.iter("mixed_filament")) if i >= 0}
 
 
-def _read_slice_info(root, plate, out):
+def _read_slice_info(root, plate, out, presets=(), fids=()):
     for p in root.iter("plate"):
         meta = {m.get("key"): m.get("value") for m in p.iter("metadata")}
         if meta.get("index") != str(plate):
@@ -197,8 +283,10 @@ def _read_slice_info(root, plate, out):
             index = _num(f.get("id"), int) - 1
             if index >= 0:
                 grams = max(0.0, _num(f.get("used_g")))
-                out["filaments"][index] = {"type": str(f.get("type") or ""), "colour": str(f.get("color") or ""),
-                                           "grams": grams}
+                preset = presets[index] if index < len(presets) else ""
+                fid = fids[index] if index < len(fids) else ""
+                out["filaments"][index] = {"type": refine_material(str(f.get("type") or ""), preset, filament_id=fid),
+                                           "colour": str(f.get("color") or ""), "grams": grams}
                 if index not in out["virtual"]:   # a virtual slot's share is in its components': never counted twice
                     total += grams
                     out["metres"] += max(0.0, _num(f.get("used_m")))
@@ -219,7 +307,11 @@ def job_filaments(trays, described, plate):
         sliced = plate["filaments"].get(i, {})
         told = described[i] if i < len(described) else {}
         colour = hex6(told.get("colour")) or hex6(sliced.get("colour")) or "#FFFFFF"
-        typ = str(told.get("type") or sliced.get("type") or "")
+        told_type, sliced_type = str(told.get("type") or ""), str(sliced.get("type") or "")
+        if told_type and sliced_type and same_family(told_type, sliced_type) and _bare_family(told_type) and not _bare_family(sliced_type):
+            typ = sliced_type
+        else:
+            typ = told_type or sliced_type
         out.append({"index": i, "colour": colour, "type": typ, "family": ace.material_family(typ),
                     "material": ace.normalize_material(typ) if typ else "",
                     "grams": round(sliced.get("grams", 0.0), 2)})
@@ -394,6 +486,26 @@ def spool_links(spools, bindings):
         if s:
             out[g] = {"name": " ".join(x for x in (s.get("vendor"), s.get("name")) if x) or s.get("material") or "Spoolman",
                       "fraction": _fraction(s.get("remaining"), s.get("initial"))}
+    return out
+
+
+def spool_slots(slots, spools, bindings):
+    """slots with any untagged bare-family slot ('PLA' on an ACE with no tag) refined from its linked Spoolman spool's
+    same-family variant ('Matte PLA Tan' -> 'PLA Matte'), never overriding an RFID tag or changing material family."""
+    by_id = spoolman.active_by_id(spools or [])
+    if not by_id or not bindings:
+        return slots
+    out = []
+    for s in slots:
+        sp = by_id.get(_int(bindings.get(s.get("global_index"))))
+        own = str(s.get("type") or "").strip()
+        if sp and own and not s.get("tag") and _bare_family(own):
+            raw = str(sp.get("material") or "").strip()
+            if not raw or same_family(raw, own):
+                refined = refine_material(own, "%s %s" % (raw or own, sp.get("name") or ""), sp.get("orca_preset") or "")
+                if refined != own:
+                    s = {**s, "type": refined}
+        out.append(s)
     return out
 
 

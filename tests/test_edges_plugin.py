@@ -2361,6 +2361,18 @@ class JobParams(unittest.TestCase):
         self.assertEqual(filaments[1:], [{"colour": "#FFFFFF", "type": ""}] * 4)
         self.assertEqual(plugin.job_filaments(types.SimpleNamespace()), ([], []))
 
+    def test_job_filaments_and_as_loaded_refine_variants(self):
+        params = types.SimpleNamespace(
+            ams_mapping="[0, 1]",
+            ams_mapping_info='[{"sourceColor": "#101010", "filamentType": "PLA", "filamentId": "OFmY0l6t"},'
+                             ' {"sourceColor": "#FFFFFF", "filamentType": "PLA", "filamentId": "OFmpMwxS"}]')
+        _, filaments = plugin.job_filaments(params)
+        self.assertEqual(filaments, [{"colour": "#101010", "type": "PLA Matte"},
+                                     {"colour": "#FFFFFF", "type": "PLA High Speed"}])
+        self.assertEqual(plugin.as_loaded({"type": "PLA Matte"}, {"material": "PLA", "name": "Black"})["type"], "PLA Matte")
+        self.assertEqual(plugin.as_loaded({"type": "PLA"}, {"material": "PLA", "name": "Matte Black"})["type"], "PLA Matte")
+        self.assertEqual(plugin.as_loaded({"type": "PLA"}, {"material": "PETG", "name": "Clear"})["type"], "PETG")
+
     def test_job_task_needs_the_setting_for_untested_options(self):
         params = types.SimpleNamespace(task_bed_leveling=True, task_flow_cali=True, task_record_timelapse=True)
         self.assertEqual(plugin.job_task(params, {}), {"auto_leveling": True, "vibration_compensation": False,
