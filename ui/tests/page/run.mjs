@@ -5631,13 +5631,23 @@ function FITS(id) {
   return cards.length;
 }
 `;
-// 1040 px: a grid of 1008 px, about the narrowest that is still edited (narrow-at 1000), where 4 columns are about 325 px.
-for (const [lang, size, holderOnly, long] of [['en', [1040, 900], true, false], ['en', [1280, 900], true, false], ['en', [1920, 1080], true, false], ['en', [1040, 900], false, false],
-  ['de', [1040, 900], true, true]])
-  test(`dashboard: Filament resizes to 4 columns and keeps it after a reload (${holderOnly ? 'holder, 4 slots' : 'holder and ACE'}, ${lang}${long ? ', long names' : ''}, ${size.join('x')})`, DASH_JS + HOLDER4 + `
+// Near the edge where the grid stops being edited (narrow-at 1000), where 4 columns are about 322 px: the window is the
+// grid wanted plus the page's 32 px of padding and the root scrollbar, overlay (0 px, as on macOS) or classic (15 px, as
+// on Linux, where a 1040 px window left a 993 px grid). The scrollbar is drawn so on any system, and both widths are
+// measured. The wide windows keep the system's own scrollbar.
+const BAR = px => `document.addEventListener('DOMContentLoaded', () => { const s = document.createElement('style');
+  s.textContent = '::-webkit-scrollbar { width: ${px}px; height: ${px}px; } ::-webkit-scrollbar-thumb { background: #888; }'; document.head.append(s); });`;
+for (const [lang, grid, bar, holderOnly, long] of [['en', 1008, 0, true, false], ['en', 1008, 15, true, false], ['en', 1000, 0, true, false], ['en', 1000, 15, true, false],
+  ['en', [1280, 900], null, true, false], ['en', [1920, 1080], null, true, false], ['en', 1000, 0, false, false], ['en', 1000, 15, false, false],
+  ['de', 1000, 0, true, true], ['de', 1000, 15, true, true]]) {
+  const size = bar === null ? grid : [grid + 32 + bar, 900];
+  const where = bar === null ? size.join('x') : `grid ${grid} px, ${bar ? 'classic' : 'overlay'} scrollbar, ${size.join('x')}`;
+  test(`dashboard: Filament resizes to 4 columns and keeps it after a reload (${holderOnly ? 'holder, 4 slots' : 'holder and ACE'}, ${lang}${long ? ', long names' : ''}, ${where})`, DASH_JS + HOLDER4 + `
   const STATUS = () => post({type: 'status', data: ${holderOnly} ? VIEW({mode: 'toolhead', slots: HOLDER4(${long}), ace_units: [], loaded_slot: 2}) : VIEW()});
   await connect(); await STORE(MINE5); await STATUS(); await PRESETS(${holderOnly} ? 4 : 7, ${long});
-  assert(!q('.oui-dash-grid[data-narrow]'), 'a grid that is edited: ' + q('.oui-dash-grid').getBoundingClientRect().width);
+  const width = q('.oui-dash-grid').getBoundingClientRect().width, bar = innerWidth - document.documentElement.clientWidth;
+  if (${bar !== null}) eq([bar, width], [${bar}, ${grid}], 'the scrollbar and the grid as sized');
+  assert(!q('.oui-dash-grid[data-narrow]'), 'a grid that is edited: ' + width + ' px, scrollbar ' + bar + ' px');
   const slots = FITS('ace');
   eq(slots, ${holderOnly} ? 4 : 7, 'every slot is shown');
   await edit();
@@ -5659,7 +5669,8 @@ for (const [lang, size, holderOnly, long] of [['en', [1040, 900], true, false], 
   eq(col('ace'), '1 / span 4', 'still 4 columns after a reload');
   eq(FITS('ace'), ${holderOnly} ? 4 : 7, 'and every slot fits');
   assert(qa('.oui-slot button', cell('ace')).every(b => b.getAttribute('aria-label') || text(b)), 'every slot button has a name');
-` });
+`, ...(bar === null ? {} : { init: BAR(bar) }) });
+}
 
 test('dashboard: widget content follows its size: the camera keeps its shape, the log shows more lines, temperatures go compact', DASH_JS + `
   await READY(WITH_LOG);
