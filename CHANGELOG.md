@@ -4,6 +4,11 @@ All notable changes are listed here, in the [Keep a Changelog](https://keepachan
 
 ## [Unreleased]
 
+### Fixed
+
+- LAN camera: the Kobra Control tab's built-in player no longer stays on "Starting the camera…" while the printer's stream keeps coming. When the player fell more than 1 s behind, it jumped to 0.1 s before the newest frame. A 6.67 fps stream, as in that report, has no next frame there, so a web view could wait at that spot, and the player jumped again about every second. It now jumps to half a second before the newest frame, and not again until the picture has moved. When the stream keeps coming but the picture stays still for 10 seconds, the camera switches to ffmpeg, as when the player can't play the stream at all; without a usable ffmpeg it says so. A pause in the stream, a hidden page or a player that isn't playing doesn't count. Tested in headless Chrome and with a simulated player only, not in OrcaSlicer's Linux Snap or with a printer. GitHub #248, thanks @einherrmerlin.
+- LAN camera through ffmpeg: a camera slower than 30 frames a second no longer drops to about one picture every 5 seconds. ffmpeg repeats such a camera's frames to make 30 a second, and a repeated frame is the same JPEG. The page never confirmed a picture it already showed, so Kobra Control waited 5 seconds before it sent the next one. The page now confirms it at once, so the picture keeps the camera's own rate, a still scene doesn't hold it up, and the next change shows at once. A new picture is still sent only after the page has shown the last one, and the ffmpeg command is unchanged. Tested in headless Chrome with simulated 6.67 fps pictures only. GitHub #249, thanks @einherrmerlin.
+
 ## [0.39.2] - 2026-12-31
 
 ### Fixed

@@ -412,7 +412,10 @@ function onMessage(m: any): void {
     // s.now too: the countdown is retry_at minus now, and the 1 s clock can lag behind in a throttled tab.
     case 'offline': s.offline = String(m.error ?? ''); s.quiet = m.quiet === true; s.lastSeen = Number(m.last_seen) || 0;
       s.retryAt = Number(m.retry_at) || 0; s.now = Date.now(); break;
-    case 'frame': s.frame = m.image; s.video = false; s.camError = ''; s.camReason = ''; break;
+    // The picture on screen again (ffmpeg repeats a slow camera's frames, a still scene): its <img> loads nothing new, so
+    // no load acknowledges it there, and the plugin would hold the next one ACK_TIMEOUT s (#249).
+    case 'frame': if (m.image === s.frame && !s.video) bridge.post({ type: 'frame_ack' });
+      s.frame = m.image; s.video = false; s.camError = ''; s.camReason = ''; break;
     case 'camera_error': if (s.camOn) { s.camError = String(m.error ?? ''); s.camReason = String(m.reason ?? 'failed'); s.frame = ''; s.video = false; } break;
     case 'requirements': s.requirements = Array.isArray(m.items) ? m.items : []; s.checking = m.checking === true;
       s.copies = Array.isArray(m.copies) ? m.copies.filter((c: any) => typeof c?.path === 'string').map((c: any) => ({ path: c.path, version: String(c.version ?? '') })) : []; break;

@@ -194,7 +194,8 @@ Kobra Control shows up to 30 frames a second on every one of these paths:
 | H.264 over RTSP, HTTPS, or with a user name and password | ffmpeg copies the video into the built-in player without decoding it: the stream's own rate, next to no CPU | needed |
 | Anything else: MJPEG over HTTPS or with a login, H.265, a system without H.264 playback | ffmpeg turns it into pictures, up to 30 a second and 1280 pixels wide. This one uses the CPU | needed |
 
-When one way can't play the stream, Kobra Control goes on to the next by itself. OrcaSlicer may then ask about ffmpeg
+When one way can't play the stream, Kobra Control goes on to the next by itself. That includes a built-in player that
+gets the stream but shows no moving picture for 10 seconds, as a Linux web view can. OrcaSlicer may then ask about ffmpeg
 twice, because the two ffmpeg commands differ.
 
 **30 is the most Kobra Control shows, not what every camera sends.** On stock firmware in LAN mode the printer encodes

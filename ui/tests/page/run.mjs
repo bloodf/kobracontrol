@@ -1618,6 +1618,116 @@ test('camera: delta frames before a keyframe are skipped, and a long burst still
   assert(!last('video_error'), 'no failure reported');
 `);
 
+// GitHub #248: the Kobra X stream at 6.67 fps (a frame every 150 ms, a keyframe every 1.5 s), one fragment per message
+// as Relay sends it at that rate, `loops` times over (5.4 s each).
+const camera667 = loops => JSON.parse(execFileSync('python3', ['-c', `import base64, json, sys
+sys.path.insert(0, "src/kobracontrol")
+import fmp4
+remux, events, out, now = fmp4.Remuxer(), [], [], [0.0]
+for n, (kind, ts, body) in enumerate(t for _ in range(${loops}) for t in fmp4.FlvReader().feed(open("tests/kobra_x_camera.flv", "rb").read()) if t[0] == 9 and (t[2][1] == 1 or _ == 0)):
+    cts = int.from_bytes(body[2:5], "big", signed=True)
+    remux._config(body[5:], events) if body[1] == 0 else remux._frame((n * 150, cts, body[0] >> 4 == 1, body[5:]), events)
+batch = fmp4.FragmentBatch(lambda e: out.append((now[0], e)), lambda: now[0])
+for n, e in enumerate(events):
+    now[0] = n * 0.15
+    batch.add(e)
+b = lambda x: base64.b64encode(x).decode()
+print(json.dumps({"codec": out[0][1][1], "init": b(out[0][1][2]), "frames": len(events) - 1,
+                  "media": [{"at": at * 1000, "data": b(e[1]), "key": e[2]} for at, e in out[1:]]}))`], { cwd: repo, encoding: 'utf8', maxBuffer: 64 << 20 }));
+const PACED = `
+  async function paced(cam, v) {   // the messages at Relay's pace; the seeks the page makes meanwhile
+    const seeks = [], began = performance.now();
+    v.addEventListener('seeking', () => seeks.push(+(performance.now() - began).toFixed(0)));
+    await post({type: 'video', codec: cam.codec, init: cam.init});
+    for (const m of cam.media) {
+      await new Promise(r => setTimeout(r, Math.max(0, began + m.at - performance.now())));
+      __t.handler({type: 'video', data: m.data, key: m.key});
+    }
+    return seeks;
+  }`;
+
+test('camera: a 6.67 fps stream plays live without seeking (#248)', PACED + `
+  await ready(VIEW());
+  await click(byTest('camera'));
+  await until(() => last('video_reset'), 'player attached');
+  const cam = ${JSON.stringify(camera667(2))};
+  assert(cam.media.length === cam.frames, 'one fragment per message at 6.67 fps: ' + cam.media.length + ' for ' + cam.frames);
+  const v = q('[data-test="cam-video"]');
+  const seeks = await paced(cam, v);
+  await until(() => v.currentTime > cam.frames * 0.15 - 1.5, 'played: ' + v.currentTime);
+  const end = v.buffered.end(v.buffered.length - 1);
+  assert(end - v.currentTime <= 1.1, 'live: ' + v.currentTime + ' of ' + end);
+  eq(seeks, [], 'no jumps back to live');
+  assert(!last('video_error') && !v.error && !q('.cam-empty') && !v.classList.contains('cam-hidden'), 'shown, no failure');
+`);
+
+test('camera: media that keeps coming while the picture never moves goes to ffmpeg once (#248)', PACED + `
+  await ready(VIEW());
+  await click(byTest('camera'));
+  await until(() => last('video_reset'), 'player attached');
+  // A web view whose decoder never starts (the Snap's WebKitGTK: play() taken, readyState 2, no playing event)
+  const v = q('[data-test="cam-video"]');
+  v.autoplay = false; v.play = () => Promise.resolve();
+  Object.defineProperty(v, 'paused', { get: () => false });
+  const seeks = await paced(${JSON.stringify(camera667(3))}, v);   // 16 s
+  assert(seeks.length <= 1, 'one jump back to live at most, not one a second: ' + seeks);
+  eq(sent().filter(m => m.type === 'video_error').length, 1, 'video_error once, after about 10 s of media (t=' + v.currentTime +
+    ' readyState=' + v.readyState + ' hidden=' + document.hidden + ' seeks=' + seeks + ')');
+  assert(q('.cam-empty') && v.classList.contains('cam-hidden'), 'never shown as playing');
+  await post({type: 'frame', image: PNG});   // the plugin's ffmpeg pictures take over
+  await until(() => q('.cam-view img') && !q('.cam-empty'), 'the fallback picture shows');
+`);
+
+// GitHub #249: ffmpeg at fps=30 repeats each frame of a 6.67 fps camera (a still scene repeats them all), and the plugin
+// (camera.Camera._send) sends the latest picture only once the last one was acknowledged, else ACK_TIMEOUT (5 s) later.
+const CAMERA_FFMPEG = `
+  const pics = [];
+  const pic = n => pics[n] ??= (() => { const c = document.createElement('canvas'); c.width = 64; c.height = 36;
+    const g = c.getContext('2d'); g.fillStyle = 'hsl(' + (n * 47 % 360) + ' 80% 50%)'; g.fillRect(0, 0, 64, 36);
+    g.fillStyle = '#000'; g.fillText(String(n), 8, 22); return c.toDataURL('image/jpeg', 0.8); })();
+  const acks = () => sent().filter(m => m.type === 'frame_ack').length;
+  // ms of the camera; source(t): the picture the camera has at t ms. What the page got: [ms, picture] per message.
+  async function ffmpeg(ms, source) {
+    const out = [], began = performance.now();
+    let latest = null, lastOut = -1, awaiting = false, sentAt = -1e9, due = 0, acked = acks();
+    while (performance.now() - began < ms) {
+      const t = performance.now() - began, n = Math.floor(t / (1000 / 30));
+      if (n > lastOut) { lastOut = n; latest = pic(source(t)); }   // fps=30: one JPEG per 33 ms, a repeat is byte-identical
+      if (acks() > acked) { acked = acks(); awaiting = false; }
+      if (latest && !(awaiting && t - sentAt < 5000) && t >= due) {
+        __t.handler({type: 'frame', image: latest});
+        out.push([t, latest]); latest = null; awaiting = true; sentAt = t; due = Math.max(due, t - 1000 / 60) + 1000 / 30;
+      }
+      await sleep(4);
+    }
+    return out;
+  }
+  const changes = out => out.filter((m, i) => i === 0 || m[1] !== out[i - 1][1]).map(m => m[0]);
+  const longest = ts => Math.max(...ts.map((t, i) => (i ? t - ts[i - 1] : 0)));`;
+
+test('camera: ffmpeg pictures of a 6.67 fps camera come at its rate, repeats acknowledged at once (#249)', CAMERA_FFMPEG + `
+  await ready(VIEW());
+  await click(byTest('camera'));
+  const out = await ffmpeg(6000, t => Math.floor(t / 150));
+  const shown = changes(out), gap = longest(shown);
+  assert(shown.length >= 6 * 5.5, 'pictures shown: ' + shown.length + ' in 6 s');
+  assert(gap < 400, 'longest wait for a new picture: ' + gap.toFixed(0) + ' ms');
+  assert(acks() <= out.length && acks() >= out.length - 1, 'one acknowledgement per picture: ' + acks() + ' for ' + out.length);
+  assert(q('.cam-view img') && q('.cam-view img').src === out[out.length - 1][1], 'the latest picture is on screen');
+`);
+
+test('camera: a still picture keeps being acknowledged, so the next change shows at once (#249)', CAMERA_FFMPEG + `
+  await ready(VIEW());
+  await click(byTest('camera'));
+  const out = await ffmpeg(7000, t => (t < 6000 ? 0 : 1));   // nothing moves for 6 s, then it does
+  const changed = out.find(m => m[1] === pic(1));
+  assert(changed && changed[0] - 6000 < 200, 'the change went out ' + (changed ? (changed[0] - 6000).toFixed(0) + ' ms' : 'never') + ' after it happened');
+  const still = out.filter(m => m[0] < 6000).map(m => m[0]);
+  assert(longest(still) < 400, 'no ACK_TIMEOUT hold on the still picture: ' + longest(still).toFixed(0) + ' ms');
+  assert(acks() <= out.length, 'never more acknowledgements than pictures: ' + acks() + ' for ' + out.length);
+  await until(() => q('.cam-view img') && q('.cam-view img').src === pic(1), 'the new picture is on screen');
+`);
+
 test('the camera starts on only when the saved setting says so', `
   await connect();
   await post(CONFIG({settings: {...SETTINGS, camera_enabled: true}}));

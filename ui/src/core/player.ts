@@ -6,6 +6,10 @@ type MS = typeof MediaSource;
 const W = window as unknown as { ManagedMediaSource?: MS; MediaSource?: MS };
 const Source = (): MS | undefined => W.ManagedMediaSource ?? W.MediaSource;
 const LIVE_LAG_S = 1.0, KEEP_S = 10, MAX_QUEUE = 150, OPEN_MS = 5000;   // 150 messages: 5 s of 30 fps sent one by one
+// Back to live, LIVE_AHEAD_S before the end: three frames of a 6.67 fps stream to play (0.1 s left none, and WebKitGTK
+// stayed at readyState 2). Media that keeps coming while the picture stays still for STUCK_MS: this web view can't play
+// the stream, the plugin's ffmpeg takes over. A pause in the media longer than GAP_MS starts that count again (#248).
+const LIVE_AHEAD_S = 0.5, STUCK_MS = 10000, GAP_MS = 2000;
 
 /** The page can play the Kobra X stream (H.264 High) itself; sent in every lease. */
 export function playable(): boolean {
@@ -28,8 +32,15 @@ export class Player {
   private waitKey = true;     // after an init or dropped fragments the decoder can only start at a keyframe
   private askedReset = false;
   private openTimer = 0;
+  private jumped = false;   // sent back to live and not played since: not again, or each append seeks while it starts
+  private seen = 0;         // where the picture was last seen (or sent)
+  private since = 0;        // when it last moved, or media came after a pause; 0: no media yet
+  private mediaAt = 0;      // when the last media came
   private readonly onError = () => this.fail();
-  constructor(private video: HTMLVideoElement, private on: PlayerEvents) {
+  private readonly video: HTMLVideoElement;
+  private readonly on: PlayerEvents;
+  constructor(video: HTMLVideoElement, on: PlayerEvents) {   // plain fields: node --test strips types only
+    this.video = video; this.on = on;
     video.addEventListener('playing', () => { if (this.ms) on.playing(); });
     video.addEventListener('error', this.onError);
   }
@@ -43,6 +54,7 @@ export class Player {
     this.ms = ms;
     this.queue = [{ buf: bytes(init), key: true, init: true }];
     this.waitKey = true; this.askedReset = false;
+    this.jumped = false; this.seen = this.since = this.mediaAt = 0;
     const ended = () => { if (this.ms === ms) this.fail(); };   // closed by anyone but close()
     this.openTimer = window.setTimeout(() => { if (this.ms === ms && !this.sb) this.fail(); }, OPEN_MS);   // never opened
     ms.addEventListener('sourceopen', () => {
@@ -69,6 +81,9 @@ export class Player {
     }
     if (this.waitKey && !key) return;
     this.waitKey = false;
+    const now = performance.now();
+    if (!this.mediaAt || now - this.mediaAt > GAP_MS) this.since = now;   // the first media, or after a pause: no reason to have moved
+    this.mediaAt = now;
     if (this.queue.length >= MAX_QUEUE) {   // too far behind: keep only a not yet appended init segment
       this.queue = this.queue.filter(p => p.init); this.waitKey = !key; if (!key) return;
     }
@@ -79,8 +94,14 @@ export class Player {
   private pump(): void {
     const sb = this.sb, v = this.video;
     if (!sb || sb.updating || !this.ms || this.ms.readyState !== 'open') return;
-    const b = sb.buffered, end = b.length ? b.end(b.length - 1) : 0;
-    if (end && end - v.currentTime > LIVE_LAG_S) v.currentTime = end - 0.1;   // fell behind: back to live
+    const b = sb.buffered, end = b.length ? b.end(b.length - 1) : 0, t = v.currentTime, now = performance.now();
+    if (t > this.seen + 0.01) { this.seen = t; this.since = now; this.jumped = false; }   // it plays (not a seek's rounding)
+    else if (v.paused || document.hidden) this.since = now;   // not asked to play, or not on screen: not stuck
+    else if (end && this.since && now - this.since > STUCK_MS) { this.fail(); return; }
+    if (end && end - t > LIVE_LAG_S && !this.jumped) {   // fell behind: back to live, inside what is buffered
+      v.currentTime = this.seen = Math.max(b.start(b.length - 1), end - LIVE_AHEAD_S);
+      this.jumped = true;
+    }
     try {
       if (b.length && v.currentTime - b.start(0) > KEEP_S * 2) sb.remove(0, v.currentTime - KEEP_S);
       else if (this.queue.length) { sb.appendBuffer(this.queue[0].buf); this.queue.shift(); }   // shifted only once accepted
