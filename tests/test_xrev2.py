@@ -120,6 +120,7 @@ class FailedClaimSave(unittest.TestCase):
     def test_observe_returns_nothing_without_a_saved_claim(self):
         path = ledger_file(self)
         a = usage.Ledger(usage.LedgerStore(path, log=lambda m: None))
+        self.addCleanup(a.close)   # before its folder goes: Windows cannot remove the open owner lock
         job = usage.Job("192.0.2.10", "part.gcode", {0: 2.0}, {0: 7})
         a.add(job)
         a.observe(job.host, "printing", job.path)
@@ -130,6 +131,7 @@ class FailedClaimSave(unittest.TestCase):
     def test_due_returns_nothing_without_a_saved_claim(self):
         path = ledger_file(self)
         a = usage.Ledger(usage.LedgerStore(path, log=lambda m: None))
+        self.addCleanup(a.close)   # before its folder goes: Windows cannot remove the open owner lock
         job = usage.Job("192.0.2.10", "part.gcode", {0: 2.0}, {0: 7})
         a.add(job)
         a.observe(job.host, "printing", job.path)

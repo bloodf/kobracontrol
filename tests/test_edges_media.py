@@ -458,7 +458,8 @@ class CameraEdges(unittest.TestCase):
         self.assertIn("kill", proc.calls)
 
     def test_stderr_tail_is_the_last_non_empty_line(self):
-        def popen(cmd, stdin, stdout, stderr):
+        def popen(cmd, stdin, stdout, stderr, **kw):
+            self.assertEqual(kw, camera.NO_WINDOW)   # Windows: creationflags, so ffmpeg opens no console window
             os.write(stderr, b"first\nlast line \xff\n\n")
             return FakeProc()
         cam = self.make(popen=popen)
