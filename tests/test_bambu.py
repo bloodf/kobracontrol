@@ -276,6 +276,32 @@ class PushStatus(unittest.TestCase):
         trays = self.spooler_trays(list(cases))
         self.assertEqual({k: t["tray_type"] for k, t in zip(cases, trays)}, cases)
 
+    def test_a_presets_own_type_when_orcaslicer_reads_it_as_the_slots(self):
+        """GitHub #247 regression: Goofoo's PLA Silk and PETG HF presets are typed "PLA Silk" and "PETG HF" (OrcaSlicer
+        2.5.4 profiles), so with such a Spooler or user preset's id the slice says "PLA Silk" and tray_type must too.
+        Generic and Anycubic variants are typed "PLA" and stay so; another type (PLA-CF, PET), a type without the
+        preset's id, or none at all leave slicer_type of the slot's material."""
+        cases = [   # slot material, pick -> tray_type
+            ("PLA", {"id": "SPL1", "preset_type": "PLA Silk"}, "PLA Silk"),
+            ("PLA Matte", {"id": "SPL1", "preset_type": "PLA Silk"}, "PLA Silk"),
+            ("PETG", {"id": "P1", "preset_type": " PETG HF "}, "PETG HF"),
+            ("PLA Matte", {"id": "SPL1", "preset_type": "PLA"}, "PLA"),
+            ("PLA", {"id": "SPL1", "preset_type": "PLA-CF"}, "PLA"),
+            ("PETG", {"id": "SPL1", "preset_type": "PET"}, "PETG"),
+            ("PLA", {"id": "SPL1", "preset_type": "PETG HF"}, "PLA"),
+            ("PLA", {"id": "", "preset_type": "PLA Silk"}, "PLA"),
+            ("PLA Silk", {"id": "SPL1"}, "PLA"),
+            ("PA6-CF", {"id": "SPL1", "preset_type": "PA6-CF"}, "PA6-CF"),
+        ]
+        trays = self.spooler_trays([c[0] for c in cases])[:len(cases)]
+        self.assertEqual([t["tray_type"] for t in trays], [bambu.slicer_type(c[0]) for c in cases])   # no preset type
+        boxes = [{"id": n // 4, "slots": [{"index": i, "status": 5, "type": c[0], "color": [10, 20, 30]}
+                                          for i, c in enumerate(cases[n:n + 4])]} for n in range(0, len(cases), 4)]
+        p = self.push(boxes=boxes, preferred=lambda s: {"type": cases[s["global_index"]][0], **cases[s["global_index"]][1]})
+        got = [t for unit in p["ams"]["ams"] for t in unit["tray"]][:len(cases)]
+        self.assertEqual([t["tray_type"] for t in got], [c[2] for c in cases])
+        self.assertEqual([t["tray_info_idx"] for t in got], [c[1]["id"] or bambu.generic_filament_id(c[0]) for c in cases])
+
     def test_remaining_percent(self):   # DevFilaSystem.cpp:783-789 tray "remain"; :450 calibrate_remain_flag
         box = {"id": 0, "slots": [{"index": 0, "status": 5, "type": "PLA", "color": [1, 2, 3], "consumables_percent": 37},
                                   {"index": 1, "status": 5, "type": "PLA", "color": [1, 2, 3]}]}

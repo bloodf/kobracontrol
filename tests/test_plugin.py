@@ -619,11 +619,11 @@ class Agent(Base):
             svc.target = service.Target("10.9.9.9")
         self.assertEqual(list(self.agent._bound_spools()), [0])
 
-    def linked_trays(self, users, spool, users_error=None):
-        """Connect with slot 0 linked to `spool`, the user presets `users` and Spooler's preset for the spool; the
-        trays of the next status push."""
+    def linked_trays(self, users, spool, users_error=None, spooler_type=""):
+        """Connect with slot 0 linked to `spool`, the user presets `users` and Spooler's preset for the spool (its
+        filament_type spooler_type); the trays of the next status push."""
         name = "_local/spooler/Acme PLA Red @Anycubic Kobra X"
-        mine = {"name": name, "bundle_id": "spooler", "vendor": "Acme", "colour": "#FF0000"}
+        mine = {"name": name, "bundle_id": "spooler", "vendor": "Acme", "colour": "#FF0000", "type": spooler_type}
         profiles = {"version": 1, "filaments": {"9": {"Anycubic Kobra X": name}}, "ids": {name: "SPL0123456789"}}
         spool = {"id": 5, "filament_id": 9, "vendor": "Acme", "material": "PLA", "colour": "#FE0101", **spool}
         with mock.patch.object(plugin, "filament_catalog", return_value=([mine], "Anycubic Kobra X")), \
@@ -638,10 +638,11 @@ class Agent(Base):
             msg = wait(lambda: next((m for m in self.events["message"] if m.get("print", {}).get("ams", {}).get("ams")), None))
         return msg["print"]["ams"]["ams"][0]["tray"]
 
-    def user_preset(self, name, inherits="", filament_id="P1234567"):
+    def user_preset(self, name, inherits="", filament_id="P1234567", filament_type=None):
         path = os.path.join(self.tmp, name + ".json")
         with open(path, "w", encoding="utf-8") as f:
-            json.dump({"name": name, "inherits": inherits, "filament_id": filament_id}, f)
+            json.dump({"name": name, "inherits": inherits, "filament_id": filament_id,
+                       **({"filament_type": filament_type} if filament_type is not None else {})}, f)
         return {"name": name, "compatible": True, "file": path, "inherits": inherits}
 
     def test_slot_reports_the_preset_picked_by_hand(self):
@@ -677,6 +678,32 @@ class Agent(Base):
                 trays = self.linked_trays([self.user_preset("My PLA")], {"orca_preset": "My PLA", **spool})
                 self.assertEqual((trays[0]["tray_type"], trays[0]["tray_info_idx"]), (want, "P1234567"))
                 self.assertEqual(trays[1]["tray_type"], "PETG")
+
+    def test_a_preset_typed_as_its_variant_keeps_its_type(self):
+        """GitHub #247 regression: Goofoo's PLA Silk and PETG HF system presets type filament_type literally "PLA Silk"
+        and "PETG HF", and a Spooler or standalone user preset made from them keeps it. With such a preset's id
+        OrcaSlicer compares tray_type to the slice's "PLA Silk" exactly, so the tray goes out with the preset's own
+        type, read with its id (Spooler's catalog, the user preset's file), not the bare PLA or PETG."""
+        trays = self.linked_trays([], {}, spooler_type="PLA Silk")
+        self.assertEqual((trays[0]["tray_type"], trays[0]["tray_info_idx"]), ("PLA Silk", "SPL0123456789"))
+        hf = self.user_preset("My PETG HF", filament_type=["PETG HF"])
+        trays = self.linked_trays([hf], {"material": "PETG", "orca_preset": "My PETG HF"}, spooler_type="PLA Silk")
+        self.assertEqual((trays[0]["tray_type"], trays[0]["tray_info_idx"]), ("PETG HF", "P1234567"))
+        self.assertEqual(trays[1]["tray_type"], "PETG")   # not linked: the Generic PETG id, OrcaSlicer's own type
+
+    def test_a_preset_of_another_type_never_replaces_the_slots(self):
+        """Only a preset OrcaSlicer reads as the slot's own type gives tray_type: Generic and Anycubic PLA Matte are
+        typed "PLA", a PLA-CF or PET preset on a PLA or PETG slot is another filament, and an inheriting preset gives
+        neither id nor type (its parent's id loads the parent)."""
+        cases = (({"filament_type": ["PLA"]}, "PLA Matte", ("PLA", "P1234567")),
+                 ({"filament_type": ["PLA-CF"]}, "PLA", ("PLA", "P1234567")),
+                 ({"filament_type": "PET"}, "PETG", ("PETG", "P1234567")),
+                 ({"filament_type": ["PLA Silk"], "inherits": "Generic PLA @System", "filament_id": "OFDSrzZ8"}, "PLA",
+                  ("PLA", "SPL0123456789")))
+        for preset, material, want in cases:
+            with self.subTest(material=material, want=want):
+                trays = self.linked_trays([self.user_preset("My PLA", **preset)], {"material": material, "orca_preset": "My PLA"})
+                self.assertEqual((trays[0]["tray_type"], trays[0]["tray_info_idx"]), want)
 
     def test_slot_linked_to_a_standalone_user_preset_reports_its_id(self):
         """orca_filament_preset names a standalone user preset: its own filament_id, so sync from AMS loads it."""
@@ -772,7 +799,7 @@ class Agent(Base):
         preset = self.user_preset("My PLA")
         self.agent._user_presets = [preset]
         spool = {"orca_preset": "My PLA"}
-        with mock.patch.object(plugin.spooler_bridge, "standalone_id", wraps=plugin.spooler_bridge.standalone_id) as read:
+        with mock.patch.object(plugin.spooler_bridge, "standalone_preset", wraps=plugin.spooler_bridge.standalone_preset) as read:
             self.assertEqual([self.agent._linked_id(spool) for _ in range(3)], ["P1234567"] * 3)
             self.assertEqual(read.call_count, 1)
             with open(preset["file"], "w", encoding="utf-8") as f:
@@ -851,7 +878,7 @@ class Agent(Base):
         presets = {"Generic PLA @System": dict(is_system=True),
                    "_local/spooler/Y @Other": dict(bundle_id="spooler", is_compatible=False),
                    "_local/spooler/X @Anycubic Kobra X": dict(bundle_id="spooler", filament_vendor='"SUNLU"',
-                                                              default_filament_colour='"#112233"'),
+                                                              default_filament_colour='"#112233"', filament_type='"PLA Silk"'),
                    "My own PLA": dict()}
 
         class P:
@@ -871,7 +898,7 @@ class Agent(Base):
         with mock.patch.object(orca.host, "preset_bundle", return_value=bundle):
             found, label = plugin.filament_catalog()
         self.assertEqual(found, [{"name": "_local/spooler/X @Anycubic Kobra X", "bundle_id": "spooler",
-                                  "vendor": "SUNLU", "colour": "#112233"}])
+                                  "vendor": "SUNLU", "colour": "#112233", "type": "PLA Silk"}])
         self.assertEqual(label, "Anycubic Kobra X")
 
     def test_filament_catalog_is_for_the_connected_kobra_not_the_selected_printer(self):

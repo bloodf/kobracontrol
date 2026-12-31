@@ -2166,7 +2166,7 @@ class AgentPresets(AgentCase):
         self.agent._user_presets = [{"name": "Mine", "compatible": True, "file": "/nope.json", "inherits": ""},
                                     {"name": "a", "compatible": True, "file": "", "inherits": ""},
                                     {"name": "A", "compatible": True, "file": "", "inherits": ""}]
-        self.patch(plugin.spooler_bridge, "standalone_id", lambda preset, log=None: "P" + preset["name"])
+        self.patch(plugin.spooler_bridge, "standalone_preset", lambda preset, log=None: ("P" + preset["name"], "PLA"))
         self.assertEqual(self.agent._linked_id({"orca_preset": "Mine"}), "PMine")
         self.assertEqual(self.agent._linked_id({"orca_preset": "Gone"}), "")
         self.assertEqual(self.agent._linked_id({"orca_preset": "mine2"}), "")

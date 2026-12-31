@@ -35,6 +35,19 @@ test('the colour hint is the plugin\'s verdict (delta_e), never the page\'s own 
   assert.deepEqual(checkChoice([fil(0, 'PLA', '#0000FF')], blues, { 0: 5 }, ['0:5']).hints.map(h => h.id), ['colour:0:5']);
 });
 
+test('an untagged plain slot takes a variant preset as OrcaSlicer sent it (printsetup._matched, GitHub #247)', () => {
+  // The ACE says "PLA" for any spool it has no tag for ("loose"): a PLA Matte preset's job (sent "PLA") takes it without
+  // a warning; an RFID plain PLA slot, a slot naming its variant and what OrcaSlicer sent itself still warn.
+  const matte: PdFilament = { ...fil(0, 'PLA MATTE', '#FF0000'), sent_material: 'PLA' };
+  const silk = fil(1, 'PLA SILK', '#FF0000');   // a Goofoo preset: OrcaSlicer sent "PLA Silk" itself
+  const loose = { ...slot(4, 'PLA', '#FF0000'), loose: true }, tagged = slot(5, 'PLA', '#FF0000'), named = slot(6, 'PLA MATTE', '#FF0000');
+  const all = [loose, tagged, named];
+  const warns = (f: PdFilament, tray: number) => checkChoice([f], all, { [f.index]: tray }).warnings.map(w => w.id);
+  assert.deepEqual([warns(matte, 4), warns(matte, 5), warns(matte, 6)], [[], ['variant:0:5'], []]);
+  assert.deepEqual([warns(silk, 4), warns(silk, 6)], [['variant:1:4'], ['variant:1:6']]);
+  assert.deepEqual(warns(fil(2, 'PLA', '#FF0000'), 6), ['variant:2:6']);
+});
+
 test('a confirmation key ignores order', () => {
   const a = { id: 'material:1:4', kind: 'material' as const, f: 1, tray: 4 }, b = { ...a, id: 'material:0:5' };
   assert.equal(issueKey([a, b]), issueKey([b, a]));

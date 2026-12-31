@@ -395,6 +395,34 @@ class PresetVariants(unittest.TestCase):
                 self.assertEqual(ps.spool_slots([s], spools, {0: sid})[0]["type"], dialog)
         self.assertEqual(ps.spool_type({**slot(0, "PLA "), "tag": ""}, {"name": "Matte"}), "PLA ")   # no material: as is
 
+    def test_an_untagged_plain_slot_takes_a_variant_preset_without_a_warning(self):
+        """GitHub #247 regression: the ACE says "PLA" for any spool it has no tag for, so an untagged "PLA" slot tells no
+        variant. A job sliced with a PLA Matte, Silk or High Speed preset (OrcaSlicer sends "PLA") takes it without a
+        variant warning, as before 0.39.1. A tag saying plain PLA, a slot that names its variant, what OrcaSlicer sent
+        itself ("PLA Silk" of a Goofoo preset, "PLA-CF") and another family still warn or block."""
+        presets = ("Anycubic PLA Matte @Anycubic Kobra S1 0.4 nozzle", "Generic PLA Silk @System",
+                   "Anycubic PLA High Speed @Anycubic Kobra S1 0.4 nozzle", "Generic PLA @System")
+        plate = {"filaments": {i: ps._sliced("PLA", "#FF0000", 1.0, p) for i, p in enumerate(presets)}}
+        fils = ps.job_filaments([4] * 4, [{"colour": "#FF0000", "type": "PLA"}] * 4, plate)
+        self.assertEqual([f["type"] for f in fils], ["PLA Matte", "PLA Silk", "PLA High Speed", "PLA"])
+        self.assertEqual([f.get("sent_material") for f in fils], ["PLA", "PLA", "PLA", None])
+        told = ps.job_filaments([4, 4], [{"colour": "#FF0000", "type": "PLA Silk"}, {"colour": "#FF0000", "type": "PLA-CF"}],
+                                {"filaments": {0: ps._sliced("PLA Silk", "#FF0000", 1.0, "Goofoo PLA Silk @System"),
+                                               1: ps._sliced("PLA-CF", "#FF0000", 1.0, "Generic PLA-CF @System")}})
+
+        def kinds(f, own, tag=""):
+            b, w, _ = ps.check([f], [{**slot(0, own), "tag": tag}], MODE, {f["index"]: T[0]})
+            return [x["kind"] for x in b + w]
+        for f in fils:
+            with self.subTest(job=f["type"]):
+                self.assertEqual(kinds(f, "PLA"), [])                                    # untagged: no variant known
+                self.assertEqual(kinds(f, "PLA", "AHPLBK-101"), [] if f["type"] == "PLA" else ["variant"])   # RFID plain PLA
+                self.assertEqual(kinds(f, "PLA Matte"), [] if f["type"] == "PLA Matte" else ["variant"])   # named variant
+                self.assertEqual(kinds(f, "PETG"), ["material"])
+        self.assertEqual([kinds(f, "PLA") for f in told], [["variant"], ["variant"]])   # as OrcaSlicer sent them
+        data = {"slots": [{**slot(0, "PLA"), "tag": ""}, {**slot(1, "PLA"), "tag": "AHPLBK-101"}, {**slot(2, "PLA Matte"), "tag": ""}]}
+        self.assertEqual([s["loose"] for s in ps.page_slots(data, {})], [True, False, False])   # the page's checkChoice
+
     def sample(self, folder, order=(0, 1, 2, 3, 4, 5, 6), project=None):
         """A sliced .3mf shaped as OrcaSlicer 2.5.4 writes it (project_settings.config arrays from save_to_json,
         slice_info.config <filament> with tray_info_idx = filament_ids[i]): Spooler, Generic PLA Matte, Anycubic PETG,

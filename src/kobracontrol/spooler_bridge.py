@@ -197,28 +197,42 @@ def find_user_preset(name, presets):
     return (found[0], "") if found and found[0]["compatible"] else (None, "missing")
 
 
-def standalone_id(preset, log=None):
-    """The filament_id OrcaSlicer's sync from AMS loads this user preset by, or "". Sync only loads a preset that
-    is its own base: one inheriting a parent carries the parent's id and loads the parent, so it gets "". A
-    standalone preset's id is the "filament_id" in its JSON file (OrcaSlicer's plugin API doesn't show it)."""
+def standalone_preset(preset, log=None):
+    """(filament_id, filament_type) OrcaSlicer's sync from AMS loads this user preset by, or ("", ""). Sync only loads a
+    preset that is its own base: one inheriting a parent carries the parent's id and loads the parent, so it gets "". A
+    standalone preset's id and type are the "filament_id" and first "filament_type" in its JSON file, read together
+    (OrcaSlicer's plugin API doesn't show the id); the type only with an id."""
     path = (preset.get("file") or "") if preset and not preset.get("inherits") else ""
     data = read_json(os.path.dirname(path), os.path.basename(path)) if path else None
     if path and data is None and log:
         log("filament preset file not readable: %s" % path)
     fid = data.get("filament_id") if data else None
-    return fid.strip() if isinstance(fid, str) else ""
+    fid = fid.strip() if isinstance(fid, str) else ""
+    typ = (as_list(data.get("filament_type")) or [""])[0].strip() if fid and isinstance(data.get("filament_type"), (str, list)) else ""
+    return fid, typ
 
 
-def cached_standalone_id(preset, cache, log=None):
-    """standalone_id(), read once per version of the preset's file: cache is {(file, mtime, size, inherits): filament_id}."""
+def standalone_id(preset, log=None):
+    """The filament_id of standalone_preset()."""
+    return standalone_preset(preset, log)[0]
+
+
+def cached_standalone(preset, cache, log=None):
+    """standalone_preset(), read once per version of the preset's file: cache is {(file, mtime, size, inherits): (filament_id,
+    filament_type)}."""
     try:
         st = os.stat(preset["file"])
         key = (preset["file"], st.st_mtime_ns, st.st_size, bool(preset.get("inherits")))   # size too: a rewrite can keep a coarse mtime
     except (OSError, ValueError, TypeError):
         key = (preset.get("file"), None, None, None)   # gone or unreadable: never a cached id of an older version
     if key not in cache:
-        cache[key] = standalone_id(preset, log)
+        cache[key] = standalone_preset(preset, log)
     return cache[key]
+
+
+def cached_standalone_id(preset, cache, log=None):
+    """The filament_id of cached_standalone()."""
+    return cached_standalone(preset, cache, log)[0]
 
 
 # --- Matching a slot to a preset (filmatch) ------------------------------------------------------------------------
@@ -258,14 +272,25 @@ def load_stores(paths):
 def match_context(presets, label, users, profiles, stores, file_ids, log=None, own=()):
     """What slot_match needs, read once: the presets a slot can be reported as, {name: filament_id}. presets: Spooler's
     preset meta compatible with the printer; users: the user's own presets ({"name", "compatible", "file", "inherits"});
-    own: the presets already in Kobra Control's own OFD bundle (OFD_BUNDLE) compatible with the printer ({"name", "file"})."""
+    own: the presets already in Kobra Control's own OFD bundle (OFD_BUNDLE) compatible with the printer ({"name", "file"}).
+    "types": {filament_id: filament_type} of the preset that carries each id (a Spooler preset's "type", a standalone
+    preset's file), "" when presets carrying one id disagree: what a slice with that preset says (bambu._tray)."""
     spooler_ids = {_bare(str(k)).casefold(): v for k, v in ((profiles or {}).get("ids") or {}).items() if isinstance(v, str) and v}
-    ids = {p["name"]: spooler_ids[_bare(p["name"]).casefold()] for p in presets if _bare(p["name"]).casefold() in spooler_ids}
+    ids, types = {}, {}
+
+    def add(name, fid, typ):
+        ids[name] = fid
+        types[fid] = typ if types.get(fid, typ) == typ else ""
+
+    for p in presets:
+        if _bare(p["name"]).casefold() in spooler_ids:
+            add(p["name"], spooler_ids[_bare(p["name"]).casefold()], str(p.get("type") or "").strip())
     for user in list(users or ()) + [{**p, "compatible": True, "inherits": ""} for p in own or ()]:
-        fid = cached_standalone_id(user, file_ids, log) if user.get("compatible") else ""
+        fid, typ = cached_standalone(user, file_ids, log) if user.get("compatible") else ("", "")
         if fid:
-            ids[user["name"]] = fid
-    return {"presets": presets, "label": label, "users": users or [], "profiles": profiles, "stores": stores, "ids": ids}
+            add(user["name"], fid, typ)
+    return {"presets": presets, "label": label, "users": users or [], "profiles": profiles, "stores": stores, "ids": ids,
+            "types": types}
 
 
 def _slot_colour(slot):

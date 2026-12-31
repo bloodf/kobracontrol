@@ -87,7 +87,7 @@ _bridge_key = ""         # the key when there is no storage folder to keep it in
 _live_agents = set()      # KobraAgent instances attached to a printer (follow_selection)
 _agent_seen = False   # our printer agent is in use: OrcaSlicer made one, or its selected printer names it
 _preset_notices = set()   # orca_filament_preset names already reported as not usable this session
-_match_file_ids = {}      # (preset file, mtime, size) -> filament_id, for the slot cards' preset match
+_match_file_ids = {}      # (preset file, mtime, size) -> (filament_id, filament_type), for the slot cards' preset match
 _user_presets_failed = False
 # Preset.is_compatible is bound in OrcaSlicer 2.5 (PluginHostPresets.cpp); a host without it reads as compatible
 # (True), as OrcaSlicer itself treats a preset with no compatibility condition.
@@ -1324,7 +1324,7 @@ def filament_catalog():
             continue
         first = lambda key: (spooler_bridge.as_list(preset.config_value(key)) or [""])[0]   # noqa: E731
         presets.append({"name": preset.name, "bundle_id": spooler_bridge.BUNDLE_ID, "vendor": first("filament_vendor"),
-                        "colour": first("default_filament_colour") or first("filament_colour")})
+                        "colour": first("default_filament_colour") or first("filament_colour"), "type": first("filament_type")})
     return presets, label
 
 
@@ -1772,10 +1772,12 @@ def _target(hints=None):
 def tray_pick(ctx, slot, spool, linked_id=lambda spool: ""):
     """{"id", "type"} the Device tab reports for a loaded slot: the slot card's preset (spooler_bridge.slot_match) for the
     slot's material, which is the linked Spoolman spool's material when it has one. linked_id(spool): the filament_id of
-    the user preset the spool names in Spoolman, which wins (its notice is said once there)."""
+    the user preset the spool names in Spoolman, which wins (its notice is said once there). "preset_type": the
+    filament_type of the preset carrying that id (spooler_bridge.match_context "types"), what a slice with it says."""
     loaded = as_loaded(slot, spool)
     match = spooler_bridge.slot_match(ctx, loaded, spool)
-    return {"id": linked_id(spool) or match.get("id") or "", "type": loaded["type"]}
+    fid = linked_id(spool) or match.get("id") or ""
+    return {"id": fid, "type": loaded["type"], "preset_type": (ctx.get("types") or {}).get(fid, "") if fid else ""}
 
 
 def as_loaded(slot, spool):
@@ -2912,7 +2914,7 @@ class KobraAgent(pa.PrinterAgentBase):
         self._links_busy = threading.Lock()
         self._links_gen, self._links_want = 0, None   # attach() count; (gen, target) of the latest read asked for
         self._user_presets = None            # user_presets(), once read on the UI thread
-        self._file_ids = {}                  # (preset file, mtime) -> spooler_bridge.standalone_id
+        self._file_ids = {}                  # (preset file, mtime) -> spooler_bridge.standalone_preset
         self._was_connected = False
         self._preset_model, self._nozzle = "", 0.0   # preset_printer(), read on the UI thread
         self._dirty = threading.Event()

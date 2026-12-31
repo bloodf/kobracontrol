@@ -166,6 +166,30 @@ class LinkedPresetTests(unittest.TestCase):
             json.dump({"name": "My PLA", "filament_id": ""}, f)
         self.assertEqual(sb.standalone_id(self.user("My PLA", file=path)), "")
 
+    def test_preset_types_come_with_their_id(self):
+        """match_context "types": the filament_type of the preset carrying each id, read with it (a Spooler preset's
+        catalog "type", a standalone user preset's file); none for a preset without its own id, "" when presets sharing
+        an id disagree."""
+        folder = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, folder)
+
+        def preset(name, **data):
+            path = os.path.join(folder, name + ".json")
+            with open(path, "w", encoding="utf-8") as f:
+                json.dump({"name": name, **data}, f)
+            return self.user(name, file=path, inherits=data.get("inherits", ""))
+        hf = preset("My PETG HF", filament_id="P1", filament_type=["PETG HF"])
+        self.assertEqual(sb.standalone_preset(hf), ("P1", "PETG HF"))
+        self.assertEqual(sb.standalone_preset(preset("No id", filament_type=["PLA Silk"])), ("", ""))
+        self.assertEqual(sb.standalone_preset(preset("Kid", inherits="Goofoo PLA Silk", filament_id="GF1",
+                                                     filament_type=["PLA Silk"])), ("", ""))
+        users = [hf, preset("A", filament_id="P2", filament_type="PLA"), preset("B", filament_id="P2", filament_type=["PLA Silk"]),
+                 preset("C", filament_id="P3")]
+        spooler = [{"name": "_local/spooler/Goofoo PLA Silk Gold", "type": "PLA Silk"}, {"name": "_local/spooler/Other"}]
+        profiles = {"ids": {"Goofoo PLA Silk Gold": "SPL1", "Other": "SPL2"}}
+        ctx = sb.match_context(spooler, "Anycubic Kobra S1", users, profiles, [], {})
+        self.assertEqual(ctx["types"], {"SPL1": "PLA Silk", "SPL2": "", "P1": "PETG HF", "P2": "", "P3": ""})
+
 
 class SlotMatchTests(unittest.TestCase):
     """A slot card's preset: what the Device tab reports, why, and a pick remembered in matches.json."""

@@ -129,11 +129,21 @@ def slicer_type(material):
     return _ORCA_TYPES.get("%s-%s" % (bases[0], filled[0]), raw) if filled else bases[0]
 
 
+def tray_type(material, preset_type=""):
+    """tray_type for a slot of this material reported with a preset whose own filament_type is preset_type: that type
+    exactly when OrcaSlicer reads both as the same type (a Goofoo "PLA Silk" or "PETG HF" preset on a PLA or PETG slot:
+    the slice says "PLA Silk"), else slicer_type(material). A preset of another type ("PLA-CF" or "PET" on a PLA or
+    PETG slot) never replaces the slot's."""
+    told, own = str(preset_type or "").strip(), slicer_type(material)
+    return told if told and slicer_type(told) == own else own
+
+
 def _tray(slot, preferred, tray_id):
-    """A loaded slot as a tray (MRA:608-701)."""
+    """A loaded slot as a tray (MRA:608-701). With the preset's id, tray_type follows that preset's own type (tray_type)."""
     pick = _pick(slot, preferred)
     material = pick.get("type") or slot["type"] or ""
-    tray = {"id": tray_id, "tag_uid": "0000000000000000", "tray_type": slicer_type(material), "tray_color": _hex(slot["color"]),
+    told = pick.get("preset_type") if pick.get("id") else ""
+    tray = {"id": tray_id, "tag_uid": "0000000000000000", "tray_type": tray_type(material, told), "tray_color": _hex(slot["color"]),
             "tray_info_idx": pick.get("id") or generic_filament_id(material)}
     tray["cols"], tray["ctype"] = [tray["tray_color"]], 1
     # DevFilaSystem.cpp:783-789: "remain" is the spool's percent left, -1 unknown (ACE consumables_percent)

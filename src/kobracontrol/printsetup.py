@@ -330,7 +330,8 @@ def job_filaments(trays, described, plate):
         sent = told_type or str(sliced.get("type") or "")
         out.append({"index": i, "colour": colour, "type": typ, "family": ace.material_family(typ),
                     "material": ace.normalize_material(typ) if typ else "",
-                    "grams": round(sliced.get("grams", 0.0), 2), **({"sent": sent} if sent != typ else {})})
+                    "grams": round(sliced.get("grams", 0.0), 2),
+                    **({"sent": sent, "sent_material": ace.normalize_material(sent) if sent else ""} if sent != typ else {})})
     return out
 
 
@@ -419,11 +420,22 @@ def same_family(a, b):
     return not a or not b or ace.material_family(a) == ace.material_family(b)
 
 
+def _loose(slot):
+    """An untagged slot of a bare type: the ACE says "PLA" for any spool it has no tag for, so it tells no variant."""
+    return not slot.get("tag") and bool(_bare_family(str(slot.get("type") or "")))
+
+
+def _matched(f, slot):
+    """The type a filament is matched as in this slot: the variant its preset names (job_filaments), but the type
+    OrcaSlicer sent for a loose slot (_loose), so a PLA Matte preset takes an untagged "PLA" slot as before."""
+    return f.get("sent", f["type"]) if _loose(slot) else f["type"]
+
+
 def check(filaments, slots, mode, trays):
     """(blocking, warnings, hints) for a choice, each [{"id", "kind", "f", "tray"}]:
     blocking (no print): "none" (no slot), "empty" (missing, empty or unusable slot), "material" (another material
     family: only the same filament can be chosen);
-    warnings (need the user's "use anyway"): "variant" (same family, another kind, e.g. PLA in a PLA Silk slot);
+    warnings (need the user's "use anyway"): "variant" (same family, another kind, e.g. PLA in a PLA Silk slot; _matched);
     hints (shown only): "colour" (a clearly different colour)."""
     blocking, warnings, hints = [], [], []
     for f in filaments:
@@ -436,7 +448,7 @@ def check(filaments, slots, mode, trays):
             blocking.append(item("empty"))
         elif not same_family(f["type"], slot["type"]):
             blocking.append(item("material"))
-        elif not same_material(f["type"], slot["type"]):
+        elif not same_material(_matched(f, slot), slot["type"]):
             warnings.append(item("variant"))
         elif colour_distance(f["colour"], slot["color"]) > COLOUR_FAR:
             hints.append(item("colour"))
@@ -551,7 +563,8 @@ def page_slots(data, links):
             fraction = _fraction(s.get("percent"), 100)
         out.append({"tray": ace.tray_id(s), "global_index": s["global_index"], "box_id": s["box_id"], "index": s["index"],
                     "type": s["type"], "family": ace.material_family(s["type"]),
-                    "material": ace.normalize_material(s["type"]) if s["type"] else "", "colour": hex6("%02X%02X%02X" % tuple(s["color"][:3])),
+                    "material": ace.normalize_material(s["type"]) if s["type"] else "", "loose": _loose(s),
+                    "colour": hex6("%02X%02X%02X" % tuple(s["color"][:3])),
                     "usable": bool(s.get("usable")), "spool": link.get("name", ""), "fraction": fraction if s.get("usable") else None})
     return out
 

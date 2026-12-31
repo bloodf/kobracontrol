@@ -47,15 +47,21 @@ slice's `filament_type` exactly (`AmsMapingPopup::is_match_material`). So `tray_
 types (`MaterialType.cpp`) spelled as OrcaSlicer spells it (`PET`, `PC-ABS`, `PA6-CF` and `PLA-AERO` stay
 themselves), a variant that the system presets type as its base goes out as that base (`PLA Matte`, `Matte PLA`,
 `PLA High Speed`, `PLA Silk`, `PLA+` -> `PLA`; `TPU 95A` -> `TPU`; `PETG-CF Matte` -> `PETG-CF`), and any other name
-goes out unchanged (`bambu.slicer_type`). `tray_info_idx` keeps the exact preset id.
+goes out unchanged (`bambu.slicer_type`). `tray_info_idx` keeps the exact preset id. A preset whose own
+`filament_type` names the variant (Goofoo `PLA Silk`, `PETG HF`) makes the slice say that type, so with its id the tray
+goes out with that type when `slicer_type` reads it as the slot's (`bambu.tray_type`). The type is read with the id: a
+Spooler preset's from OrcaSlicer's preset list, a standalone user preset's from its file (`spooler_bridge.match_context`
+"types"); a preset of another type (`PLA-CF` on a `PLA` slot) never replaces the slot's.
 
 The slot's material is the linked spool's (`printsetup.spool_type`). When Spoolman stores the spool as plain `PLA`,
 the spool's name or preset can give the variant (`Matte PLA Tan` -> `PLA Matte`). A word that is also a colour name
 (`Metal Grey`, `Galaxy Black`) counts only next to `PLA`. An RFID tag of the same family always wins over the spool,
 and a slot type more specific than the spool's plain one is kept. Kobra print setup matches each project filament by
 the variant its preset names (`filament_ids` and `filament_settings_id` in the project or G-code settings), so a
-Generic PLA Matte filament takes an RFID `PLA Matte` slot without a warning. The print job still carries the type
-OrcaSlicer sent.
+Generic PLA Matte filament takes an RFID `PLA Matte` slot without a warning. An untagged slot of a bare type (`PLA`:
+the ACE says that for any spool it has no tag for) names no variant, so a filament is matched there as the type
+OrcaSlicer sent (`printsetup._matched`; the page's `checkChoice` the same, from the slot's `loose` and the filament's
+`sent_material`). The print job still carries the type OrcaSlicer sent.
 
 A slot's link is the spool's Spoolman location `"<printer name> S<n>"`, where n is the 1-based global
 slot index (`spoolman.location_for`, read back by `bindings_from_locations`). The name must match
