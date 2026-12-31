@@ -33,7 +33,7 @@ export class Player {
   private askedReset = false;
   private openTimer = 0;
   private jumped = false;   // sent back to live and not played since: not again, or each append seeks while it starts
-  private seen = 0;         // where the picture was last seen (or sent)
+  private seen = 0;         // where the picture was last seen (or sent back to)
   private since = 0;        // when it last moved, or media came after a pause; 0: no media yet
   private mediaAt = 0;      // when the last media came
   private readonly onError = () => this.fail();
@@ -95,7 +95,9 @@ export class Player {
     const sb = this.sb, v = this.video;
     if (!sb || sb.updating || !this.ms || this.ms.readyState !== 'open') return;
     const b = sb.buffered, end = b.length ? b.end(b.length - 1) : 0, t = v.currentTime, now = performance.now();
-    if (t > this.seen + 0.01) { this.seen = t; this.since = now; this.jumped = false; }   // it plays (not a seek's rounding)
+    // It plays: past a seek's rounding, and after a jump past all that was buffered then. Moving inside that half second
+    // is the jump's own doing: a web view that plays a frame or two after each jump and stalls again is still stuck (#248).
+    if (t > this.seen + (this.jumped ? LIVE_AHEAD_S : 0) + 0.01) { this.seen = t; this.since = now; this.jumped = false; }
     else if (v.paused || document.hidden) this.since = now;   // not asked to play, or not on screen: not stuck
     else if (end && this.since && now - this.since > STUCK_MS) { this.fail(); return; }
     if (end && end - t > LIVE_LAG_S && !this.jumped) {   // fell behind: back to live, inside what is buffered

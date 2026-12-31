@@ -195,8 +195,8 @@ Kobra Control shows up to 30 frames a second on every one of these paths:
 | Anything else: MJPEG over HTTPS or with a login, H.265, a system without H.264 playback | ffmpeg turns it into pictures, up to 30 a second and 1280 pixels wide. This one uses the CPU | needed |
 
 When one way can't play the stream, Kobra Control goes on to the next by itself. That includes a built-in player that
-gets the stream but shows no moving picture for 10 seconds, as a Linux web view can. OrcaSlicer may then ask about ffmpeg
-twice, because the two ffmpeg commands differ.
+gets the stream but shows no moving picture for 10 seconds, or only a frame or two each time it catches up, as a Linux
+web view can. OrcaSlicer may then ask about ffmpeg twice, because the two ffmpeg commands differ.
 
 **30 is the most Kobra Control shows, not what every camera sends.** On stock firmware in LAN mode the printer encodes
 its `:18088` stream itself and decides its frame rate, often about 10 to 15 frames a second on a Kobra X. Kobra Control
