@@ -4,6 +4,8 @@ All notable changes are listed here, in the [Keep a Changelog](https://keepachan
 
 ## [Unreleased]
 
+## [0.39.1] - 2026-12-31
+
 ### Fixed
 
 - OrcaSlicer's Send print job window no longer greys out an ACE slot holding a filament variant when the slot is reported with a Spooler or user preset. OrcaSlicer's PLA Matte, PLA High Speed, PLA Silk and PLA+ presets are all typed `PLA`, and with such a preset OrcaSlicer compares the slot's type to the sliced type exactly. A variant now goes out as its base type (`PLA Matte`, `Matte PLA`, `PLA+` -> `PLA`, `TPU 95A` -> `TPU`), and OrcaSlicer's own types keep their exact name, so `PET`, `PC-ABS`, `PA6-CF` or `PLA-AERO` still only match themselves. Kobra print setup now reads the variant from each filament's preset (`filament_ids` and `filament_settings_id` in the project or the G-code), so a Generic PLA Matte or Spooler `Matte Black PLA` filament takes an RFID `PLA Matte` slot without a variant warning. Plain `PLA` sent to a variant slot still warns, and the printer still gets the type OrcaSlicer sent. An untagged ACE slot linked to a Spoolman spool stored as plain `PLA` takes the variant from the spool's name or preset (`Matte PLA Tan` -> `PLA Matte`). An RFID tag of the same family always wins over the spool, and a colour name such as `Metal Grey` alone is never read as a variant. Reversed names such as `Matte PLA`, `High Speed PLA`, `PLA-HS` and `ABS Plus` stay in their family. A quoted filament type in the G-code settings, such as `"PLA Flex"`, is read without its quotes. The first version of this change was tried on a Kobra S1 Combo in OrcaSlicer 2.5; the corrections on top of it were tested with simulated printers only. GitHub #247, thanks @ianloic.
