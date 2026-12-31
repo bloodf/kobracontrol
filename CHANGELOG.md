@@ -4,6 +4,8 @@ All notable changes are listed here, in the [Keep a Changelog](https://keepachan
 
 ## [Unreleased]
 
+## [0.39.2] - 2026-12-31
+
 ### Fixed
 
 - The Filament widget on the Dashboard can be made 4 columns wide, so a 4 x 4 Filament widget is possible. It stopped at 5 columns, even though its slot cards fit in 4. In **Edit layout**, drag its right or left edge, or use Shift and the arrow keys, then **Save layout**; the size is kept after a restart. At 4 columns the slot cards take fewer per row and the widget grows taller to show all of them, with each slot's status, amount, preset, Change, Feed, Retract and edit buttons. Saved layouts and the default layout are unchanged, and the other widgets keep their least sizes. Tested in headless Chrome with simulated printers only. Asked for by tdue21 on Orca Cloud.
