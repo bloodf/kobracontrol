@@ -18,6 +18,9 @@ import build  # noqa: E402
 NODE = os.environ.get("NODE") or shutil.which("node")
 RUNNER = os.path.join(ROOT, "ui", "tests", "page", "run.mjs")
 UNIT = os.path.join(ROOT, "ui", "tests", "unit")
+# The whole page run on one worker, as CI runs it: 379 scenarios, about 13 min on the Linux runner at 0.39.3 and more
+# on macOS, where 900 s ran out. A hang guard only: every wait in a scenario has its own limit (until 15 s, settle 5 s).
+PAGE_TIMEOUT_S = 1800
 
 
 class PageLogic(unittest.TestCase):
@@ -40,14 +43,31 @@ class BuiltPage(unittest.TestCase):
                 f.write(build.page_html("app.html"))   # icons injected exactly as in the wheel
             results = os.path.join(tmp, "results.json")
             env = {**os.environ, "PAGE": page, "RESULTS": results}
-            proc = subprocess.run([NODE, RUNNER], capture_output=True, text=True, timeout=900, env=env, cwd=os.path.join(ROOT, "ui"))
+            with subprocess.Popen([NODE, RUNNER], stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, env=env,
+                                  cwd=os.path.join(ROOT, "ui")) as proc:
+                try:
+                    out, err = proc.communicate(timeout=PAGE_TIMEOUT_S)
+                except subprocess.TimeoutExpired:
+                    # The runner closes its own Chrome on SIGTERM (a kill would leave it running); Windows has no
+                    # SIGTERM, so taskkill ends the runner's process tree there, its Chrome included.
+                    if os.name == "nt":
+                        subprocess.run(["taskkill", "/pid", str(proc.pid), "/T", "/F"], capture_output=True)
+                    else:
+                        proc.terminate()
+                    try:
+                        out, err = proc.communicate(timeout=60)
+                    except subprocess.TimeoutExpired:
+                        proc.kill()
+                        out, err = proc.communicate()
+                    self.fail("page scenarios not done after %d s; the runner's last output:\n%s%s"
+                              % (PAGE_TIMEOUT_S, out[-4000:], err[-2000:]))
             failed = []
             if os.path.exists(results):
                 with open(results, encoding="utf-8") as f:
                     failed = ["%s: %s" % (r["name"], r.get("error", "")) for r in json.load(f) if not r["ok"]]
             # the failing scenarios by name and assertion first, then the runner's own output
-            self.assertEqual(proc.returncode, 0, "failed page scenarios:\n  " + "\n  ".join(failed) + "\n\n" + proc.stdout[-4000:] + proc.stderr[-3000:])
-            self.assertIn("PASS", proc.stdout)
+            self.assertEqual(proc.returncode, 0, "failed page scenarios:\n  " + "\n  ".join(failed) + "\n\n" + out[-4000:] + err[-3000:])
+            self.assertIn("PASS", out)
             with open(results, encoding="utf-8") as f:
                 done = json.load(f)
             self.assertGreaterEqual(len(done), 40)

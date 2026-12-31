@@ -1,5 +1,6 @@
 """Browser sign-in through restart with fake REST, storage and a loopback MQTT broker only."""
 import contextlib
+import faulthandler
 import os
 from pathlib import Path
 import subprocess
@@ -9,7 +10,10 @@ import unittest
 import urllib.parse
 from unittest import mock
 
-ROOT = Path(__file__).resolve().parents[1]
+if sys.argv[1:2] == ["--resume"]:   # the fresh process: stuck anywhere (imports, the cycle, its exit), it ends at 30 s
+    faulthandler.dump_traceback_later(30, exit=True)   # with every thread's stack, before the parent's 35 s run out
+
+ROOT =Path(__file__).resolve().parents[1]
 sys.path[:0] = [str(ROOT / "src" / "kobracontrol"), str(ROOT / "tests")]
 
 import cloud  # noqa: E402
@@ -73,7 +77,7 @@ class Standalone(unittest.TestCase):
             env.update({k: str(home) for k in ("HOME", "APPDATA", "LOCALAPPDATA", "USERPROFILE", "XDG_CONFIG_HOME")})
             proc = subprocess.run([sys.executable, "-I", str(Path(__file__).resolve()), "--resume", d],
                                   env=env, capture_output=True, text=True, timeout=35)
-            self.assertEqual(proc.returncode, 0, proc.stderr[-1800:])
+            self.assertEqual(proc.returncode, 0, proc.stderr[-6000:])
             self.assertIn("standalone cycle complete", proc.stdout)
             self.assertFalse((root / "cloud.json").exists())
 

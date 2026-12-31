@@ -41,8 +41,8 @@ if mode == "burst":
         f.write("%d\n" % os.getpid())
 else:
     n = 0
-    while True:
-        emit(frame(n)); n += 1; time.sleep(0.02)
+    while True:   # flood: as fast as the pipe takes them, so no timer of this fake sets the rate
+        emit(frame(n)); n += 1; mode == "flood" or time.sleep(0.02)
 time.sleep(60)
 '''
 
@@ -275,7 +275,9 @@ class RunTests(Base):
         self.assertEqual(len(self.frames), 2)
 
     def test_about_thirty_frames_a_second_and_no_more(self):
-        """The fake writes about 40 to 50 a second."""
+        """The fake writes far more than 30 a second, unpaced: a sleep-paced one that wakes late (macOS CI) sends its
+        frames in bursts, of which the camera rightly keeps only the newest, and the test then measured the fake."""
+        self.url = "rtsp://127.0.0.1:1/live?mode=flood"
         times = []
         cam = self.make(on_frame=lambda f: (times.append(time.monotonic()), cam.ack()))
         cam.start()

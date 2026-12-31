@@ -399,7 +399,8 @@ class Review(unittest.TestCase):
             self.fleet.summary(self.rows, camera_on=False)
             self.clock.t += fleet.HOLD_S
             self.assertTrue(wait_for(lambda: not self.fleet._held, 3.0))
-        self.assertEqual(self.svc.connections, {})
+        with self.fleet._op:   # _held empties before the reaper's last release returns; it holds _op until then
+            self.assertEqual(self.svc.connections, {})
 
     # 6 (medium): a saved printer without an address (found on the network) is the tab's printer when in use
     def test_the_printer_in_use_without_an_address_is_its_located_one(self):

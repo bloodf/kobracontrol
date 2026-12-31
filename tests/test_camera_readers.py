@@ -391,7 +391,10 @@ class Mjpeg(http.server.BaseHTTPRequestHandler):
             jpeg = b"\xff\xd8%06d%s\xff\xd9" % (n, PADDING)
             self.wfile.write(b"--boundarydonotcross\r\nContent-Type: image/jpeg\r\nContent-Length: %d\r\n\r\n%s\r\n"
                              % (len(jpeg), jpeg))
-            time.sleep(max(0, began + (n + 1) / fps - time.monotonic()))
+            # Paced without a timer, as a camera's own clock: a sleep that wakes late (macOS CI) would send two pictures
+            # at once, the relay rightly keeps the newer, and the test would measure this fake instead of the relay.
+            while time.monotonic() < began + (n + 1) / fps:
+                time.sleep(0)   # only yields
 
     def log_message(self, *a):
         pass

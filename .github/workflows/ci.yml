@@ -63,6 +63,11 @@ jobs:
       - name: openssl is available
         shell: bash
         run: openssl version
+      # The camera rate tests need threads that wake on time. PRI 4 here means this job runs under macOS's background
+      # policy, which throttles them (31 is the normal priority).
+      - name: Scheduling priority of this job
+        if: runner.os == 'macOS'
+        run: ps -o pid,pri,ni,stat,comm -p $$
       - name: Unit tests
         env:
           CHROME: ${{ steps.mac-chrome.outputs.chrome-path || steps.chrome.outputs.chrome-path }}
