@@ -1248,7 +1248,7 @@ class SevenSources(Base):
         head = dict(HOLDER_BOX, slots=[HOLDER_BOX["slots"][0], HOLDER_BOX["slots"][1], tpu])
         self.fake.reply("multiColorBox", "getInfo", {"head_tools_model": 1, "multi_color_box": [head, ACE0]})
         msg = self.connect()["print"]
-        self.assertEqual((msg["vt_tray"]["id"], msg["vt_tray"]["tray_type"]), ("255", "TPU 95A"))
+        self.assertEqual((msg["vt_tray"]["id"], msg["vt_tray"]["tray_type"]), ("255", "TPU"))
         self.assertEqual([t["tray_type"] for t in msg["ams"]["ams"][1]["tray"]], ["PLA", "", "", ""])
         params = pa.PrintParams(project_name="cube", filename=make_3mf(self.tmp), plate_index=1, ams_mapping="[-1, 1]",
                                 ams_mapping2=json.dumps([{"ams_id": 255, "slot_id": 0}, {"ams_id": 0, "slot_id": 1}]),

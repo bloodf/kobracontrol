@@ -4,6 +4,10 @@ All notable changes are listed here, in the [Keep a Changelog](https://keepachan
 
 ## [Unreleased]
 
+### Fixed
+
+- ACE RFID and Spooler filament sub-variants (`PLA Matte`, `PLA High Speed`, `PLA Silk`, `PLA+`, `PETG+`, `ABS+`) now match their OrcaSlicer presets in both OrcaSlicer's Send print job dialog and Kobra Control's print setup window. OrcaSlicer writes `filament_type = "PLA"` for all unfilled PLA variant presets, so AMS status pushes now report the base slicer `filament_type` in `tray_type` (keeping the exact variant or Spooler `filament_id` in `tray_info_idx`, and keeping `CF`/`GF` composites intact) so OrcaSlicer no longer greys out variant trays when linked to Spooler or user presets; Kobra Control's print setup refines bare `filament_type` values from `filament_id` and `filament_settings_id` so matching variant presets print without a false variant warning while plain `PLA` sent to a variant slot still warns.
+
 ## [0.39.0] - 2026-12-30
 
 ### Added

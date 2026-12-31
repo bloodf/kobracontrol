@@ -171,7 +171,7 @@ class PushStatus(unittest.TestCase):
                                       {"index": 3, "status": 5, "type": "PETG", "color": [239, 240, 241]}]}
         p = self.push(boxes=[holder])
         vt = p["vt_tray"]
-        self.assertEqual((vt["id"], vt["tray_type"], vt["tray_color"], vt["tray_info_idx"]), ("255", "TPU 95A", "212721FF", "OFgbpcy9"))
+        self.assertEqual((vt["id"], vt["tray_type"], vt["tray_color"], vt["tray_info_idx"]), ("255", "TPU", "212721FF", "OFgbpcy9"))
         trays = p["ams"]["ams"][0]["tray"]
         self.assertEqual([t.get("tray_type") for t in trays], ["PETG", "", "TPU", "PETG"])   # one external spool only
         self.assertEqual(p["ams"]["tray_exist_bits"], "D")
@@ -205,6 +205,31 @@ class PushStatus(unittest.TestCase):
         self.assertIsNone(bambu.material_family("PETGX"))
         self.assertEqual(bambu.generic_filament_id("WEIRD"), "")
         self.assertTrue(set(bambu.FILAMENT_FAMILIES.values()) <= set(bambu.GENERIC_IDS))   # an id for every family
+
+    def test_tray_type_uses_orcaslicer_filament_type_so_send_dialog_keeps_variant_slots_selectable(self):
+        """When tray_info_idx is a Spooler or user preset id (SPL...), DeviceManager::setting_id_to_type falls back to
+        tray_type, and SelectMachine.cpp greys out trays whose type ('PLA Matte', 'PLA+') differs from the sliced
+        filament_type ('PLA'). tray_info_idx still carries the exact variant or Spooler preset id."""
+        box = {"id": 0, "slots": [
+            {"index": 0, "status": 5, "type": "PLA Matte", "color": [16, 16, 16]},
+            {"index": 1, "status": 5, "type": "PLA High Speed", "color": [255, 255, 255]},
+            {"index": 2, "status": 5, "type": "PLA+", "color": [128, 128, 128]},
+            {"index": 3, "status": 5, "type": "PETG-CF", "color": [30, 30, 30]},
+        ]}
+        unlinked = self.push(boxes=[box])["ams"]["ams"][0]["tray"]
+        self.assertEqual([(t["tray_type"], t["tray_info_idx"]) for t in unlinked], [
+            ("PLA", "OFmY0l6t"), ("PLA", "OFmpMwxS"), ("PLA", "OFDSrzZ8"), ("PETG-CF", "OFYPdQJh"),
+        ])
+        picks = {0: {"id": "SPL0000000001", "type": "PLA Matte"}, 2: {"id": "SPL0000000003", "type": "PLA+"}}
+        linked = self.push(boxes=[box], preferred=lambda s: picks.get(s["global_index"], ""))["ams"]["ams"][0]["tray"]
+        self.assertEqual([(linked[0]["tray_type"], linked[0]["tray_info_idx"]),
+                          (linked[2]["tray_type"], linked[2]["tray_info_idx"])],
+                         [("PLA", "SPL0000000001"), ("PLA", "SPL0000000003")])
+        self.assertEqual(bambu.slicer_type("PLA-CF"), "PLA-CF")
+        self.assertEqual(bambu.slicer_type("PET-CF"), "PET-CF")
+        self.assertEqual(bambu.slicer_type("PETG CF"), "PETG-CF")
+        self.assertEqual(bambu.slicer_type("PA6-CF"), "PA-CF")
+        self.assertEqual(bambu.slicer_type("WEIRD"), "WEIRD")
 
     def test_remaining_percent(self):   # DevFilaSystem.cpp:783-789 tray "remain"; :450 calibrate_remain_flag
         box = {"id": 0, "slots": [{"index": 0, "status": 5, "type": "PLA", "color": [1, 2, 3], "consumables_percent": 37},

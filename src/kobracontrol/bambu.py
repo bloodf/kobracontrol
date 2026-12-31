@@ -28,7 +28,7 @@ import math
 import re
 import time
 
-from filmatch import FILAMENT_FAMILIES, GENERIC_IDS, generic_filament_id  # noqa: F401  (shared with Spooler and U1 Control)
+from filmatch import FILAMENT_FAMILIES, GENERIC_IDS, fillers, generic_filament_id  # noqa: F401  (shared with Spooler and U1 Control)
 from filmatch import generic_family as material_family  # noqa: F401
 from i18n import tr
 
@@ -88,11 +88,27 @@ def external_slot(slots, preferred=None):
     return None
 
 
+# OrcaSlicer's Generic PLA Matte / High Speed / Silk presets all carry filament_type "PLA". When tray_info_idx is a
+# Spooler or user preset (not a system preset id), DeviceManager::setting_id_to_type falls back to tray_type, and
+# SelectMachine.cpp greys out any tray whose type differs from the slice's filament_type ("PLA").
+_SLICER_TYPES = {"PLA Matte": "PLA", "PLA High Speed": "PLA", "PLA Silk": "PLA"}
+
+
+def slicer_type(material):
+    """The filament_type OrcaSlicer's Send dialog compares a tray against: 'PLA Matte' / 'PLA+' / 'TPU 95A' -> 'PLA' /
+    'TPU', keeping CF/GF composites ('PLA-CF', 'PETG-CF', 'PET-CF') and unknown names ('WEIRD') intact."""
+    raw = str(material or "").strip()
+    fam = material_family(raw) if raw else None
+    if not fam or fillers(raw) != fillers(fam):
+        return re.sub(r"[\s_]+", "-", raw.upper()) if fillers(raw) and re.fullmatch(r"[A-Za-z0-9]+[\s_-]+(?:CF|GF)", raw, re.I) else raw
+    return _SLICER_TYPES.get(fam, fam)
+
+
 def _tray(slot, preferred, tray_id):
     """A loaded slot as a tray (MRA:608-701)."""
     pick = _pick(slot, preferred)
     material = pick.get("type") or slot["type"] or ""
-    tray = {"id": tray_id, "tag_uid": "0000000000000000", "tray_type": material, "tray_color": _hex(slot["color"]),
+    tray = {"id": tray_id, "tag_uid": "0000000000000000", "tray_type": slicer_type(material), "tray_color": _hex(slot["color"]),
             "tray_info_idx": pick.get("id") or generic_filament_id(material)}
     tray["cols"], tray["ctype"] = [tray["tray_color"]], 1
     # DevFilaSystem.cpp:783-789: "remain" is the spool's percent left, -1 unknown (ACE consumables_percent)

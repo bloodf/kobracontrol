@@ -1894,7 +1894,10 @@ class Service(LocatingMixin, FilesMixin, JobsMixin, StockMixin, UsageMixin, Clou
         conn = self.ready(host)
         data = self._data(conn)
         with self.lock:
-            names = printsetup.spool_links(self.spools, self.bindings) if self.target and self.target.host == host else {}
+            here = bool(self.target and self.target.host == host)
+            names = printsetup.spool_links(self.spools, self.bindings) if here else {}
+            if here:
+                data = {**data, "slots": printsetup.spool_slots(data["slots"], self.spools, self.bindings)}
         return data, names
 
     def cmd_spools(self):

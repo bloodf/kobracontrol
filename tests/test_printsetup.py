@@ -260,5 +260,95 @@ class Numbers(unittest.TestCase):
         self.assertEqual(ps._num("x"), 0.0)
 
 
+class PresetVariants(unittest.TestCase):
+    """OrcaSlicer writes filament_type='PLA' for PLA Matte, PLA High Speed, PLA Silk and PLA+ presets while ACE RFID
+    tags report the specific variant. Refining bare base types from filament_id / filament_settings_id matches RFID
+    slots without suppressing real plain-PLA vs variant warnings."""
+
+    def test_refine_material_from_generic_ids_and_preset_names(self):
+        cases = [
+            (("PLA",), {"filament_id": "OFmY0l6t"}, "PLA Matte"),
+            (("PLA",), {"filament_id": "OFmpMwxS"}, "PLA High Speed"),
+            (("PLA",), {"filament_id": "OFesA6rF"}, "PLA Silk"),
+            (("PLA", "Generic PLA @System"), {"filament_id": "OFDSrzZ8"}, "PLA"),
+            (("PLA", "_local/spooler/ANYCUBIC Matte Black PLA @Anycubic Kobra S1"), {"filament_id": "SPL1111111111"}, "PLA Matte"),
+            (("PLA", "_local/spooler/ANYCUBIC PLA High Speed Bright White @Anycubic Kobra S1"), {}, "PLA High Speed"),
+            (("PLA", "Anycubic PLA High Speed @Anycubic Kobra S1 0.4 nozzle"), {}, "PLA High Speed"),
+            (("PLA", "_local/spooler/ANYCUBIC Texture Grey PLA+ @Anycubic Kobra S1"), {}, "PLA+"),
+            (("PLA", "Vendor PLA Plus @System"), {}, "PLA+"),
+            (("PLA", "_local/spooler/Vendor PLA Silk Multi @Anycubic Kobra S1"), {}, "PLA Silk"),
+            (("PLA", "_local/spooler/Vendor Matte PLA Tan @Anycubic Kobra S1"), {}, "PLA Matte"),
+            (("PLA", "_local/spooler/ANYCUBIC PLA Basic Brown @Anycubic Kobra S1"), {}, "PLA"),
+            (("PLA", "MatterHackers Build PLA @System"), {}, "PLA"),
+            (("PLA", "Vendor Metallic Blue PLA @System"), {}, "PLA"),
+            (("PLA", "Vendor Rosewood PLA @System"), {}, "PLA"),
+            (("PLA", "Broken Matte PLA-CF @System"), {}, "PLA"),
+            (("PLA-CF", "Some Matte PLA-CF @System"), {}, "PLA-CF"),
+            (("PETG", "Vendor PETG+ @System"), {}, "PETG+"),
+            (("ABS", "Vendor ABS Plus @System"), {}, "ABS+"),
+        ]
+        for args, kw, want in cases:
+            with self.subTest(args=args, kw=kw):
+                self.assertEqual(ps.refine_material(*args, **kw), want)
+
+    def test_3mf_and_gcode_refine_variants_and_match_rfid_slots_without_warnings(self):
+        import json
+        tmp = tempfile.mkdtemp()
+        tmf = os.path.join(tmp, "rfid.3mf")
+        with zipfile.ZipFile(tmf, "w") as z:
+            z.writestr("Metadata/project_settings.config", json.dumps({
+                "filament_settings_id": [
+                    "_local/spooler/ANYCUBIC Matte Black PLA @Anycubic Kobra S1",
+                    "Anycubic PLA High Speed @Anycubic Kobra S1 0.4 nozzle",
+                    "Generic PLA @System",
+                ],
+                "filament_id": ["SPL0000000001", "OFjVOWfJ", "OFDSrzZ8"],
+            }))
+            z.writestr("Metadata/slice_info.config",
+                       '<config><plate><metadata key="index" value="1"/><metadata key="prediction" value="120"/>'
+                       '<metadata key="weight" value="6.0"/>'
+                       '<filament id="1" type="PLA" color="#101010" used_g="2.0" used_m="0.6"/>'
+                       '<filament id="2" type="PLA" color="#FFFFFF" used_g="2.0" used_m="0.6"/>'
+                       '<filament id="3" type="PLA" color="#00AA00" used_g="2.0" used_m="0.6"/></plate></config>')
+        plate = ps.plate_summary(tmf, 1)
+        self.assertEqual([plate["filaments"][i]["type"] for i in (0, 1, 2)], ["PLA Matte", "PLA High Speed", "PLA"])
+        # Printer-agent ams_mapping_info reports bare filamentType="PLA" for Spooler/vendor presets: the slice's
+        # refined variant wins over bare "PLA", while an explicit told variant ("PLA+") still wins over bare "PLA".
+        fils = ps.job_filaments([4, 5, 6], [{"colour": "#101010", "type": "PLA"},
+                                            {"colour": "#FFFFFF", "type": "PLA"},
+                                            {"colour": "#00AA00", "type": "PLA"}], plate)
+        self.assertEqual([f["type"] for f in fils], ["PLA Matte", "PLA High Speed", "PLA"])
+
+        rfid_slots = [slot(0, "PLA Matte", (16, 16, 16)), slot(1, "PLA High Speed", (255, 255, 255)),
+                      slot(2, "PLA", (0, 170, 0))]
+        trays = ps.auto_match(fils, rfid_slots, MODE)
+        self.assertEqual(trays, {0: 4, 1: 5, 2: 6})
+        self.assertEqual(ps.check(fils, rfid_slots, MODE, trays), ([], [], []))
+        # Plain PLA mapped to an RFID PLA Matte slot STILL warns.
+        self.assertEqual([w["kind"] for w in ps.check([fils[2]], rfid_slots, MODE, {2: 4})[1]], ["variant"])
+
+        gpath = os.path.join(tmp, "rfid.gcode")
+        with open(gpath, "w", encoding="utf-8") as f:
+            f.write('; estimated printing time (normal mode) = 2m 0s\nG1 X1 E1\n'
+                    '; filament used [g] = 2.0, 2.0\n; filament used [mm] = 600, 600\n'
+                    '; filament_type = PLA;PLA\n; filament_colour = #101010;#FFFFFF\n'
+                    '; filament_settings_id = "_local/spooler/ANYCUBIC Matte; Black PLA @Anycubic Kobra S1";'
+                    '"Generic PLA High Speed @System"\n')
+        gplate = ps.gcode_summary(gpath)
+        self.assertEqual([gplate["filaments"][i]["type"] for i in (0, 1)], ["PLA Matte", "PLA High Speed"])
+
+    def test_spool_slots_refines_untagged_bare_slot_without_overriding_rfid_tag(self):
+        untagged = {**slot(0, "PLA", (237, 213, 166)), "tag": ""}
+        tagged_basic = {**slot(1, "PLA", (146, 121, 104)), "tag": "AHPLBR-101"}
+        tagged_matte = {**slot(2, "PLA Matte", (16, 16, 16)), "tag": "HYGBK-102"}
+        spools = [
+            {"id": 1, "vendor": "Vendor", "name": "Matte PLA Tan", "material": "PLA", "remaining": 800, "initial": 1000},
+            {"id": 2, "vendor": "Vendor", "name": "Matte Wrong Link", "material": "PLA", "remaining": 800, "initial": 1000},
+            {"id": 3, "vendor": "ANYCUBIC", "name": "Black", "material": "PLA", "remaining": 800, "initial": 1000},
+        ]
+        refined = ps.spool_slots([untagged, tagged_basic, tagged_matte], spools, {0: 1, 1: 2, 2: 3})
+        self.assertEqual([s["type"] for s in refined], ["PLA Matte", "PLA", "PLA Matte"])
+
+
 if __name__ == "__main__":
     unittest.main()
