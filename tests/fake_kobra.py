@@ -43,6 +43,7 @@ import hashlib
 import json
 import os
 import socket
+import socketserver
 import ssl
 import subprocess
 import threading
@@ -203,6 +204,12 @@ class _Session:
         return True
 
 
+class _HttpServer(ThreadingHTTPServer):
+    def server_bind(self):   # HTTPServer's own also looks up the host name (socket.getfqdn), which can hang on macOS
+        socketserver.TCPServer.server_bind(self)
+        self.server_name, self.server_port = self.server_address[:2]
+
+
 class FakeKobra:
     def __init__(self, tls=None):
         self.host, self.tls = "127.0.0.1", tls
@@ -223,7 +230,7 @@ class FakeKobra:
 
     # lifecycle -----------------------------------------------------------------------------
     def start(self):
-        self._http = ThreadingHTTPServer((self.host, 0), self._handler())
+        self._http = _HttpServer((self.host, 0), self._handler())
         self._http.daemon_threads = True
         self.http_port = self._http.server_address[1]
         self._listener = socket.create_server((self.host, 0))

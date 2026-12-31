@@ -1609,18 +1609,20 @@ test('camera: delta frames before a keyframe are skipped, and a long burst still
   await ready(VIEW());
   await click(byTest('camera'));
   await until(() => last('video_reset'), 'player attached');
-  const cam = ${JSON.stringify(CAMERA)};
+  // 16 s of stream sent as fast as this host goes. Not one clip sent three times over: its picture stops at the clip's
+  // end while media keeps coming, and on a slow host that lasted past the player's STUCK_MS (#248), a real failure.
+  const cam = ${JSON.stringify(camera667(3))};
   await post({type: 'video', codec: cam.codec, init: cam.init});
-  for (let i = 1; i < 10; i++) await post({type: 'video', data: cam.media[i], key: false});   // mid-GOP: unusable
-  for (let r = 0; r < 3; r++) for (let i = 0; i < cam.media.length; i++) await post({type: 'video', data: cam.media[i], key: cam.keys[i]});
+  for (let i = 1; i < 10; i++) await post({type: 'video', data: cam.media[i].data, key: false});   // mid-GOP: unusable
+  for (const m of cam.media) await post({type: 'video', data: m.data, key: m.key});
   const v = q('[data-test="cam-video"]');
   await until(() => v.videoWidth === 1280 && !v.error, 'plays from the first keyframe: err=' + (v.error && v.error.message));
   assert(!last('video_error'), 'no failure reported');
 `);
 
 // GitHub #248: the Kobra X stream at 6.67 fps (a frame every 150 ms, a keyframe every 1.5 s), one fragment per message
-// as Relay sends it at that rate, `loops` times over (5.4 s each).
-const camera667 = loops => JSON.parse(execFileSync('python3', ['-c', `import base64, json, sys
+// as Relay sends it at that rate, `loops` times over (5.4 s each). A declaration: the scenario above uses it too.
+function camera667(loops) { return JSON.parse(execFileSync('python3', ['-c', `import base64, json, sys
 sys.path.insert(0, "src/kobracontrol")
 import fmp4
 remux, events, out, now = fmp4.Remuxer(), [], [], [0.0]
@@ -1633,7 +1635,7 @@ for n, e in enumerate(events):
     batch.add(e)
 b = lambda x: base64.b64encode(x).decode()
 print(json.dumps({"codec": out[0][1][1], "init": b(out[0][1][2]), "frames": len(events) - 1,
-                  "media": [{"at": at * 1000, "data": b(e[1]), "key": e[2]} for at, e in out[1:]]}))`], { cwd: repo, encoding: 'utf8', maxBuffer: 64 << 20 }));
+                  "media": [{"at": at * 1000, "data": b(e[1]), "key": e[2]} for at, e in out[1:]]}))`], { cwd: repo, encoding: 'utf8', maxBuffer: 64 << 20 })); }
 const PACED = `
   async function paced(cam, v) {   // the messages at Relay's pace; the seeks the page makes meanwhile
     const seeks = [], began = performance.now();

@@ -48,6 +48,12 @@ def offline_service(root):
 
 
 class Standalone(unittest.TestCase):
+    def test_the_fake_printer_starts_without_a_host_name_lookup(self):
+        # http.server looks up the bound host (socket.getfqdn); a reverse lookup of 127.0.0.1 that hangs on a macOS
+        # runner used the fresh process's 30 s before its cycle began.
+        with mock.patch("socket.getfqdn", side_effect=AssertionError("reverse lookup of the loopback host")):
+            FakeKobra().start().stop()
+
     def test_browser_selection_then_a_fresh_process_runs_the_selected_printer(self):
         with tempfile.TemporaryDirectory() as d:
             root = Path(d)
