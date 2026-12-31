@@ -899,8 +899,8 @@ class Service(LocatingMixin, FilesMixin, JobsMixin, StockMixin, UsageMixin, Clou
         readers = [r for r in (RELAY, COPY) if url and not self._refused(url, r)]
         if readers:   # stuck: both, so a route refused a minute earlier does not bring the same player back first
             self._refuse(url, "the page could not play the stream", (RELAY, COPY) if stuck else readers)
-        if stuck and url:
-            self._stuck_url = url
+        # Only this error counts: a stuck one before it, whose retry then failed another way, keeps nothing
+        self._stuck_url = url if stuck else ""
 
     def _keep_ffmpeg(self):
         """ffmpeg shows the stream the page's player stayed still on: neither the built-in player nor ffmpeg's H.264
@@ -911,7 +911,9 @@ class Service(LocatingMixin, FilesMixin, JobsMixin, StockMixin, UsageMixin, Clou
         url = self._camera_url()
         with self.lock:
             stuck, self._stuck_url = self._stuck_url, ""
-            if not url or url != stuck or not self.camera_on:
+            # Both page routes still refused: this picture stands in for the still player, not for a page without
+            # the player that came after its retry
+            if not url or url != stuck or not self.camera_on or not (self._refused(url) and self._refused(url, COPY)):
                 return
             until, kept = time.monotonic() + UNTIL_OFF_S, dict(self._relay_refused)
             for r in (RELAY, COPY):   # never shorter: a Settings stream's refusal is already for good (KBR-015)

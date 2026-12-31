@@ -1677,6 +1677,73 @@ class CameraPlayer(Base):
             with mock.patch.object(service.time, "monotonic", return_value=time.monotonic() + later):
                 self.assertFalse(self.svc._refused(rebooted), later)
 
+    def sim_clock(self):
+        """service.py's clock, moved ahead by the test (clock.skipped seconds) while the monitor and the readers run."""
+        class Clock:
+            skipped = 0.0
+
+            def monotonic(self):
+                return time.monotonic() + self.skipped
+
+            def __getattr__(self, name):
+                return getattr(time, name)
+        clock = Clock()
+        p = mock.patch.object(service, "time", clock)
+        p.start()
+        self.addCleanup(p.stop)
+        return clock
+
+    def retried_after_stuck(self, url, clock):
+        """The built-in player stayed still on url, ffmpeg showed no picture of it, and a minute later the built-in player
+        got the stream again (the usual retry) while the page kept renewing its lease."""
+        self.stuck_on(url)
+        self.svc._on_camera_error("failed", "ffmpeg: Invalid data found when processing input")
+        clock.skipped += 61
+        self.svc.touch(camera=True, mse=True)
+        wait(lambda: self.started() == ["relay"])
+
+    def test_an_ordinary_error_after_the_retry_gets_the_usual_retries(self):
+        """Review of #248: an ordinary error of that retry (not stuck), then ffmpeg's first picture of the stream, did
+        not keep ffmpeg for the rest of the camera session: the built-in player is tried again after 5 minutes."""
+        url, clock = "http://127.0.0.1:18088/live/t", self.sim_clock()
+        self.retried_after_stuck(url, clock)
+        self.svc.video_error()   # the page's player failed another way this time
+        wait(lambda: self.started() == ["camera"])
+        self.svc._on_frame(b"\xff\xd8jpeg")   # ffmpeg's first picture of the stream
+        clock.skipped += 301
+        self.svc.touch(camera=True, mse=True)
+        self.assertFalse(self.svc._refused(url))
+        self.assertFalse(self.svc._refused(url, service.COPY))
+        wait(lambda: self.started() == ["relay"])
+
+    def test_pictures_for_a_page_without_the_player_after_the_retry_keep_nothing(self):
+        """Review of #248: after the retry the built-in player has the stream, then a web access page that can't play
+        H.264 turns the camera on too, so ffmpeg sends pictures. Its first picture is not for the still player: once
+        that page lets go, the tab's built-in player gets the stream again."""
+        url, clock = "http://127.0.0.1:18088/live/t", self.sim_clock()
+        self.retried_after_stuck(url, clock)
+        self.svc.touch(camera=True, mse=False, page="web:phone")
+        wait(lambda: self.started() == ["camera"])
+        self.svc._on_frame(b"\xff\xd8jpeg")
+        self.svc.touch(camera=False, hidden=True, page="web:phone")
+        self.assertFalse(self.svc._refused(url))
+        self.assertFalse(self.svc._refused(url, service.COPY))
+        wait(lambda: self.started() == ["relay"])
+
+    def test_still_again_after_the_retry_keeps_ffmpeg_for_the_camera_session(self):
+        """The retry stays still too, and ffmpeg then shows the stream: ffmpeg for the rest of the camera session."""
+        url, clock = "http://127.0.0.1:18088/live/t", self.sim_clock()
+        self.retried_after_stuck(url, clock)
+        self.svc.video_error(stuck=True)
+        wait(lambda: self.started() == ["camera"])
+        self.svc._on_frame(b"\xff\xd8jpeg")
+        clock.skipped += 100000
+        self.svc.touch(camera=True, mse=True)
+        self.assertTrue(self.svc._refused(url))
+        self.assertTrue(self.svc._refused(url, service.COPY))
+        time.sleep(0.3)   # monitor ticks
+        self.assertEqual(self.started(), ["camera"])
+
     def test_a_page_that_cannot_play_it_hands_the_stream_to_ffmpeg(self):
         self.use("http://127.0.0.1:18088/live/t", True)
         wait(lambda: "start" in self.svc.relay.calls)

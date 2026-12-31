@@ -197,10 +197,12 @@ Kobra Control shows up to 30 frames a second on every one of these paths:
 When one way can't play the stream, Kobra Control goes on to the next by itself. That includes a built-in player that
 gets the stream but shows no moving picture for 10 seconds, or only a frame or two each time it catches up, as a Linux
 web view can. OrcaSlicer may then ask about ffmpeg twice, because the two ffmpeg commands differ. After such a still
-picture, once ffmpeg shows the stream, the camera stays with ffmpeg until it is turned off, the page is hidden or leaves
-the Dashboard, another printer is chosen or the stream address changes, as when the printer restarts; the next start
-tries the built-in player again. Other built-in player errors, and a still picture ffmpeg can't show either, are tried
-again after 1, 5 and 25 minutes, then every hour.
+picture, once ffmpeg shows the stream, the camera stays with ffmpeg until the last page showing it stops showing the
+video (turned off, hidden or away from the Dashboard; choosing another printer does this when only one page shows the
+camera) or the stream address changes, as when the printer restarts; a reconnection can bring a new address too. When
+another page shows the camera too, a printer switch may not end it, and going back to the first printer then keeps
+ffmpeg. The next start tries the built-in player again. Other built-in player errors, and a still picture ffmpeg can't
+show either, are tried again after 1, 5 and 25 minutes, then every hour.
 
 **30 is the most Kobra Control shows, not what every camera sends.** On stock firmware in LAN mode the printer encodes
 its `:18088` stream itself and decides its frame rate, often about 10 to 15 frames a second on a Kobra X. Kobra Control
