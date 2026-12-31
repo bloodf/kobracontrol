@@ -663,6 +663,21 @@ class Agent(Base):
         trays = self.linked_trays([], {"filament_id": 99, "material": "PETG"})
         self.assertEqual((trays[0]["tray_type"], trays[0]["tray_info_idx"]), ("PETG", "OFYPdQJh"))
 
+    def test_user_presets_get_orcaslicers_own_types(self):
+        """A slot reported with a user preset's id: OrcaSlicer takes its type from tray_type (setting_id_to_type) and
+        greys the tray out unless it equals the slice's filament_type. An RFID-tagged PLA Matte spool linked to a Spoolman
+        spool named "Metal Grey" goes out as PLA, the type of every PLA Matte preset; OrcaSlicer's own PA6-CF and PET
+        stay themselves."""
+        rfid = {"index": 0, "status": 5, "type": "PLA Matte", "color": [255, 0, 0], "sku": "AHPLMT-101", "edit_status": 0}
+        for slot, spool, want in ((rfid, {"name": "Metal Grey"}, "PLA"),
+                                  ({**rfid, "type": "PA6-CF", "sku": None}, {"material": "PA6-CF"}, "PA6-CF"),
+                                  ({**rfid, "type": "PET", "sku": None}, {"material": "PET"}, "PET")):
+            with self.subTest(slot=slot["type"]):
+                self.fake.reply("multiColorBox", "getInfo", {"multi_color_box": [dict(ACE0, slots=[slot] + ACE0["slots"][1:])]})
+                trays = self.linked_trays([self.user_preset("My PLA")], {"orca_preset": "My PLA", **spool})
+                self.assertEqual((trays[0]["tray_type"], trays[0]["tray_info_idx"]), (want, "P1234567"))
+                self.assertEqual(trays[1]["tray_type"], "PETG")
+
     def test_slot_linked_to_a_standalone_user_preset_reports_its_id(self):
         """orca_filament_preset names a standalone user preset: its own filament_id, so sync from AMS loads it."""
         trays = self.linked_trays([self.user_preset("My PLA")], {"orca_preset": "my pla"})
@@ -1394,6 +1409,32 @@ class ShowDialog:
 
 
 class PrintDialog(ShowDialog, Base):
+    def test_variant_presets_match_rfid_slots_and_print_with_orcaslicers_types(self):
+        """Generic PLA Matte and Generic PLA High Speed are filament_type "PLA" in the slice and in ams_mapping_info: the
+        dialog matches them to the RFID PLA Matte slot and an untyped slot with no variant warning, and the printer gets
+        the slot's own type, or OrcaSlicer's "PLA" for the untyped slot."""
+        slots = [{"index": 0, "status": 5, "type": "PLA Matte", "color": [16, 16, 16], "sku": "AHPLMT-101", "edit_status": 0},
+                 {"index": 1, "status": 5, "type": "", "color": [255, 255, 255]}] + ACE0["slots"][2:]
+        self.fake.reply("multiColorBox", "getInfo", {"multi_color_box": [dict(ACE0, slots=slots)]})
+        self.connect()
+        path = make_3mf(self.tmp)
+        with zipfile.ZipFile(path, "a") as z:
+            z.writestr("Metadata/project_settings.config", json.dumps({
+                "filament_ids": ["OFmY0l6t", "OFmpMwxS"],
+                "filament_settings_id": ["Generic PLA Matte @System", "Generic PLA High Speed @System"],
+                "filament_type": ["PLA", "PLA"]}))
+        params = pa.PrintParams(project_name="cube", filename=path, plate_index=1, ams_mapping="[0, 1]",
+                                ams_mapping_info=json.dumps([
+                                    {"ams": 0, "sourceColor": "#101010", "filamentType": "PLA", "filamentId": "OFmY0l6t"},
+                                    {"ams": 1, "sourceColor": "#FFFFFF", "filamentType": "PLA", "filamentId": "OFmpMwxS"}]))
+        code, data, _ = self.show(lambda d: {"trays": {"0": d["slots"][0]["tray"], "1": d["slots"][1]["tray"]}}, params)
+        self.assertEqual(code, 0)
+        self.assertEqual([f["type"] for f in data["filaments"]], ["PLA Matte", "PLA High Speed"])
+        self.assertEqual([s["type"] for s in data["slots"][:2]], ["PLA Matte", ""])
+        start = wait(lambda: self.sent("print", "start"))[0]["data"]
+        self.assertEqual([(m["paint_index"], m["ams_index"], m["material_type"]) for m in start["ams_settings"]["ams_box_mapping"]],
+                         [(0, 0, "PLA Matte"), (1, 1, "PLA")])
+
     def test_dialog_shows_the_job_slots_and_options(self):
         self.connect()
         code, data, stages = self.show({})

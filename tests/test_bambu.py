@@ -228,8 +228,53 @@ class PushStatus(unittest.TestCase):
         self.assertEqual(bambu.slicer_type("PLA-CF"), "PLA-CF")
         self.assertEqual(bambu.slicer_type("PET-CF"), "PET-CF")
         self.assertEqual(bambu.slicer_type("PETG CF"), "PETG-CF")
-        self.assertEqual(bambu.slicer_type("PA6-CF"), "PA-CF")
+        self.assertEqual(bambu.slicer_type("PA6-CF"), "PA6-CF")   # OrcaSlicer's own type, not the coarser PA-CF
         self.assertEqual(bambu.slicer_type("WEIRD"), "WEIRD")
+
+    # OrcaSlicer 2.5.4's filament types (src/libslic3r/MaterialType.cpp, MaterialType::all), copied here on purpose:
+    # the test must not read the list it checks from the module.
+    ORCA_254_TYPES = (
+        "ABS", "ABS-CF", "ABS-GF", "ASA", "ASA-CF", "ASA-GF", "ASA-AERO", "BVOH", "CoPE", "EVA", "FLEX", "HIPS", "PA",
+        "PA-CF", "PA-GF", "PA6", "PA6-CF", "PA6-GF", "PA11", "PA11-CF", "PA11-GF", "PA12", "PA12-CF", "PA12-GF", "PAHT",
+        "PAHT-CF", "PAHT-GF", "PC", "PC-ABS", "PC-CF", "PC-PBT", "PCL", "PCTG", "PE", "PE-CF", "PE-GF", "PEI-1010",
+        "PEI-1010-CF", "PEI-1010-GF", "PEI-9085", "PEI-9085-CF", "PEI-9085-GF", "PEEK", "PEEK-CF", "PEEK-GF", "PEKK",
+        "PEKK-CF", "PES", "PET", "PET-CF", "PET-GF", "PETG", "PETG-CF", "PETG-GF", "PHA", "PI", "PLA", "PLA-AERO",
+        "PLA-CF", "POM", "PP", "PP-CF", "PP-GF", "PPA-CF", "PPA-GF", "PPS", "PPS-CF", "PPSU", "PSU", "PVA", "PVB", "PVDF",
+        "SBS", "TPI", "TPS", "TPU")
+
+    def spooler_trays(self, types):
+        """The trays of a push with one ACE slot per type, each reported with a Spooler preset id (SPL...): OrcaSlicer
+        then takes the tray's type from tray_type (DeviceManager::setting_id_to_type)."""
+        boxes = [{"id": n // 4, "slots": [{"index": i, "status": 5, "type": t, "color": [10, 20, 30]}
+                                          for i, t in enumerate(types[n:n + 4])]} for n in range(0, len(types), 4)]
+        picks = lambda s: {"id": "SPL%010d" % s["global_index"], "type": types[s["global_index"]]}
+        p = self.push(boxes=boxes, preferred=picks)
+        return [t for unit in p["ams"]["ams"] for t in unit["tray"]]
+
+    def test_every_orcaslicer_type_reaches_tray_type_exactly(self):
+        """AmsMapingPopup::is_match_material compares tray_type with the sliced filament_type exactly: PET is not PETG,
+        PC-ABS not ABS, PC-PBT not PC, PLA-AERO not PLA, PA6/PA11/PA12/PAHT (and their -CF/-GF) not PA."""
+        self.assertEqual(len(self.ORCA_254_TYPES), 76)
+        trays = self.spooler_trays(list(self.ORCA_254_TYPES))
+        self.assertEqual([t["tray_type"] for t in trays], list(self.ORCA_254_TYPES))
+        self.assertEqual([t["tray_info_idx"] for t in trays], ["SPL%010d" % g for g in range(76)])   # the preset kept
+        for t in self.ORCA_254_TYPES:
+            self.assertEqual(bambu.slicer_type(t.lower()), t)   # spelled as OrcaSlicer spells it
+            self.assertEqual(bambu.slicer_type(t.replace("-", " ")), t)
+
+    def test_only_real_variants_become_their_base(self):
+        """A variant the system presets type as its base polymer (Generic and Anycubic PLA Matte, High Speed, Silk,
+        PLA+: filament_type "PLA") is told as that base, in any word order; composites keep their filler; anything
+        else stays as given."""
+        cases = {"PLA Matte": "PLA", "Matte PLA": "PLA", "PLA High Speed": "PLA", "High-Speed PLA": "PLA",
+                 "PLA-HS": "PLA", "PLA Silk": "PLA", "silk_pla": "PLA", "PLA+": "PLA", "PLA Plus": "PLA",
+                 "PLAPLUS": "PLA", "PLA Glow": "PLA", "PLA Basic": "PLA", "PETG+": "PETG", "PETG HF": "PETG",
+                 "ABS+": "ABS", "TPU 95A": "TPU", "PLA-CF Matte": "PLA-CF", "Matte PETG CF": "PETG-CF",
+                 "PLA Flex": "PLA Flex", "TPU-AMS": "TPU-AMS", "PEBA 95A": "PEBA 95A", "NYLON": "NYLON",
+                 "PLA High Temp": "PLA High Temp", "PLA CF GF": "PLA CF GF", "PLA PETG": "PLA PETG",
+                 "PLA 95A": "PLA 95A", "WEIRD": "WEIRD", "": ""}
+        trays = self.spooler_trays(list(cases))
+        self.assertEqual({k: t["tray_type"] for k, t in zip(cases, trays)}, cases)
 
     def test_remaining_percent(self):   # DevFilaSystem.cpp:783-789 tray "remain"; :450 calibrate_remain_flag
         box = {"id": 0, "slots": [{"index": 0, "status": 5, "type": "PLA", "color": [1, 2, 3], "consumables_percent": 37},

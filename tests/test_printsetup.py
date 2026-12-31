@@ -1,5 +1,6 @@
 """Kobra Control's print dialog rules (printsetup.py): matching, warnings, options, the answer and the plate."""
 
+import json
 import os
 import sys
 import tempfile
@@ -286,13 +287,27 @@ class PresetVariants(unittest.TestCase):
             (("PLA-CF", "Some Matte PLA-CF @System"), {}, "PLA-CF"),
             (("PETG", "Vendor PETG+ @System"), {}, "PETG+"),
             (("ABS", "Vendor ABS Plus @System"), {}, "ABS+"),
+            # a variant word that is also a colour name counts only next to PLA, never from the colour alone
+            (("PLA", "_local/spooler/ANYCUBIC Metal Grey PLA @Anycubic Kobra S1"), {}, "PLA"),
+            (("PLA", "_local/spooler/Vendor Galaxy Black PLA @Anycubic Kobra S1"), {}, "PLA"),
+            (("PLA", "_local/spooler/Vendor Wood Brown PLA @Anycubic Kobra S1"), {}, "PLA"),
+            (("PLA", "Glow in the Dark Green"), {}, "PLA"),
+            (("PLA", "Marble White"), {}, "PLA"),
+            (("PLA", "Anycubic PLA Metal @Anycubic Kobra 3 V2 0.4 nozzle"), {}, "PLA Metal"),
+            (("PLA", "Anycubic PLA Galaxy @Anycubic Kobra 3 V2 0.4 nozzle"), {}, "PLA Galaxy"),
+            (("PLA", "Vendor Marble PLA White @System"), {}, "PLA Marble"),
+            # the exact type wins over an id of another family or of a coarser kind
+            (("PC-ABS", "My PC-ABS"), {"filament_id": "OFLakOUI"}, "PC-ABS"),
+            (("PLA", "Some PLA"), {"filament_id": "OFLakOUI"}, "PLA"),
+            (("PET", "Generic PET @K2-all"), {"filament_id": "OFYPdQJh"}, "PET"),
+            (("PA6-CF", "Anycubic PA6-CF @Anycubic Kobra S1 Max 0.4 nozzle"), {"filament_id": "OFQLcbps"}, "PA6-CF"),
+            (("PLA-AERO",), {"filament_id": "OFDSrzZ8"}, "PLA-AERO"),
         ]
         for args, kw, want in cases:
             with self.subTest(args=args, kw=kw):
                 self.assertEqual(ps.refine_material(*args, **kw), want)
 
     def test_3mf_and_gcode_refine_variants_and_match_rfid_slots_without_warnings(self):
-        import json
         tmp = tempfile.mkdtemp()
         tmf = os.path.join(tmp, "rfid.3mf")
         with zipfile.ZipFile(tmf, "w") as z:
@@ -302,7 +317,7 @@ class PresetVariants(unittest.TestCase):
                     "Anycubic PLA High Speed @Anycubic Kobra S1 0.4 nozzle",
                     "Generic PLA @System",
                 ],
-                "filament_id": ["SPL0000000001", "OFjVOWfJ", "OFDSrzZ8"],
+                "filament_id": ["SPL0000000001", "OFjVOWfJ", "OFDSrzZ8"],   # the older singular key still read
             }))
             z.writestr("Metadata/slice_info.config",
                        '<config><plate><metadata key="index" value="1"/><metadata key="prediction" value="120"/>'
@@ -311,13 +326,17 @@ class PresetVariants(unittest.TestCase):
                        '<filament id="2" type="PLA" color="#FFFFFF" used_g="2.0" used_m="0.6"/>'
                        '<filament id="3" type="PLA" color="#00AA00" used_g="2.0" used_m="0.6"/></plate></config>')
         plate = ps.plate_summary(tmf, 1)
-        self.assertEqual([plate["filaments"][i]["type"] for i in (0, 1, 2)], ["PLA Matte", "PLA High Speed", "PLA"])
+        self.assertEqual([plate["filaments"][i]["type"] for i in (0, 1, 2)], ["PLA", "PLA", "PLA"])   # as OrcaSlicer wrote
+        self.assertEqual([plate["filaments"][i].get("variant") for i in (0, 1, 2)], ["PLA Matte", "PLA High Speed", None])
         # Printer-agent ams_mapping_info reports bare filamentType="PLA" for Spooler/vendor presets: the slice's
         # refined variant wins over bare "PLA", while an explicit told variant ("PLA+") still wins over bare "PLA".
         fils = ps.job_filaments([4, 5, 6], [{"colour": "#101010", "type": "PLA"},
                                             {"colour": "#FFFFFF", "type": "PLA"},
                                             {"colour": "#00AA00", "type": "PLA"}], plate)
         self.assertEqual([f["type"] for f in fils], ["PLA Matte", "PLA High Speed", "PLA"])
+        self.assertEqual([f.get("sent") for f in fils], ["PLA", "PLA", None])   # what goes back to the print job
+        told = ps.job_filaments([4], [{"colour": "#101010", "type": "PLA+"}], plate)
+        self.assertEqual((told[0]["type"], told[0].get("sent")), ("PLA+", None))
 
         rfid_slots = [slot(0, "PLA Matte", (16, 16, 16)), slot(1, "PLA High Speed", (255, 255, 255)),
                       slot(2, "PLA", (0, 170, 0))]
@@ -335,7 +354,8 @@ class PresetVariants(unittest.TestCase):
                     '; filament_settings_id = "_local/spooler/ANYCUBIC Matte; Black PLA @Anycubic Kobra S1";'
                     '"Generic PLA High Speed @System"\n')
         gplate = ps.gcode_summary(gpath)
-        self.assertEqual([gplate["filaments"][i]["type"] for i in (0, 1)], ["PLA Matte", "PLA High Speed"])
+        self.assertEqual([gplate["filaments"][i]["type"] for i in (0, 1)], ["PLA", "PLA"])
+        self.assertEqual([gplate["filaments"][i]["variant"] for i in (0, 1)], ["PLA Matte", "PLA High Speed"])
 
     def test_spool_slots_refines_untagged_bare_slot_without_overriding_rfid_tag(self):
         untagged = {**slot(0, "PLA", (237, 213, 166)), "tag": ""}
@@ -348,6 +368,130 @@ class PresetVariants(unittest.TestCase):
         ]
         refined = ps.spool_slots([untagged, tagged_basic, tagged_matte], spools, {0: 1, 1: 2, 2: 3})
         self.assertEqual([s["type"] for s in refined], ["PLA Matte", "PLA", "PLA Matte"])
+
+    def test_spool_slots_and_the_device_tab_agree(self):
+        """The print dialog's slots (spool_slots) and the Device tab's (spool_type, plugin.as_loaded) give an untagged
+        plain slot the same variant; an RFID tag of the same family wins in both, even against a spool named "Matte Black"
+        or "Metal Grey"; a colour name alone ("Metal Grey") is no variant."""
+        spools = [{"id": 1, "name": "Matte Black", "material": "PLA"}, {"id": 2, "name": "Metal Grey", "material": "PLA"},
+                  {"id": 3, "name": "Black", "material": "PLA", "orca_preset": "Anycubic PLA Silk @Anycubic Kobra S1 0.4 nozzle"},
+                  {"id": 4, "name": "Clear", "material": "PETG"}, {"id": 5, "name": "Grey", "material": "PLA Silk"}]
+        cases = [   # slot type, tag, spool id -> Device tab type, print dialog type
+            ("PLA", "", 1, "PLA Matte", "PLA Matte"),
+            ("PLA", "", 2, "PLA", "PLA"),
+            ("PLA", "", 3, "PLA Silk", "PLA Silk"),
+            ("PLA", "", 5, "PLA Silk", "PLA Silk"),
+            ("PLA", "AHPLBK-101", 1, "PLA", "PLA"),
+            ("PLA Matte", "AHPLMT-101", 2, "PLA Matte", "PLA Matte"),
+            ("PLA Matte", "AHPLMT-101", 5, "PLA Matte", "PLA Matte"),
+            ("PLA Matte", "", 2, "PLA Matte", "PLA Matte"),   # never downgraded to the spool's plain PLA
+            ("PLA", "", 4, "PETG", "PLA"),   # another family: the Device tab follows the spool, the dialog the printer
+        ]
+        for own, tag, sid, device, dialog in cases:
+            with self.subTest(own=own, tag=tag, spool=sid):
+                s = {**slot(0, own), "tag": tag}
+                spool = next(sp for sp in spools if sp["id"] == sid)
+                self.assertEqual(ps.spool_type(s, spool), device)
+                self.assertEqual(ps.spool_slots([s], spools, {0: sid})[0]["type"], dialog)
+        self.assertEqual(ps.spool_type({**slot(0, "PLA "), "tag": ""}, {"name": "Matte"}), "PLA ")   # no material: as is
+
+    def sample(self, folder, order=(0, 1, 2, 3, 4, 5, 6), project=None):
+        """A sliced .3mf shaped as OrcaSlicer 2.5.4 writes it (project_settings.config arrays from save_to_json,
+        slice_info.config <filament> with tray_info_idx = filament_ids[i]): Spooler, Generic PLA Matte, Anycubic PETG,
+        Generic PET, Anycubic PA6-CF, a user "My PC-ABS" inheriting Generic PC (the parent's id, an edited type) and a
+        preset with no filament_id. order: the project's filaments in another order, every list kept aligned."""
+        rows = [("_local/spooler/ANYCUBIC Matte Black PLA @Anycubic Kobra S1", "SPLEE51AE9992", "PLA", "#101010"),
+                ("Generic PLA Matte @System", "OFmY0l6t", "PLA", "#202020"),
+                ("Anycubic PETG @Anycubic Kobra X 0.4 nozzle", "OFo6n2pB", "PETG", "#303030"),
+                ("Generic PET @K2-all", "OF6MOPWx", "PET", "#404040"),
+                ("Anycubic PA6-CF @Anycubic Kobra S1 Max 0.4 nozzle", "OFQe7sAx", "PA6-CF", "#505050"),
+                ("My PC-ABS", "OFLakOUI", "PC-ABS", "#606060"),
+                ("Some PLA", "", "PLA", "#707070")]
+        rows = [rows[i] for i in order]
+        path = os.path.join(folder, "sample-%s.3mf" % "".join(map(str, order)))
+        settings = {"filament_ids": [r[1] for r in rows], "filament_settings_id": [r[0] for r in rows],
+                    "filament_type": [r[2] for r in rows]} if project is None else project(rows)
+        with zipfile.ZipFile(path, "w") as z:
+            if settings is not False:
+                z.writestr("Metadata/project_settings.config", json.dumps(settings))
+            z.writestr("Metadata/slice_info.config", '<config><plate><metadata key="index" value="1"/>' + "".join(
+                '<filament id="%d" tray_info_idx="%s" type="%s" color="%s" used_m="0.60" used_g="2.00"/>'
+                % (n + 1, r[1], r[2], r[3]) for n, r in enumerate(rows)) + "</plate></config>")
+        return path, rows
+
+    WANT = {"#101010": ("PLA", "PLA Matte"), "#202020": ("PLA", "PLA Matte"), "#303030": ("PETG", None),
+            "#404040": ("PET", None), "#505050": ("PA6-CF", None), "#606060": ("PC-ABS", None), "#707070": ("PLA", None)}
+
+    def kinds(self, plate):
+        return {f["colour"]: (f["type"], f.get("variant")) for f in plate["filaments"].values()}
+
+    def test_orcaslicer_project_lists_stay_aligned_in_any_order(self):
+        folder = tempfile.mkdtemp()
+        for order in ((0, 1, 2, 3, 4, 5, 6), (6, 5, 4, 3, 2, 1, 0), (3, 0, 5, 1, 6, 2, 4)):
+            with self.subTest(order=order):
+                self.assertEqual(self.kinds(ps.plate_summary(self.sample(folder, order)[0])), self.WANT)
+
+    def test_project_fields_named_or_not(self):
+        """filament_ids (OrcaSlicer's key), the older filament_id, only the preset names, only the ids, neither, or no
+        project settings at all (slice_info's tray_info_idx): never a variant from another filament's entry."""
+        folder = tempfile.mkdtemp()
+        variants = lambda path: [self.kinds(ps.plate_summary(path))[c][1] for c in sorted(self.WANT)]
+        both = ["PLA Matte", "PLA Matte"] + [None] * 5
+        singular = lambda rows: {"filament_id": [r[1] for r in rows], "filament_settings_id": [r[0] for r in rows]}
+        names = lambda rows: {"filament_settings_id": [r[0] for r in rows]}
+        ids = lambda rows: {"filament_ids": [r[1] for r in rows]}
+        self.assertEqual(variants(self.sample(folder, project=singular)[0]), both)
+        self.assertEqual(variants(self.sample(folder, project=names)[0]), both)   # the Spooler name, then Generic PLA Matte's
+        self.assertEqual(variants(self.sample(folder, project=ids)[0]), [None, "PLA Matte"] + [None] * 5)
+        self.assertEqual(variants(self.sample(folder, project=lambda rows: {})[0]), [None, "PLA Matte"] + [None] * 5)
+        self.assertEqual(variants(self.sample(folder, project=lambda rows: False)[0]), [None, "PLA Matte"] + [None] * 5)
+        short = lambda rows: {"filament_ids": [r[1] for r in rows][:2], "filament_settings_id": [r[0] for r in rows][:1]}
+        self.assertEqual(variants(self.sample(folder, project=short)[0]), both)
+
+    def test_orcaslicer_gcode_settings_block(self):
+        """The same project as G-code (append_full_config, escape_strings_cstyle): a name with a space is quoted, an empty
+        id in the list keeps its place (;;), a lone empty one is "", a type with a space is quoted too."""
+        folder = tempfile.mkdtemp()
+        _, rows = self.sample(folder)
+        path = os.path.join(folder, "sample.gcode")
+        ids = ";".join(r[1] for r in rows[:5]) + ";;" + rows[5][1]   # the empty id in the middle, PC-ABS last
+        order = list(range(5)) + [6, 5]
+        with open(path, "w", encoding="utf-8") as f:
+            f.write("; estimated printing time (normal mode) = 1m 0s\nG1 X1 E1\n"
+                    "; filament used [g] = %s\n" % ", ".join(["2.00"] * 7)
+                    + "; filament_ids = %s\n" % ids
+                    + "; filament_settings_id = %s\n" % ";".join('"%s"' % rows[i][0] for i in order)
+                    + "; filament_type = %s\n" % ";".join(rows[i][2] for i in order)
+                    + "; filament_colour = %s\n" % ";".join(rows[i][3] for i in order))
+        self.assertEqual(self.kinds(ps.gcode_summary(path)), self.WANT)
+        with open(path, "w", encoding="utf-8") as f:
+            f.write('; filament used [g] = 2.00, 2.00\n; filament_ids = "";OFmY0l6t\n'
+                    '; filament_type = "PLA Flex";PLA\n; filament_colour = #111111;#222222\n')
+        self.assertEqual(self.kinds(ps.gcode_summary(path)), {"#111111": ("PLA Flex", None), "#222222": ("PLA", "PLA Matte")})
+
+    def test_the_print_goes_out_with_orcaslicers_own_types(self):
+        """Matching uses the variant; the job the printer gets keeps OrcaSlicer's type: an untyped ready slot gets the
+        "PLA" OrcaSlicer sent, not the "PLA High Speed" the preset was matched as, and a typed slot its own type."""
+        folder = tempfile.mkdtemp()
+        path = os.path.join(folder, "hs.3mf")
+        with zipfile.ZipFile(path, "w") as z:
+            z.writestr("Metadata/project_settings.config", json.dumps({
+                "filament_ids": ["OFmY0l6t", "OFmpMwxS"],
+                "filament_settings_id": ["Generic PLA Matte @System", "Generic PLA High Speed @System"]}))
+            z.writestr("Metadata/slice_info.config", '<config><plate><metadata key="index" value="1"/>'
+                       '<filament id="1" type="PLA" color="#101010" used_g="2"/>'
+                       '<filament id="2" type="PLA" color="#FFFFFF" used_g="2"/></plate></config>')
+        slots = [{**slot(0, "PLA Matte", (16, 16, 16)), "tag": "AHPLMT-101"}, slot(1, "", (255, 255, 255))]
+        fils = ps.job_filaments([4, 5], [{"colour": "#101010", "type": "PLA"}, {"colour": "#FFFFFF", "type": "PLA"}],
+                                ps.plate_summary(path))
+        self.assertEqual([f["type"] for f in fils], ["PLA Matte", "PLA High Speed"])
+        answer = ps.read_answer({"trays": {"0": 4, "1": 5}}, fils, slots, MODE, {0: 4, 1: 5}, [], None)
+        self.assertEqual(ps.check(fils, slots, MODE, answer["trays"]), ([], [], []))
+        ids, described = ps.tray_list(answer["trays"], fils, 2)
+        self.assertEqual((ids, described), ([4, 5], [{"colour": "#101010", "type": "PLA"}, {"colour": "#FFFFFF", "type": "PLA"}]))
+        mapping, used = ps.chosen_mapping(ids, described, slots, MODE)
+        self.assertEqual([(m["paint_index"], m["material_type"]) for m in mapping], [(0, "PLA Matte"), (1, "PLA")])
+        self.assertEqual(used, {0: 0, 1: 1})
 
 
 if __name__ == "__main__":

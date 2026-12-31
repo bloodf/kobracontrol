@@ -2361,17 +2361,26 @@ class JobParams(unittest.TestCase):
         self.assertEqual(filaments[1:], [{"colour": "#FFFFFF", "type": ""}] * 4)
         self.assertEqual(plugin.job_filaments(types.SimpleNamespace()), ([], []))
 
-    def test_job_filaments_and_as_loaded_refine_variants(self):
+    def test_job_filaments_keep_orcaslicers_types_and_as_loaded_respects_rfid(self):
+        """PrintParams' ams_mapping_info goes to the print job as OrcaSlicer sent it (the slice's own variant is matched in
+        printsetup.job_filaments). A linked spool's variant comes from its name only for an untagged slot, and a colour name
+        alone ("Metal Grey") is none."""
         params = types.SimpleNamespace(
             ams_mapping="[0, 1]",
             ams_mapping_info='[{"sourceColor": "#101010", "filamentType": "PLA", "filamentId": "OFmY0l6t"},'
                              ' {"sourceColor": "#FFFFFF", "filamentType": "PLA", "filamentId": "OFmpMwxS"}]')
-        _, filaments = plugin.job_filaments(params)
-        self.assertEqual(filaments, [{"colour": "#101010", "type": "PLA Matte"},
-                                     {"colour": "#FFFFFF", "type": "PLA High Speed"}])
+        trays, filaments = plugin.job_filaments(params)
+        self.assertEqual((trays, filaments), ([0, 1], [{"colour": "#101010", "type": "PLA"}, {"colour": "#FFFFFF", "type": "PLA"}]))
+        tagged, plain = {"type": "PLA Matte", "tag": "AHPLMT-101"}, {"type": "PLA", "tag": ""}
         self.assertEqual(plugin.as_loaded({"type": "PLA Matte"}, {"material": "PLA", "name": "Black"})["type"], "PLA Matte")
-        self.assertEqual(plugin.as_loaded({"type": "PLA"}, {"material": "PLA", "name": "Matte Black"})["type"], "PLA Matte")
+        self.assertEqual(plugin.as_loaded(plain, {"material": "PLA", "name": "Matte Black"})["type"], "PLA Matte")
+        self.assertEqual(plugin.as_loaded(plain, {"material": "PLA", "name": "Metal Grey"})["type"], "PLA")
+        self.assertEqual(plugin.as_loaded(tagged, {"material": "PLA", "name": "Metal Grey"})["type"], "PLA Matte")
+        self.assertEqual(plugin.as_loaded(tagged, {"material": "PLA Silk", "name": "Silk Gold"})["type"], "PLA Matte")
+        self.assertEqual(plugin.as_loaded({"type": "PLA", "tag": "AHPLBK-101"}, {"material": "PLA", "name": "Matte Black"})["type"], "PLA")
         self.assertEqual(plugin.as_loaded({"type": "PLA"}, {"material": "PETG", "name": "Clear"})["type"], "PETG")
+        self.assertIs(plugin.as_loaded(plain, {"name": "Matte Black"}), plain)   # no material: the slot as is
+        self.assertIs(plugin.as_loaded(tagged, None), tagged)
 
     def test_job_task_needs_the_setting_for_untested_options(self):
         params = types.SimpleNamespace(task_bed_leveling=True, task_flow_cali=True, task_record_timelapse=True)

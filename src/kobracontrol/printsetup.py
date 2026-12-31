@@ -48,7 +48,7 @@ def plate_summary(path, plate_index=1):
             project = _zip_project_settings(z)
             out["virtual"] = virtual_slots(project.get("filament_is_mixed"))
             presets = _split_list(project.get("filament_settings_id"))
-            fids = _split_list(project.get("filament_id"))
+            fids = _split_list(project.get("filament_ids") or project.get("filament_id"))
             info = "Metadata/slice_info.config"
             if info in names and z.getinfo(info).file_size <= INFO_MAX:
                 _read_slice_info(ET.fromstring(z.read(info)), plate, out, presets, fids)
@@ -58,17 +58,25 @@ def plate_summary(path, plate_index=1):
 
 
 _GENERIC_BY_ID = {fid: kind for kind, fid in GENERIC_IDS.items()}
+
+
+def _next_to_pla(word):
+    """A variant word that is also a colour name ("Metal Grey", "Galaxy Black", "Wood Brown") counts only right next
+    to "PLA" ("PLA Metal", "Marble PLA"), never alone."""
+    return re.compile(r"\bpla[\s_-]+%s\b|\b%s[\s_-]+pla\b" % (word, word), re.I)
+
+
 _PRESET_VARIANTS = {
     "PLA": (
         ("PLA High Speed", re.compile(r"\b(?:high[\s_-]*speed|(?:pla[\s_-]*hs|hs[\s_-]*pla))\b", re.I)),
         ("PLA Matte", re.compile(r"\bmatte\b", re.I)),
         ("PLA Silk", re.compile(r"\bsilk\b", re.I)),
         ("PLA+", re.compile(r"(?<![a-z0-9])pla\s*\+(?![a-z0-9])|\b(?:pla[\s_-]*plus|plus[\s_-]*pla)\b", re.I)),
-        ("PLA Marble", re.compile(r"\bmarble\b", re.I)),
-        ("PLA Glow", re.compile(r"\bglow\b", re.I)),
-        ("PLA Galaxy", re.compile(r"\bgalaxy\b", re.I)),
-        ("PLA Metal", re.compile(r"\bmetal\b", re.I)),
-        ("PLA Wood", re.compile(r"\bwood\b", re.I)),
+        ("PLA Marble", _next_to_pla("marble")),
+        ("PLA Glow", _next_to_pla("glow")),
+        ("PLA Galaxy", _next_to_pla("galaxy")),
+        ("PLA Metal", _next_to_pla("metal")),
+        ("PLA Wood", _next_to_pla("wood")),
         ("PLA SE", re.compile(r"\bpla[\s_-]+se\b", re.I)),
     ),
     "PETG": (
@@ -200,10 +208,10 @@ def gcode_summary(path):
     out["seconds"] = _seconds(values.get("estimated printing time (normal mode)", ""))
     grams = [max(0.0, _num(g)) for g in values.get("filament used [g]", "").split(",") if g.strip()]
     metres = [max(0.0, _num(m)) / 1000 for m in values.get("filament used [mm]", "").split(",") if m.strip()]
-    types = [t.strip() for t in values.get("filament_type", "").split(";")]
+    types = _split_list(values.get("filament_type"))   # a type with a space is quoted: "PLA Flex";PLA
     colours = [c.strip() for c in values.get("filament_colour", "").split(";")]
     presets = _split_list(values.get("filament_settings_id"))
-    fids = _split_list(values.get("filament_id"))
+    fids = _split_list(values.get("filament_ids") or values.get("filament_id"))
     out["virtual"] = virtual_slots(values.get("filament_is_mixed"))
     skip = set(out["virtual"])   # a virtual slot's share is in its components' grams: never counted twice
     out["grams"] = round(sum(g for i, g in enumerate(grams) if i not in skip), 2)
@@ -214,10 +222,8 @@ def gcode_summary(path):
     for i, typ in enumerate(types if any(types) else []):
         used = grams[i] if i < len(grams) else 0.0
         if (used > 0) if grams else (not named or i in named):
-            preset = presets[i] if i < len(presets) else ""
-            fid = fids[i] if i < len(fids) else ""
-            out["filaments"][i] = {"type": refine_material(typ, preset, filament_id=fid),
-                                   "colour": colours[i] if i < len(colours) else "", "grams": used}
+            out["filaments"][i] = _sliced(typ, colours[i] if i < len(colours) else "", used,
+                                          presets[i] if i < len(presets) else "", fids[i] if i < len(fids) else "")
     estimate = gcode_check.swap_estimate(path, values, out["seconds"], out["grams"], out["metres"], skip)
     if estimate:
         out["kobra_x"] = estimate
@@ -270,6 +276,16 @@ def mixed_ids(p):
     return {i for i in (_num(m.get("id"), int) - 1 for m in p.iter("mixed_filament")) if i >= 0}
 
 
+def _sliced(typ, colour, grams, preset="", filament_id=""):
+    """A plate filament: the type OrcaSlicer wrote, and "variant" when its preset names one OrcaSlicer folds into it
+    ("Generic PLA Matte" is filament_type "PLA"). Only the variant is matched; the type is what the print is sent with."""
+    out = {"type": typ, "colour": colour, "grams": grams}
+    variant = refine_material(typ, preset, filament_id=filament_id)
+    if variant != typ.strip():
+        out["variant"] = variant
+    return out
+
+
 def _read_slice_info(root, plate, out, presets=(), fids=()):
     for p in root.iter("plate"):
         meta = {m.get("key"): m.get("value") for m in p.iter("metadata")}
@@ -283,10 +299,9 @@ def _read_slice_info(root, plate, out, presets=(), fids=()):
             index = _num(f.get("id"), int) - 1
             if index >= 0:
                 grams = max(0.0, _num(f.get("used_g")))
-                preset = presets[index] if index < len(presets) else ""
-                fid = fids[index] if index < len(fids) else ""
-                out["filaments"][index] = {"type": refine_material(str(f.get("type") or ""), preset, filament_id=fid),
-                                           "colour": str(f.get("color") or ""), "grams": grams}
+                out["filaments"][index] = _sliced(str(f.get("type") or ""), str(f.get("color") or ""), grams,
+                                                  presets[index] if index < len(presets) else "",
+                                                  (fids[index] if index < len(fids) else "") or str(f.get("tray_info_idx") or ""))
                 if index not in out["virtual"]:   # a virtual slot's share is in its components': never counted twice
                     total += grams
                     out["metres"] += max(0.0, _num(f.get("used_m")))
@@ -307,14 +322,15 @@ def job_filaments(trays, described, plate):
         sliced = plate["filaments"].get(i, {})
         told = described[i] if i < len(described) else {}
         colour = hex6(told.get("colour")) or hex6(sliced.get("colour")) or "#FFFFFF"
-        told_type, sliced_type = str(told.get("type") or ""), str(sliced.get("type") or "")
-        if told_type and sliced_type and same_family(told_type, sliced_type) and _bare_family(told_type) and not _bare_family(sliced_type):
-            typ = sliced_type
-        else:
-            typ = told_type or sliced_type
+        told_type = str(told.get("type") or "")
+        variant = str(sliced.get("variant") or sliced.get("type") or "")
+        # OrcaSlicer's dialog tells the plain "PLA" of a PLA Matte preset: the slice's variant of it is matched instead
+        refine = told_type and variant and same_family(told_type, variant) and _bare_family(told_type) and not _bare_family(variant)
+        typ = variant if refine else told_type or variant
+        sent = told_type or str(sliced.get("type") or "")
         out.append({"index": i, "colour": colour, "type": typ, "family": ace.material_family(typ),
                     "material": ace.normalize_material(typ) if typ else "",
-                    "grams": round(sliced.get("grams", 0.0), 2)})
+                    "grams": round(sliced.get("grams", 0.0), 2), **({"sent": sent} if sent != typ else {})})
     return out
 
 
@@ -489,9 +505,26 @@ def spool_links(spools, bindings):
     return out
 
 
+def spool_type(slot, spool):
+    """The material a slot holds with its linked Spoolman spool (the Device tab's, plugin.as_loaded): the spool's material,
+    refined from the spool's own name or preset when Spoolman stores the variant as plain PLA ('Matte PLA Tan' ->
+    'PLA Matte'; a colour name such as 'Metal Grey' alone never). A slot's RFID tag of the same family wins, and a slot
+    type more specific than the spool's plain one is kept. The slot's type when the spool names no material."""
+    own = str(slot.get("type") or "").strip()
+    raw = str((spool or {}).get("material") or "").strip()
+    if not raw:
+        return slot.get("type")
+    if own and slot.get("tag") and same_family(raw, own):
+        return own
+    material = refine_material(raw, (spool or {}).get("name") or "", (spool or {}).get("orca_preset") or "")
+    if own and same_family(material, own) and _bare_family(material) and not _bare_family(own):
+        return own
+    return material
+
+
 def spool_slots(slots, spools, bindings):
-    """slots with any untagged bare-family slot ('PLA' on an ACE with no tag) refined from its linked Spoolman spool's
-    same-family variant ('Matte PLA Tan' -> 'PLA Matte'), never overriding an RFID tag or changing material family."""
+    """slots with any untagged bare-family slot ('PLA' on an ACE with no tag) given its linked Spoolman spool's
+    same-family variant (spool_type), never overriding an RFID tag or changing material family."""
     by_id = spoolman.active_by_id(spools or [])
     if not by_id or not bindings:
         return slots
@@ -500,11 +533,9 @@ def spool_slots(slots, spools, bindings):
         sp = by_id.get(_int(bindings.get(s.get("global_index"))))
         own = str(s.get("type") or "").strip()
         if sp and own and not s.get("tag") and _bare_family(own):
-            raw = str(sp.get("material") or "").strip()
-            if not raw or same_family(raw, own):
-                refined = refine_material(own, "%s %s" % (raw or own, sp.get("name") or ""), sp.get("orca_preset") or "")
-                if refined != own:
-                    s = {**s, "type": refined}
+            refined = str(spool_type(s, sp) or "")
+            if refined != own and same_family(refined, own):
+                s = {**s, "type": refined}
         out.append(s)
     return out
 
@@ -624,10 +655,11 @@ def read_answer(answer, filaments, slots, mode, trays, options, auto_feed):
 
 
 def tray_list(trays, filaments, size):
-    """(tray ids, [{"colour", "type"}]) indexed by project filament, as jobs.print_job takes them."""
+    """(tray ids, [{"colour", "type"}]) indexed by project filament, as jobs.print_job takes them: each with the type
+    OrcaSlicer sent ("sent"), not the variant it was matched as."""
     ids = [-1] * max([size] + [i + 1 for i in trays])
     fils = [{"colour": "#FFFFFF", "type": ""} for _ in ids]
     for f in filaments:
         ids[f["index"]] = trays.get(f["index"], -1)
-        fils[f["index"]] = {"colour": f["colour"], "type": f["type"]}
+        fils[f["index"]] = {"colour": f["colour"], "type": f.get("sent", f["type"])}
     return ids, fils

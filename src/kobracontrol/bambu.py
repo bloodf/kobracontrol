@@ -28,7 +28,7 @@ import math
 import re
 import time
 
-from filmatch import FILAMENT_FAMILIES, GENERIC_IDS, fillers, generic_filament_id  # noqa: F401  (shared with Spooler and U1 Control)
+from filmatch import FILAMENT_FAMILIES, GENERIC_IDS, MATERIAL_ALIASES, generic_filament_id, material_key  # noqa: F401  (shared with Spooler and U1 Control)
 from filmatch import generic_family as material_family  # noqa: F401
 from i18n import tr
 
@@ -88,20 +88,45 @@ def external_slot(slots, preferred=None):
     return None
 
 
-# OrcaSlicer's Generic PLA Matte / High Speed / Silk presets all carry filament_type "PLA". When tray_info_idx is a
-# Spooler or user preset (not a system preset id), DeviceManager::setting_id_to_type falls back to tray_type, and
-# SelectMachine.cpp greys out any tray whose type differs from the slice's filament_type ("PLA").
-_SLICER_TYPES = {"PLA Matte": "PLA", "PLA High Speed": "PLA", "PLA Silk": "PLA"}
+# When tray_info_idx is a Spooler or user preset (not a system preset id), DeviceManager::setting_id_to_type falls back
+# to tray_type, and AmsMapingPopup::is_match_material greys out any tray whose type is not exactly the slice's
+# filament_type. OrcaSlicer's own types (MaterialType.cpp, 2.5.4) are told exactly as OrcaSlicer spells them, so PET,
+# PC-ABS, PA6-CF or PLA-AERO stay themselves.
+_ORCA_TYPES = {t.upper(): t for t in (
+    "ABS", "ABS-CF", "ABS-GF", "ASA", "ASA-CF", "ASA-GF", "ASA-AERO", "BVOH", "CoPE", "EVA", "FLEX", "HIPS", "PA",
+    "PA-CF", "PA-GF", "PA6", "PA6-CF", "PA6-GF", "PA11", "PA11-CF", "PA11-GF", "PA12", "PA12-CF", "PA12-GF", "PAHT",
+    "PAHT-CF", "PAHT-GF", "PC", "PC-ABS", "PC-CF", "PC-PBT", "PCL", "PCTG", "PE", "PE-CF", "PE-GF", "PEI-1010",
+    "PEI-1010-CF", "PEI-1010-GF", "PEI-9085", "PEI-9085-CF", "PEI-9085-GF", "PEEK", "PEEK-CF", "PEEK-GF", "PEKK",
+    "PEKK-CF", "PES", "PET", "PET-CF", "PET-GF", "PETG", "PETG-CF", "PETG-GF", "PHA", "PI", "PLA", "PLA-AERO", "PLA-CF",
+    "POM", "PP", "PP-CF", "PP-GF", "PPA-CF", "PPA-GF", "PPS", "PPS-CF", "PPSU", "PSU", "PVA", "PVB", "PVDF", "SBS",
+    "TPI", "TPS", "TPU")}
+# A base polymer with only these words ("PLA Matte", "Silk PLA", "PLA+", "PETG HF", "TPU 95A") is a variant the system
+# presets type as the base alone (Generic and Anycubic PLA Matte, High Speed, Silk, PLA+ ...: filament_type "PLA").
+_VARIANT_BASES = ("PLA", "PETG", "PCTG", "ABS", "ASA", "TPU")
+_VARIANT_WORDS = {"+", "PLUS", "PRO", "BASIC", "SE", "MATTE", "SILK", "HIGH", "SPEED", "HS", "HF", "GLOW", "LUMINOUS",
+                  "MARBLE", "WOOD", "METAL", "METALLIC", "GALAXY", "TRANSLUCENT", "TRANSPARENT", "SATIN", "SPARKLE",
+                  "GLITTER"}
 
 
 def slicer_type(material):
-    """The filament_type OrcaSlicer's Send dialog compares a tray against: 'PLA Matte' / 'PLA+' / 'TPU 95A' -> 'PLA' /
-    'TPU', keeping CF/GF composites ('PLA-CF', 'PETG-CF', 'PET-CF') and unknown names ('WEIRD') intact."""
+    """The filament_type OrcaSlicer's Send dialog compares a tray against: one of OrcaSlicer's own types as it spells
+    them ('pet cf' -> 'PET-CF', 'PA6-CF' stays), a variant as its base ('PLA Matte' / 'Matte PLA' / 'PLA+' -> 'PLA',
+    'TPU 95A' -> 'TPU', 'PETG-CF Matte' -> 'PETG-CF'), anything else ('WEIRD', 'PLA Flex', 'TPU-AMS') unchanged."""
     raw = str(material or "").strip()
-    fam = material_family(raw) if raw else None
-    if not fam or fillers(raw) != fillers(fam):
-        return re.sub(r"[\s_]+", "-", raw.upper()) if fillers(raw) and re.fullmatch(r"[A-Za-z0-9]+[\s_-]+(?:CF|GF)", raw, re.I) else raw
-    return _SLICER_TYPES.get(fam, fam)
+    native = _ORCA_TYPES.get(re.sub(r"[\s_-]+", "-", raw.upper()))
+    if native:
+        return native
+    alias = MATERIAL_ALIASES.get(material_key(raw))   # glued spellings: PLAPLUS, SILKPLA, HSPLA
+    if alias in _VARIANT_BASES:
+        return alias
+    words = re.findall(r"[A-Z0-9]+|\+", raw.upper())
+    bases = [w for w in words if w in _VARIANT_BASES]
+    rest = [w for w in words if w not in _VARIANT_BASES]
+    filled = [w for w in rest if w in ("CF", "GF")]
+    if len(bases) != 1 or len(filled) > 1 or not all(
+            w in _VARIANT_WORDS or w in filled or bases[0] == "TPU" and re.fullmatch(r"\d{2}[AD]", w) for w in rest):
+        return raw
+    return _ORCA_TYPES.get("%s-%s" % (bases[0], filled[0]), raw) if filled else bases[0]
 
 
 def _tray(slot, preferred, tray_id):

@@ -41,6 +41,22 @@ tab. A spool (else its filament) whose Spoolman extra field `orca_filament_prese
 preset that inherits nothing reports that preset's own `filament_id` instead, read from its JSON file
 (`Preset.file`; presets are listed on the UI thread only). Each plugin works on its own.
 
+With a Spooler or user preset id, OrcaSlicer takes the tray's type from `tray_type`
+(`DeviceManager::setting_id_to_type`) and greys the tray out in its Send dialog unless that type equals the
+slice's `filament_type` exactly (`AmsMapingPopup::is_match_material`). So `tray_type` is one of OrcaSlicer's own
+types (`MaterialType.cpp`) spelled as OrcaSlicer spells it (`PET`, `PC-ABS`, `PA6-CF` and `PLA-AERO` stay
+themselves), a variant that the system presets type as its base goes out as that base (`PLA Matte`, `Matte PLA`,
+`PLA High Speed`, `PLA Silk`, `PLA+` -> `PLA`; `TPU 95A` -> `TPU`; `PETG-CF Matte` -> `PETG-CF`), and any other name
+goes out unchanged (`bambu.slicer_type`). `tray_info_idx` keeps the exact preset id.
+
+The slot's material is the linked spool's (`printsetup.spool_type`). When Spoolman stores the spool as plain `PLA`,
+the spool's name or preset can give the variant (`Matte PLA Tan` -> `PLA Matte`). A word that is also a colour name
+(`Metal Grey`, `Galaxy Black`) counts only next to `PLA`. An RFID tag of the same family always wins over the spool,
+and a slot type more specific than the spool's plain one is kept. Kobra print setup matches each project filament by
+the variant its preset names (`filament_ids` and `filament_settings_id` in the project or G-code settings), so a
+Generic PLA Matte filament takes an RFID `PLA Matte` slot without a warning. The print job still carries the type
+OrcaSlicer sent.
+
 A slot's link is the spool's Spoolman location `"<printer name> S<n>"`, where n is the 1-based global
 slot index (`spoolman.location_for`, read back by `bindings_from_locations`). The name must match
 exactly, ignoring case and extra spaces. Spooler (newer than 0.29.1) reads the same location for the
