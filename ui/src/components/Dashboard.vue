@@ -29,11 +29,13 @@ const n = (v: number) => ({ value: v, label: String(v) });
 // A widget that is not `fill` is at least as tall as its content: its rows grow to fit it at any window width, so its
 // least height only keeps it from being dragged to nothing. The camera keeps its picture's shape (OuiCamera's own box),
 // so its card hugs the picture; only the activity log fills what it gets.
+// Least widths are what a widget's content needs at the narrowest grid that is edited (1000 px): Filament goes down to
+// 4 columns like the print, its slot cards then one per row and the widget taller.
 // A LAN and a cloud printer get the same widgets and the same default layout. Over Anycubic Cloud the printer takes
 // no moves (cloud.py): the moves widget stays, its buttons off with the reason; the camera says it works in LAN mode only.
 const widgets = computed<OuiWidget[]>(() => [
   { id: 'job', title: t('status.title'), icon: printer, component: markRaw(JobCard), w: 6, h: 2, minW: 4, minH: 2 },
-  { id: 'ace', title: t('ace.title'), icon: ace, component: markRaw(AceCard), w: 6, h: 16, minW: 5, minH: 4 },
+  { id: 'ace', title: t('ace.title'), icon: ace, component: markRaw(AceCard), w: 6, h: 16, minW: 4, minH: 4 },
   { id: 'temps', title: t('widget.temps'), icon: thermometer, component: markRaw(TempsCard), w: 3, h: 4, minW: 3, minH: 3,
     settings: [{ key: 'nozzle', label: t('temps.nozzle'), default: true }, { key: 'bed', label: t('temps.bed'), default: true }, { key: 'fan', label: t('fan.label'), default: true }] },
   { id: 'controls', title: t('controls.title'), icon: thermometer, component: markRaw(ControlsPanel), w: 6, h: 4, minW: 4, minH: 3 },

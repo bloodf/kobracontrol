@@ -5606,6 +5606,61 @@ test('dashboard: resize from a corner and from an edge snaps to the grid, keeps 
   eq([itemOf(saved(), 'camera').w, itemOf(saved(), 'camera').h], [3, 4], 'and stays after it');
 `);
 
+// Filament at 4 columns (Orca Cloud, a Kobra X user): its least width is 4, as wide as the job's. The Kobra X spool holder
+// as that user's printer reports it (four positions, long names, one loaded), then the ACE beside the holder, in a few
+// window widths and a long language. Every slot keeps its card, status, amount, preset and buttons inside the widget.
+const HOLDER4 = `const HOLDER4 = long => [0, 1, 2, 3].map(i => slot(i, -1, i, {brand: 'anycubic', percent: 100, weight: 1000,
+  material_name: (long ? ['PLA Silk Dual Colour Rainbow Gradient', 'PLA Matte Extra Long Charcoal Black', 'PLA+ High Speed', 'PLA+'] : ['PLA Silk', 'PLA', 'PLA+', 'PLA+'])[i]}));
+// Each slot's preset line with Change, as in that user's picture (a long preset name in the long cases).
+async function PRESETS(n, long) {
+  await until(() => last('preset_matches'), 'the cards ask for the presets');
+  const name = long ? 'Polymaker PolyTerra PLA Matte Charcoal Black @Anycubic Kobra X 0.4 nozzle' : 'Generic PLA @Anycubic Kobra X', c = [{name: 'Generic PLA', score: 25, reasons: []}];
+  await reply(last('preset_matches'), {matches: Array.from({length: n}, (_, i) => ({slot: i, name, source: 'generic', score: 25, reasons: [], confident: false, candidates: c, remembered_key: ''}))});
+  await until(() => qa('.sl-match').length === (n === 4 ? 4 : 5), 'every slot with filament shows its preset (the ACE view has two empty slots)');
+}
+const MINE5 = {v: 1, active: 0, layouts: [{name: 'Mine', items: [{id: 'job', x: 0, y: 0, w: 5, h: 2}, {id: 'ace', x: 0, y: 2, w: 5, h: 4}, {id: 'camera', x: 5, y: 0, w: 5, h: 9}]}]};
+function FITS(id) {
+  const c = cell(id), box = c.getBoundingClientRect(), body = q('.oui-panel-body', c);
+  assert(body.scrollWidth <= body.clientWidth + 1 && body.scrollHeight <= body.clientHeight + 1, id + ' does not scroll inside: ' + body.scrollWidth + 'x' + body.scrollHeight + ' / ' + body.clientWidth + 'x' + body.clientHeight);
+  const out = qa('.oui-slot, .oui-slot button, .oui-slot [data-test], .oui-slot .oui-status', c).filter(el => el.getClientRects().length).filter(el => {
+    const r = el.getBoundingClientRect(); return r.left < box.left - 1 || r.right > box.right + 1; }).map(el => el.className || el.tagName);
+  eq(out, [], id + ': every slot and its controls are inside the widget');
+  const cards = qa('.oui-slot', c);
+  const lost = cards.filter(card => { const r = card.getBoundingClientRect(); return qa('button', card).some(b => { const br = b.getBoundingClientRect(); return br.right > r.right + 1 || br.left < r.left - 1; }); });
+  eq(lost.length, 0, id + ': no button sticks out of its slot card');
+  return cards.length;
+}
+`;
+// 1040 px: a grid of 1008 px, about the narrowest that is still edited (narrow-at 1000), where 4 columns are about 325 px.
+for (const [lang, size, holderOnly, long] of [['en', [1040, 900], true, false], ['en', [1280, 900], true, false], ['en', [1920, 1080], true, false], ['en', [1040, 900], false, false],
+  ['de', [1040, 900], true, true]])
+  test(`dashboard: Filament resizes to 4 columns and keeps it after a reload (${holderOnly ? 'holder, 4 slots' : 'holder and ACE'}, ${lang}${long ? ', long names' : ''}, ${size.join('x')})`, DASH_JS + HOLDER4 + `
+  const STATUS = () => post({type: 'status', data: ${holderOnly} ? VIEW({mode: 'toolhead', slots: HOLDER4(${long}), ace_units: [], loaded_slot: 2}) : VIEW()});
+  await connect(); await STORE(MINE5); await STATUS(); await PRESETS(${holderOnly} ? 4 : 7, ${long});
+  assert(!q('.oui-dash-grid[data-narrow]'), 'a grid that is edited: ' + q('.oui-dash-grid').getBoundingClientRect().width);
+  const slots = FITS('ace');
+  eq(slots, ${holderOnly} ? 4 : 7, 'every slot is shown');
+  await edit();
+  await dragBy(handle('ace', 'e'), -1 * step(), 0);
+  eq(col('ace'), '1 / span 4', 'the right edge makes Filament 4 columns wide');
+  await dragBy(handle('ace', 'e'), -3 * step(), 0);
+  eq(col('ace'), '1 / span 4', 'and no narrower');
+  frame('ace').focus();
+  await cdp({op: 'key', key: 'ArrowLeft', shift: true});
+  eq(col('ace'), '1 / span 4', 'Shift and an arrow stop at 4 columns too');
+  await dragBy(handle('ace', 's'), 0, -12 * ROW);
+  await click(byTest('dash-save'));
+  eq([itemOf(saved(), 'ace').w, itemOf(saved(), 'ace').h], [4, 4], 'saved as 4 by 4');
+  eq(FITS('ace'), slots, 'at 4 columns every slot and its controls still fit');
+  return { carry: saved() };
+`, { lang, size, after: DASH_JS + HOLDER4 + `
+  await connect(); await STORE(CARRY); await post({type: 'status', data: ${holderOnly} ? VIEW({mode: 'toolhead', slots: HOLDER4(${long}), ace_units: [], loaded_slot: 2}) : VIEW()});
+  await PRESETS(${holderOnly} ? 4 : 7, ${long});
+  eq(col('ace'), '1 / span 4', 'still 4 columns after a reload');
+  eq(FITS('ace'), ${holderOnly} ? 4 : 7, 'and every slot fits');
+  assert(qa('.oui-slot button', cell('ace')).every(b => b.getAttribute('aria-label') || text(b)), 'every slot button has a name');
+` });
+
 test('dashboard: widget content follows its size: the camera keeps its shape, the log shows more lines, temperatures go compact', DASH_JS + `
   await READY(WITH_LOG);
   const ratio = () => { const r = q('.oui-camera', cell('camera')).getBoundingClientRect(); return r.width / r.height; };
