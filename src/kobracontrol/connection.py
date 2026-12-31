@@ -32,7 +32,7 @@ CONNECT_QUERIES = (("info", "query"), ("print", "query"), ("multiColorBox", "get
 LAN_RECHECK = 60.0              # s between looks at Anycubic's /info while on Rinkhals with LAN mode on
 HELD_AFTER = 3                  # refused MQTT logins in a row on a one-client printer before retrying stops
 HELD = lazy("The %s at %s takes one app at a time over the LAN, and another app holds it now (Anycubic Slicer Next, "
-            "Home Assistant, Kobralink or another OrcaSlicer). Close that app, then press Retry. Kobra Control "
+            "Home Assistant, Kobralink or another OrcaSlicer). Close that app, then press Try now. Kobra Control "
             "does not keep retrying on its own.")
 
 
@@ -68,14 +68,23 @@ def _explain(host, error, origin="", http=False):
     refused /info (http) means something else answers at this address. origin: where the address came from."""
     if getattr(error, "code", None) == "denied" or isinstance(error, PermissionError):
         return tr("OrcaSlicer has not let kobracontrol reach %s yet. Allow kobracontrol to reach %s in the dialog "
-                "OrcaSlicer just showed, then press Retry. If no dialog appeared, restart OrcaSlicer once so the "
-                "saved address is granted when the plugin loads.") % (host, host)
+                "OrcaSlicer just showed, then press Try now. If you answered No, Kobra Control does not ask again on "
+                "its own: press Try now when you want the dialog again. If no dialog appeared, restart OrcaSlicer once so "
+                "the saved address is granted when the plugin loads.") % (host, host)
     text = str(error)
     if http and refused(text):
         return tr("Something answers at %s, but it is not an Anycubic printer in LAN mode: port 18910 refused the connection. "
                 "Check that %s is the printer itself (not a bridge such as Kobralink or Moonraker) and that LAN mode "
                 "is on at the printer.%s") % (host, host, tr(" The address comes from %s.") % tr(origin) if origin else "")
     return text
+
+
+def shown_error(conn):
+    """conn.error for a place with no Try now button (the first-run offer of another printer, a Printers tab card):
+    OrcaSlicer's refusal in one line, without _explain's instruction to press it."""
+    if getattr(conn, "denied", False):
+        return tr("OrcaSlicer has not let kobracontrol reach %s.") % conn.host
+    return conn.error
 
 
 def asleep(error):
@@ -92,8 +101,12 @@ def refused(text):
 
 class Connection:
     def __init__(self, host, tls, log=print, http_port=18910, mqtt_port=9883, fetch=kobra.fetch_credentials,
-                 model="", pins=None):
+                 model="", pins=None, refused=None):
         self.host, self.tls, self.log, self.fetch, self.pins = host, tls, log, fetch, pins
+        # Addresses refused in OrcaSlicer's permission dialog this session (plugin._refused), or None: such an address
+        # is not tried at all, since every refused attempt off OrcaSlicer's UI thread queues another dialog. A Yes on
+        # the UI thread (Retry, Allow, Save) takes the address out, and Retry then tries it again.
+        self.refused = refused
         self.server_cert = None   # {"fingerprint", "changed_from"} of the printer's TLS certificate, None without TLS
         self.http_port, self.mqtt_port = http_port, mqtt_port
         self.state = kobra.State(model)
@@ -208,6 +221,9 @@ class Connection:
             except Exception as e:   # never let the loop die: pause and stop must stay reachable
                 self.log("kobracontrol: %s: connection loop error %s: %s" % (self.host, type(e).__name__, e))
                 self._backoff(delay)
+        printer = self.printer
+        if printer:   # stop() read no printer yet while _open was finishing (its join gave up): not left open
+            printer.close()
 
     def _backoff(self, delay):
         """Wait delay[0], less up to a fifth at random so printers and windows that failed together do not retry
@@ -248,6 +264,8 @@ class Connection:
             old.close()
         self.http_failed, self.denied = False, False
         try:
+            if self.refused is not None and self.host in self.refused:
+                raise PermissionError("refused in OrcaSlicer's permission dialog this session")
             if self.transport:
                 printer = self._rinkhals_printer()
             else:
@@ -259,6 +277,8 @@ class Connection:
                 self.state.set_model(creds.mode_id, profile["name"] if profile else creds.model)
                 printer = kobra.Printer(creds, ssl_context=ssl_context, mqtt_port=self.mqtt_port, http_port=self.http_port,
                                         on_report=self._report, on_disconnect=self._dropped)
+            if self._stop.is_set():   # stop() came while the LAN or Moonraker step waited (its join gave up): no session
+                return False
             printer.connect()
         except kobra.KobraError as e:
             if printer:
@@ -269,6 +289,7 @@ class Connection:
                 return False
             self.transport = ""   # Moonraker did not answer either: the next attempt asks the LAN first again
             self.denied = getattr(e, "code", None) == "denied"
+            self.held = self.held or self.denied   # OrcaSlicer's refusal: only the user's Retry tries again (_backoff)
             self._fail(_explain(self.host, e, self.origin, self.http_failed), getattr(e, "no_certificate", False),
                        offline=asleep(e))
             return False
@@ -279,6 +300,7 @@ class Connection:
                 return self._open()
             self.transport = ""
             self.denied = isinstance(e, PermissionError)
+            self.held = self.held or self.denied
             self._fail(_explain(self.host, e, self.origin, self.http_failed), False, offline=asleep(e))
             return False
         except Exception as e:   # anything else a hostile or broken answer can raise (RecursionError, ...)
@@ -330,10 +352,11 @@ class Connection:
         """True when the LAN step failed (refused, cloud mode, no answer) and Rinkhals' Moonraker answers at the address:
         the loop uses it from now on. Never for a printer whose certificate is pinned (expect_fp) or remembered from an
         earlier LAN session (pins): that one is known by its LAN session, Moonraker has nothing to compare, and its LAN
-        error is the one to show."""
-        if self.transport or not self.http_failed or self.expect_fp or isinstance(error, PermissionError) \
-                or getattr(error, "code", None) == "denied" or self._pinned() \
-                or rinkhals.probe(self.host, self.rinkhals_port) is None:
+        error is the one to show. Never after stop() either (its join gives up while the LAN step still waits): no pin
+        read, no probe and no new attempt once the connection is stopped."""
+        if self._stop.is_set() or self.transport or not self.http_failed or self.expect_fp \
+                or isinstance(error, PermissionError) or getattr(error, "code", None) == "denied" or self._pinned() \
+                or rinkhals.probe(self.host, self.rinkhals_port) is None or self._stop.is_set():
             return False
         self.transport, self.http_failed, self._lan_checked = "rinkhals", False, time.monotonic()
         self.log("kobracontrol: %s: Anycubic's LAN mode does not answer; using Rinkhals' Moonraker on port %d"

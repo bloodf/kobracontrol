@@ -74,7 +74,7 @@ screen), instead of "no printer answered". Save diagnostics lists each address t
 The Kobra 3 and Kobra S1 families accept one LAN MQTT client at a time (anycubic_ha_local and Printer Tools notes).
 When Anycubic Slicer Next, Home Assistant, Kobralink or another OrcaSlicer is connected, the printer refuses the login.
 After three refused logins in a row Kobra Control says which app is the likely cause and stops retrying on a timer; the
-**Retry** button tries again. The Kobra X accepted two clients at once on the owner's printer, so it keeps retrying as
+**Try now** button tries again. The Kobra X accepted two clients at once on the owner's printer, so it keeps retrying as
 before.
 
 ## Sources

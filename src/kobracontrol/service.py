@@ -63,7 +63,8 @@ LEASE_SECONDS = 25.0   # the page renews it every 10 s while shown, and lets go 
 RELAY, COPY, MJPEG = "the built-in player", "ffmpeg's H.264 copy", "the MJPEG reader"   # readers a stream may refuse
 UNTIL_OFF_S = 1e9   # a refusal that lasts until the camera is turned off (touch drops all but the infinite ones)
 RELAY_RETRY_S = (60.0, 3600.0)   # a stream the built-in player refused goes to ffmpeg 60 s, then 5x longer each
-                                # time it is refused again (5 min, 25 min, 1 h at most), then is tried again
+                                # time it is refused again (5 min, 25 min, 1 h at most), then is tried again; one it
+                                # took but never played stays with a working ffmpeg for the camera session (#248)
 STATUS_EVERY = 1.0
 TAG_SYNC_RETRY = 60.0   # s: the connect-time tag sync (#189) after Spoolman failed
 AMBIGUOUS_TAGS_MAX = 64   # per printer: tags two ready slots reported at once, kept out of automatic tag linking
@@ -322,8 +323,9 @@ class Service(LocatingMixin, FilesMixin, JobsMixin, StockMixin, UsageMixin, Clou
                  fetch=kobra.fetch_credentials, ledger_path=None, spools_path=None, camera_factory=camera.Camera, relay_factory=camera.Relay,
                  ffmpeg_relay_factory=camera.FfmpegRelay, mjpeg_factory=camera.MjpegRelay,
                  spoolman_factory=sm.Spoolman, addresses_path=None, search=locate.search, probe=None, granted=None,
-                 holder_path=None):
+                 holder_path=None, refused=None):
         self.publish, self.log = publish, log
+        self.refused = refused   # addresses refused in OrcaSlicer's dialog this session: connection.Connection.refused
         self.holders = holder.Holders(holder_path, log)
         self.cert_dir = cert_dir
         self.tls = tls or connection.tls_from(cert_dir)
@@ -348,6 +350,7 @@ class Service(LocatingMixin, FilesMixin, JobsMixin, StockMixin, UsageMixin, Clou
         self._leases = {}            # page ("tab", "device", "web:<page session>") -> [until, camera, mse]: lease_until & co are their union
         self._relay_refused = {}   # (reader, stream URL) -> (times refused, until): it or the page could not play it
         self._told_no_ffmpeg = False   # the ffmpeg path is needed but ffmpeg is missing: told the page once
+        self._stuck_url = ""   # the page's player stayed still on this stream: ffmpeg's first picture of it keeps it (#248)
         self.ledger = usage.Ledger(usage.LedgerStore(ledger_path, log) if ledger_path else None)
         if self.ledger.restore_notice:
             self.log("kobracontrol: " + self.ledger.restore_notice)
@@ -415,7 +418,7 @@ class Service(LocatingMixin, FilesMixin, JobsMixin, StockMixin, UsageMixin, Clou
                 self.connections[host] = conn
             elif fresh:
                 conn = connection.Connection(host, self.tls, self.log, self.http_port, self.mqtt_port, self.fetch,
-                                             pins=self.pins)
+                                             pins=self.pins, refused=self.refused)
                 conn.holders, conn.raw_reports = self.holders, self.raw_reports
                 if identity is None and self.addresses is not None:
                     # Any path (the printer agent's too): an address known in the address book has its printer's
@@ -527,7 +530,8 @@ class Service(LocatingMixin, FilesMixin, JobsMixin, StockMixin, UsageMixin, Clou
             except kobra.KobraError as e:   # a cloud printer while the cloud is off: the tab's connect says so
                 self.log("kobracontrol: %s: %s" % (target.host, e))
                 conn = None
-            if retry and not changed and conn is not None and not conn.connected:
+            # Save, also onto another printer whose connection waits since OrcaSlicer refused it (Save just asked again)
+            if retry and conn is not None and not conn.connected and (not changed or (conn.held and conn.denied)):
                 conn.retry()
         elif changed or retry:
             self._start_locate(gen)
@@ -584,6 +588,7 @@ class Service(LocatingMixin, FilesMixin, JobsMixin, StockMixin, UsageMixin, Clou
         if camera_off:
             # turned off by the user: the next Turn on tries the built-in player again (a Settings stream: not)
             self._relay_refused = {k: v for k, v in self._relay_refused.items() if v[1] == math.inf}
+            self._stuck_url = ""
             _background(self.stop_cameras, "camera-stop")
 
     def ack_frame(self):
@@ -884,13 +889,37 @@ class Service(LocatingMixin, FilesMixin, JobsMixin, StockMixin, UsageMixin, Clou
         self.relay.resend_init()
         self.ffmpeg_relay.resend_init()
 
-    def video_error(self):
+    def video_error(self, stuck=False):
         """The page's player could not play this stream, whoever read it: ffmpeg's pictures (or its no_ffmpeg reason)
-        take it from here."""
+        take it from here. stuck: the stream kept coming and the picture never moved. That web view does the same on
+        every retry, and each retry blanks a working ffmpeg picture for over 10 s, so once ffmpeg shows this stream
+        (_keep_ffmpeg) the page's player is not given it again for the camera session (#248). Until that first picture
+        (ffmpeg missing, not checked yet, or failing on this stream) there is nothing to keep: the usual retries."""
         url = self._camera_url()
         readers = [r for r in (RELAY, COPY) if url and not self._refused(url, r)]
-        if readers:
-            self._refuse(url, "the page could not play the stream", readers)
+        if readers:   # stuck: both, so a route refused a minute earlier does not bring the same player back first
+            self._refuse(url, "the page could not play the stream", (RELAY, COPY) if stuck else readers)
+        if stuck and url:
+            self._stuck_url = url
+
+    def _keep_ffmpeg(self):
+        """ffmpeg shows the stream the page's player stayed still on: neither the built-in player nor ffmpeg's H.264
+        copy (the same player) gets it again for the camera session, until no page shows the camera (Turn off, the
+        page hidden or on another tab, another printer: touch drops it), the stream URL changes (the printer rotates
+        it on reboot) or the plugin stops. Checked under the lock touch turns the camera off with, so a picture that
+        lands after Turn off, or from another stream, keeps nothing."""
+        url = self._camera_url()
+        with self.lock:
+            stuck, self._stuck_url = self._stuck_url, ""
+            if not url or url != stuck or not self.camera_on:
+                return
+            until, kept = time.monotonic() + UNTIL_OFF_S, dict(self._relay_refused)
+            for r in (RELAY, COPY):   # never shorter: a Settings stream's refusal is already for good (KBR-015)
+                times, old = kept.get((r, url), (1, 0.0))
+                kept[(r, url)] = (times, max(old, until))
+            self._relay_refused = kept
+        self.log("kobracontrol camera: ffmpeg shows the stream the page could not play; not using %s or %s for this "
+                 "camera session" % (RELAY, COPY))
 
     def video_ack(self):
         self.relay.ack()
@@ -935,6 +964,8 @@ class Service(LocatingMixin, FilesMixin, JobsMixin, StockMixin, UsageMixin, Clou
 
     def _on_frame(self, jpeg):
         self.last_frame = jpeg
+        if self._stuck_url:
+            self._keep_ffmpeg()
         self.publish({"type": "frame", "image": "data:image/jpeg;base64," + base64.b64encode(jpeg).decode()})
 
     def _on_video(self, part):
@@ -1197,8 +1228,8 @@ class Service(LocatingMixin, FilesMixin, JobsMixin, StockMixin, UsageMixin, Clou
                 offer = self.locate_error if gen == self.generation else None
             if getattr(offer, "candidates", None):
                 # The known printer is down and another Kobra X answered: the reply carries that offer, so the
-                # page keeps showing "Use it?" while the known address keeps being retried.
-                raise locate.NotFound("%s %s" % (conn.error or tr("The known printer does not answer."), offer),
+                # page keeps showing "Use it?" while the known address keeps being retried. That page has no Try now.
+                raise locate.NotFound("%s %s" % (connection.shown_error(conn) or tr("The known printer does not answer."), offer),
                                       offer.candidates, rejected=offer.rejected)
             cls = connection.NoCertificate if conn.no_certificate else kobra.KobraError
             error = cls(conn.error or tr("the printer at %s did not answer yet") % target.host)

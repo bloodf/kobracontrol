@@ -1598,6 +1598,7 @@ test('camera: a stream the page cannot decode is handed back to the plugin (vide
   const cam = ${JSON.stringify(CAMERA)};
   await post({type: 'video', codec: 'avc1.ffffff', init: cam.init});
   await until(() => last('video_error'), 'an unplayable codec reports video_error');
+  assert(last('video_error').stuck === false, 'refused, not stuck: the plugin tries the built-in player again later (#248)');
   assert(q('.cam-empty'), 'nothing shown as playing');
   await post({type: 'video', codec: cam.codec, init: cam.init});   // the next stream (or a retry) plays again
   for (let i = 0; i < cam.media.length; i++) await post({type: 'video', data: cam.media[i], key: cam.keys[i]});

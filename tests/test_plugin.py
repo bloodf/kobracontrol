@@ -402,6 +402,20 @@ class Registration(unittest.TestCase):
         self.assertIn("127.0.0.1", plugin._granted)
         self.assertNotIn("127.0.0.1", plugin._refused)
 
+    def test_retry_asks_about_a_refused_address_again(self):
+        """Retry is a user action too: after a No the tab's Retry asks OrcaSlicer again on the UI thread, where its
+        dialog shows inline. A Yes given meanwhile in a dialog OrcaSlicer queued passes without another dialog."""
+        svc = FakeSvc(refuse=True)
+        page = self.page_with(svc)
+        page.on_message({"type": "hello", "id": 1})
+        page.on_message({"type": "hello", "id": 2, "retry": True})
+        self.assertEqual([c for c in svc.calls if c[0] == "ask"], [("ask", "127.0.0.1")] * 2)
+        self.assertIn("127.0.0.1", plugin._refused)
+        svc.refuse = False
+        page.on_message({"type": "hello", "id": 3, "retry": True})
+        self.assertIn("127.0.0.1", plugin._granted)
+        self.assertNotIn("127.0.0.1", plugin._refused)
+
     def test_check_script_reads_presets_on_the_ui_thread(self):
         """Check Kobra X connection runs on a script worker: it has the UI thread read the preset (queue_on_main)
         and ask about its address there, and never reads presets itself."""
@@ -2180,6 +2194,32 @@ class UnloadCycles(Base):
             time.sleep(0.3)
             self.assertIsNone(plugin._service)   # the release thread did not create a new one
         wait(lambda: threading.active_count() <= baseline + 1, 10)
+
+    def test_a_late_links_read_starts_no_service(self):
+        """The agent's links thread let go only after unload called the lazy plugin.service(): a new service, with
+        its threads, that nothing closed (this class's rare failure)."""
+        self.close_service()
+        plugin._service_options = {"tls": lambda: None, "http_port": self.fake.http_port,
+                                   "mqtt_port": self.fake.mqtt_port, "camera_factory": FakeCamera}
+        self.addCleanup(setattr, plugin, "_service_options", {})
+        self.addCleanup(self.close_service)
+        page, agent = plugin.KobraControlPage(), plugin.KobraAgent()
+        page.posted = []
+        go, read = threading.Event(), agent._load_links
+        agent._load_links = lambda *a: (go.wait(10), read(*a))
+        page.on_load()
+        agent.on_load()
+        agent.connect_printer(pa.PrinterConnectionParams(dev_id="127.0.0.1", host=self.fake.host))
+        wait(lambda: plugin._service.connections[self.fake.host].connected)
+        held = [t for t in threading.enumerate() if t.name == "kobracontrol-links"]
+        page.on_unload()
+        agent.disconnect_printer()
+        agent.on_unload()
+        go.set()
+        for t in held:
+            t.join(10)
+        self.assertTrue(held)
+        self.assertIsNone(plugin._service)
 
 
 def run_off_main(fn):

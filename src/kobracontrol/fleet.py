@@ -26,7 +26,7 @@ import urllib.parse
 import camera
 import cloud
 import kobra
-from connection import camera_override, camera_url_for
+from connection import camera_override, camera_url_for, shown_error
 from i18n import lazy, tr
 
 HOLD_S = 25.0          # as service.LEASE_SECONDS: the page asks every 5 s
@@ -157,7 +157,7 @@ class Fleet:
                 with self.lock:
                     conn = self._held.get(r["host"])
                 # an asleep printer is a state (Offline on the card), not an error to read out
-                why = "" if conn and getattr(conn, "offline", False) else (conn.error if conn else "") or tr("the printer is not connected")
+                why = "" if conn and getattr(conn, "offline", False) else (shown_error(conn) if conn else "") or tr("the printer is not connected")
                 card = lan_card(r, conn.view() if conn else None, why)
                 picture = self._picture(r["host"], conn) if camera_on and card["online"] else None
             rev, image = picture or (0, None)

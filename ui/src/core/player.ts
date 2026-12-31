@@ -20,7 +20,9 @@ const bytes = (b64: string): Uint8Array<ArrayBuffer> => Uint8Array.from(atob(b64
 interface Part { buf: Uint8Array<ArrayBuffer>; key: boolean; init?: boolean }
 export interface PlayerEvents {
   playing: () => void;   // frames are on screen
-  failed: () => void;    // this stream can't be played here: the plugin falls back to ffmpeg
+  // This stream can't be played here: the plugin falls back to ffmpeg. stuck: media kept coming and the picture never
+  // moved, which this web view will do again with this stream, so the plugin keeps ffmpeg for the camera session (#248).
+  failed: (stuck: boolean) => void;
   reset: () => void;     // fragments but no init segment (the page reloaded): ask the plugin for it again
 }
 
@@ -36,7 +38,7 @@ export class Player {
   private seen = 0;         // where the picture was last seen (or sent back to)
   private since = 0;        // when it last moved, or media came after a pause; 0: no media yet
   private mediaAt = 0;      // when the last media came
-  private readonly onError = () => this.fail();
+  private readonly onError = () => this.fail(false);
   private readonly video: HTMLVideoElement;
   private readonly on: PlayerEvents;
   constructor(video: HTMLVideoElement, on: PlayerEvents) {   // plain fields: node --test strips types only
@@ -49,18 +51,18 @@ export class Player {
   init(codec: string, init: string): void {
     this.close();
     const S = Source();
-    if (!S) { this.on.failed(); return; }
+    if (!S) { this.on.failed(false); return; }
     const ms = new S();
     this.ms = ms;
     this.queue = [{ buf: bytes(init), key: true, init: true }];
     this.waitKey = true; this.askedReset = false;
     this.jumped = false; this.seen = this.since = this.mediaAt = 0;
-    const ended = () => { if (this.ms === ms) this.fail(); };   // closed by anyone but close()
-    this.openTimer = window.setTimeout(() => { if (this.ms === ms && !this.sb) this.fail(); }, OPEN_MS);   // never opened
+    const ended = () => { if (this.ms === ms) this.fail(false); };   // closed by anyone but close()
+    this.openTimer = window.setTimeout(() => { if (this.ms === ms && !this.sb) this.fail(false); }, OPEN_MS);   // never opened
     ms.addEventListener('sourceopen', () => {
       if (this.ms !== ms) return;
       window.clearTimeout(this.openTimer);
-      try { this.sb = ms.addSourceBuffer(`video/mp4; codecs="${codec}"`); } catch { this.fail(); return; }
+      try { this.sb = ms.addSourceBuffer(`video/mp4; codecs="${codec}"`); } catch { this.fail(false); return; }
       this.sb.mode = 'segments';
       this.sb.addEventListener('updateend', () => this.pump());
       this.sb.addEventListener('error', this.onError);
@@ -99,7 +101,7 @@ export class Player {
     // is the jump's own doing: a web view that plays a frame or two after each jump and stalls again is still stuck (#248).
     if (t > this.seen + (this.jumped ? LIVE_AHEAD_S : 0) + 0.01) { this.seen = t; this.since = now; this.jumped = false; }
     else if (v.paused || document.hidden) this.since = now;   // not asked to play, or not on screen: not stuck
-    else if (end && this.since && now - this.since > STUCK_MS) { this.fail(); return; }
+    else if (end && this.since && now - this.since > STUCK_MS) { this.fail(true); return; }
     if (end && end - t > LIVE_LAG_S && !this.jumped) {   // fell behind: back to live, inside what is buffered
       v.currentTime = this.seen = Math.max(b.start(b.length - 1), end - LIVE_AHEAD_S);
       this.jumped = true;
@@ -108,7 +110,7 @@ export class Player {
       if (b.length && v.currentTime - b.start(0) > KEEP_S * 2) sb.remove(0, v.currentTime - KEEP_S);
       else if (this.queue.length) { sb.appendBuffer(this.queue[0].buf); this.queue.shift(); }   // shifted only once accepted
     } catch (e) {
-      if ((e as DOMException)?.name !== 'QuotaExceededError') { this.fail(); return; }
+      if ((e as DOMException)?.name !== 'QuotaExceededError') { this.fail(false); return; }
       if (b.length && v.currentTime - b.start(0) > 1) sb.remove(0, v.currentTime - 1);   // make room, then retry
       else { this.queue = this.queue.slice(1); this.dropToKey(); }
     }
@@ -123,10 +125,10 @@ export class Player {
     this.waitKey = k < 0;
   }
 
-  private fail(): void {
+  private fail(stuck: boolean): void {
     if (!this.ms) return;
     this.close();
-    this.on.failed();
+    this.on.failed(stuck);
   }
 
   close(): void {

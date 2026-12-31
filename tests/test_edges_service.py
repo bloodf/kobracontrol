@@ -403,6 +403,206 @@ class ConnectionOpen(unittest.TestCase):
         self.assertIn("kobracontrol: connected to %s" % HOST, logs)
 
 
+class OrcaRefusalWaitsForTheUser(unittest.TestCase):
+    """OrcaSlicer's permission audit refused the printer's address. OrcaSlicer keeps no No and queues a new dialog for
+    every refused attempt off its UI thread, so after a refusal nothing asks again until the user acts (Retry, Allow,
+    Save): no timer, and no attempt at all while the plugin knows the address was refused this session."""
+
+    def setUp(self):
+        for obj, name, value in ((connection, "RETRY_FIRST", 0.01), (connection, "RETRY_MAX", 0.02),
+                                 (connection.rinkhals, "probe", lambda host, port: None)):   # no network
+            p = mock.patch.object(obj, name, value)
+            p.start()
+            self.addCleanup(p.stop)
+
+    def test_a_refusal_waits_for_retry_and_retry_tries_once(self):
+        calls = []
+
+        def fetch(host, port=18910):
+            calls.append(host)
+            raise PermissionError("audit: socket.getaddrinfo refused")
+        conn, _ = new_conn(self, fetch=fetch)
+        conn.start()
+        self.assertTrue(ts.wait(lambda: conn.failures == 1, 5))
+        time.sleep(0.4)   # 20 retry periods or more
+        self.assertEqual(len(calls), 1)
+        self.assertTrue(conn.denied)
+        self.assertTrue(conn.held)
+        self.assertEqual(conn.next_try, 0.0)   # the page shows no countdown
+        self.assertIn("has not let kobracontrol reach %s" % HOST, conn.error)
+        conn.retry()   # the user's Retry: exactly one attempt, then it waits again
+        self.assertTrue(ts.wait(lambda: conn.failures == 2, 5))
+        time.sleep(0.4)
+        self.assertEqual(len(calls), 2)
+
+    def test_retry_after_a_yes_connects(self):
+        answers = [PermissionError("audit: refused")]
+
+        def fetch(host, port=18910):
+            if answers:
+                raise answers.pop()
+            return CREDS
+        conn, _ = new_conn(self, fetch=fetch)
+        with mock.patch.object(kobra, "Printer", FakePrinter):
+            conn.start()
+            self.assertTrue(ts.wait(lambda: conn.failures == 1, 5))
+            conn.retry()
+            self.assertTrue(ts.wait(lambda: conn.connected, 5))
+        self.assertFalse(conn.denied)
+        self.assertEqual(conn.error, "")
+
+    def test_an_offline_printer_is_still_retried_on_a_timer(self):
+        calls = []
+
+        def fetch(host, port=18910):
+            calls.append(host)
+            raise kobra.KobraError("timed out", code="unreachable")
+        conn, _ = new_conn(self, fetch=fetch)
+        conn.start()
+        self.assertTrue(ts.wait(lambda: len(calls) >= 4, 5))
+        self.assertFalse(conn.held)
+        self.assertFalse(conn.denied)
+
+    def test_an_address_refused_this_session_is_not_tried(self):
+        calls, refused = [], {HOST}
+        conn, _ = new_conn(self, fetch=lambda host, port=18910: calls.append(host) or CREDS, refused=refused)
+        with mock.patch.object(kobra, "Printer", FakePrinter):
+            conn.start()
+            self.assertTrue(ts.wait(lambda: conn.failures == 1, 5))
+            self.assertEqual(calls, [])   # no lookup, so no dialog queued by OrcaSlicer
+            self.assertTrue(conn.denied)
+            self.assertTrue(conn.held)
+            self.assertIn("has not let kobracontrol reach %s" % HOST, conn.error)
+            conn.retry()   # Retry while still refused: no lookup either
+            self.assertTrue(ts.wait(lambda: conn.failures == 2, 5))
+            self.assertEqual(calls, [])
+            refused.discard(HOST)   # Yes in a dialog shown on the UI thread
+            conn.retry()
+            self.assertTrue(ts.wait(lambda: conn.connected, 5))
+        self.assertEqual(calls, [HOST])
+
+    def test_save_onto_a_printer_whose_connection_waits_since_the_refusal_tries_it_again(self):
+        """Save picks a printer whose connection waits since a No (the printer agent's, say) and OrcaSlicer's dialog got
+        a Yes this time: it tries again now, not only at the next Retry. A target change without Save does not."""
+        refused = {HOST}
+        svc, _, _ = bare_service(self, refused=refused)
+        conn = svc.connection(HOST)
+        conn.add_listener(lambda c: None)   # the printer agent's: the connection stays while the tab looks elsewhere
+        self.assertTrue(ts.wait(lambda: conn.failures == 1 and conn.held, 5))
+        refused.discard(HOST)   # Yes on the UI thread
+        svc.set_target(service.Target(HOST))
+        time.sleep(0.2)
+        self.assertEqual(conn.failures, 1)
+        svc.set_target(service.Target("10.0.0.5"))
+        svc.set_target(service.Target(HOST), retry=True)
+        self.assertTrue(ts.wait(lambda: conn.failures >= 2, 5))   # no network here: tried, not refused
+        self.assertFalse(conn.denied)
+        self.assertIs(svc.connections[HOST], conn)
+
+    def test_the_service_hands_its_refused_addresses_to_new_connections(self):
+        refused = {HOST}
+        svc, _, _ = bare_service(self, refused=refused)
+        conn = svc.connection(HOST)
+        self.assertIs(conn.refused, refused)
+        self.assertTrue(ts.wait(lambda: conn.failures >= 1, 5))
+        self.assertTrue(conn.denied)   # not "no network in this test": never fetched
+
+
+class StopEndsTheLanStep(unittest.TestCase):
+    """stop() gives up on its join after 3 s while the LAN step may still wait for the printer: whatever that step
+    then returns, the stopped connection opens no session, tries nothing again and leaves nothing open."""
+
+    def setUp(self):
+        for obj, name, value in ((connection, "RETRY_FIRST", 0.01), (connection, "RETRY_MAX", 0.02),
+                                 (connection.rinkhals, "probe", lambda host, port: None)):   # no network
+            p = mock.patch.object(obj, name, value)
+            p.start()
+            self.addCleanup(p.stop)
+        self.printers = []
+        test = self
+
+        class Recording(FakePrinter):
+            def __init__(self, creds, **kw):
+                super().__init__(creds, **kw)
+                self.connects = 0
+                test.printers.append(self)
+
+            def connect(self):
+                self.connects += 1
+                if test.on_connect:
+                    test.on_connect()
+                super().connect()
+        self.on_connect = None
+        p = mock.patch.object(kobra, "Printer", Recording)
+        p.start()
+        self.addCleanup(p.stop)
+
+    def run_loop(self, conn):
+        conn.start()
+        conn._thread.join(5)
+        self.assertFalse(conn._thread.is_alive())
+
+    def test_a_lan_answer_after_stop_connects_nothing(self):
+        gate, calls = threading.Event(), []
+
+        def fetch(host, port=18910):
+            calls.append(host)
+            gate.wait(5)
+            return CREDS
+        conn, _ = new_conn(self, fetch=fetch)
+        conn.start()
+        self.assertTrue(ts.wait(lambda: calls, 5))
+        stopper = threading.Thread(target=conn.stop)   # its join waits for the LAN step, as in a printer switch
+        stopper.start()
+        self.assertTrue(ts.wait(conn._stop.is_set, 5))
+        gate.set()
+        stopper.join(5)
+        conn._thread.join(5)
+        self.assertFalse(conn._thread.is_alive())
+        self.assertEqual([p.connects for p in self.printers], [0] * len(self.printers))
+        self.assertFalse(conn.connected)
+        self.assertIsNone(conn.printer)
+        conn.retry()   # a late Retry after stop never starts another attempt
+        time.sleep(0.1)
+        self.assertEqual(len(calls), 1)
+
+    def test_without_stop_the_same_answer_connects(self):   # control case
+        conn, _ = new_conn(self)
+        conn.start()
+        self.assertTrue(ts.wait(lambda: conn.connected, 5))
+        self.assertEqual([p.connects for p in self.printers], [1])
+
+    def test_stop_during_connect_leaves_no_session(self):
+        conn, _ = new_conn(self)
+        self.on_connect = conn.stop   # on the loop thread: no join, as when stop()'s join already gave up
+        self.run_loop(conn)
+        self.assertEqual([(p.connects, p.closed) for p in self.printers], [(1, True)])
+        self.assertFalse(conn.connected)
+
+    def test_stop_after_the_last_look_leaves_no_session(self):
+        """stop() reads no printer while _open notes the certificate (self.printer not set yet): the loop closes it."""
+        pins = mock.Mock()
+        conn, _ = new_conn(self, pins=pins)
+        pins.check.side_effect = lambda key, fingerprint: conn.stop()
+        self.run_loop(conn)
+        self.assertEqual([(p.connects, p.closed) for p in self.printers], [(1, True)])
+        self.assertFalse(conn.connected)
+
+    def test_an_offline_answer_after_stop_tries_nothing_more(self):
+        calls = []
+        conn = None
+
+        def fetch(host, port=18910):
+            calls.append(host)
+            conn.stop()   # stop while the request waits, then the printer does not answer
+            raise kobra.KobraError("timed out", code="unreachable")
+        conn, _ = new_conn(self, fetch=fetch)
+        self.run_loop(conn)
+        conn.retry()
+        time.sleep(0.1)
+        self.assertEqual((len(calls), self.printers), (1, []))
+
+
 class ConnectionCertificateNote(unittest.TestCase):
     def test_pins_that_cannot_be_written_are_logged_and_the_certificate_still_noted(self):
         pins = mock.Mock()
@@ -1032,6 +1232,21 @@ class ServiceMonitor(unittest.TestCase):
         svc.video_error()
         self.assertEqual(len([line for line in logs if "the page could not play the stream" in line]), 1)
         self.assertTrue(svc._refused("http://%s:8080/flv" % HOST))
+
+    def test_a_stuck_player_refuses_the_stream_once_for_the_camera_session(self):
+        svc, _, logs = bare_service(self)
+        conn = FakeConn(view=base_view(camera_url="http://%s:8080/flv" % HOST))
+        attach(svc, conn)
+        svc.touch(camera=True, mse=True)
+        svc.video_error(stuck=True)
+        svc.video_error(stuck=True)
+        svc._on_frame(b"\xff\xd8jpeg")
+        svc._on_frame(b"\xff\xd8jpeg")
+        self.assertEqual([line for line in logs if "could not play" in line],
+                         ["kobracontrol camera: the page could not play the stream; not using the built-in player or "
+                          "ffmpeg's H.264 copy for 60 s",
+                          "kobracontrol camera: ffmpeg shows the stream the page could not play; not using the built-in "
+                          "player or ffmpeg's H.264 copy for this camera session"])
 
     def test_frame_is_published_as_a_data_url(self):
         svc, published, _ = bare_service(self)

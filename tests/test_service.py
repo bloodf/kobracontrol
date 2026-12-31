@@ -1571,6 +1571,112 @@ class CameraPlayer(Base):
         self.svc.touch(camera=False)   # the user turned it off: Turn on tries the built-in player again
         self.assertFalse(self.svc._refused(url))
 
+    def test_a_stream_the_page_took_but_never_played_stays_with_ffmpeg_for_the_camera_session(self):
+        """#248: a web view that takes the stream but never moves the picture does so again on every retry, and each
+        retry blanks the working ffmpeg picture for over 10 s. Once ffmpeg shows it, the camera session ends when no page
+        shows the camera (Turn off, a hidden page, another tab or printer) or the stream changes (a printer reboot
+        rotates its token)."""
+        url, rebooted = "http://127.0.0.1:18088/live/t", "http://127.0.0.1:18088/live/t2"
+        ends = (("Turn off", lambda: self.svc.touch(camera=False), url),
+                ("hidden page", lambda: self.svc.touch(camera=False, hidden=True), url),
+                ("new stream", lambda: self.use(rebooted, True), rebooted))
+        for name, end, next_url in ends:
+            with self.subTest(name):
+                self.stuck_on(url)
+                self.svc._on_frame(b"\xff\xd8jpeg")   # ffmpeg's first picture of it
+                for later in (61, 301, 1501, 3601, 100000):   # past every retry the usual refusal would make
+                    with mock.patch.object(service.time, "monotonic", return_value=time.monotonic() + later):
+                        self.assertTrue(self.svc._refused(url), later)
+                        self.assertTrue(self.svc._refused(url, service.COPY), later)   # the same player
+                self.assertFalse(self.svc._refused("http://127.0.0.1:18088/live/other"))   # per stream: other printers
+                end()
+                self.assertFalse(self.svc._refused(next_url))
+                self.svc.touch(camera=True, mse=True)
+                wait(lambda: self.started() == ["relay"])   # the next session tries the built-in player again
+
+    def test_without_ffmpeg_a_stuck_player_gets_the_usual_retries(self):
+        """Nothing to keep for the session without ffmpeg: the built-in player is tried again after a minute."""
+        url = "http://127.0.0.1:18088/live/t"
+        self.svc.requirements.ffmpeg = lambda: ""
+        self.use(url, True)
+        self.svc.video_error(stuck=True)
+        self.assertTrue(self.svc._refused(url))
+        with mock.patch.object(service.time, "monotonic", return_value=time.monotonic() + 61):
+            self.assertFalse(self.svc._refused(url))
+
+    def stuck_on(self, url):
+        """The built-in player took url, then said stuck: the camera runs ffmpeg's pictures."""
+        self.use(url, True)
+        wait(lambda: self.started() == ["relay"])
+        self.svc.video_error(stuck=True)
+        wait(lambda: self.started() == ["camera"])
+
+    def test_a_stuck_player_is_tried_again_when_ffmpeg_turns_out_missing(self):
+        """Review of #248: ffmpeg not checked yet when the player stuck (requirements.ffmpeg() None), and the camera's
+        own look finds none. No ffmpeg picture to keep: the built-in player is tried again after a minute, as before,
+        not left off until the camera is turned off."""
+        url = "http://127.0.0.1:18088/live/t"
+        self.assertIsNone(self.svc.requirements.ffmpeg())
+        self.stuck_on(url)
+        self.svc._on_camera_error("no_ffmpeg", "ffmpeg was not found")
+        self.assertEqual(self.svc.requirements.ffmpeg(), "")
+        self.assertTrue(self.svc._refused(url))
+        with mock.patch.object(service.time, "monotonic", return_value=time.monotonic() + 61):
+            self.assertFalse(self.svc._refused(url))
+            self.assertFalse(self.svc._refused(url, service.COPY))
+
+    def test_a_stuck_player_is_tried_again_while_ffmpeg_shows_no_picture(self):
+        """Review of #248: ffmpeg is installed, but its reader has not sent one picture of this stream (it fails on
+        it, or the camera is not sending): nothing to keep, so the usual retries, whether ffmpeg was checked or not."""
+        url = "http://127.0.0.1:18088/live/t"
+        for found in (None, "/usr/bin/ffmpeg"):
+            with self.subTest(ffmpeg=found):
+                self.svc.requirements.ffmpeg = lambda found=found: found
+                try:
+                    self.stuck_on(url)
+                    self.svc._on_camera_error("failed", "ffmpeg: Invalid data found when processing input")
+                    with mock.patch.object(service.time, "monotonic", return_value=time.monotonic() + 61):
+                        self.assertFalse(self.svc._refused(url))
+                finally:
+                    self.svc.touch(camera=False)
+                    wait(lambda: self.started() == [])
+
+    def test_after_a_stuck_player_no_earlier_short_refusal_brings_the_page_player_back(self):
+        """Review of #248: one of the page's two routes (the built-in player, ffmpeg's H.264 copy) was refused for a
+        minute before; once ffmpeg shows the stuck stream, neither comes back before the camera session ends."""
+        url = "http://127.0.0.1:18088/live/t"
+        for earlier in (service.COPY, service.RELAY):
+            with self.subTest(earlier=earlier):
+                try:
+                    self.use(url, True)
+                    self.svc._refuse(url, "refused earlier", (earlier,))   # 60 s
+                    self.svc.video_error(stuck=True)
+                    self.svc._on_frame(b"\xff\xd8jpeg")   # ffmpeg's first picture
+                    for later in (61, 301, 3601, 100000):
+                        with mock.patch.object(service.time, "monotonic", return_value=time.monotonic() + later):
+                            self.assertTrue(self.svc._refused(url), later)
+                            self.assertTrue(self.svc._refused(url, service.COPY), later)
+                finally:
+                    self.svc.touch(camera=False)
+                self.assertFalse(self.svc._refused(url))
+
+    def test_a_picture_after_the_camera_session_keeps_nothing_for_the_next(self):
+        """ffmpeg's last picture can land after Turn off, or come from the rotated stream after a printer restart:
+        neither keeps the built-in player off the next session or the new stream."""
+        url, rebooted = "http://127.0.0.1:18088/live/t", "http://127.0.0.1:18088/live/t2"
+        self.stuck_on(url)
+        self.svc.touch(camera=False)
+        self.svc._on_frame(b"\xff\xd8jpeg")
+        self.svc.touch(camera=True, mse=True)
+        self.assertFalse(self.svc._refused(url))
+        wait(lambda: self.started() == ["relay"])
+        self.svc.video_error(stuck=True)
+        self.use(rebooted, True)
+        self.svc._on_frame(b"\xff\xd8jpeg")
+        for later in (61, 3601):
+            with mock.patch.object(service.time, "monotonic", return_value=time.monotonic() + later):
+                self.assertFalse(self.svc._refused(rebooted), later)
+
     def test_a_page_that_cannot_play_it_hands_the_stream_to_ffmpeg(self):
         self.use("http://127.0.0.1:18088/live/t", True)
         wait(lambda: "start" in self.svc.relay.calls)
@@ -1880,7 +1986,8 @@ class DeniedExplained(unittest.TestCase):
         error = kobra.KobraError("printer not reachable at 10.0.0.5 (denied)", code="denied")
         text = connection._explain("10.0.0.5", error)
         self.assertIn("Allow kobracontrol to reach 10.0.0.5", text)
-        self.assertIn("press Retry", text)
+        self.assertIn("press Try now", text)   # the tab's button (ui target.tryNow); there is no Retry button
+        self.assertNotIn("Retry", text)
         self.assertIn("restart OrcaSlicer", text)
         self.assertNotIn("Allow kobracontrol", connection._explain("10.0.0.5", kobra.KobraError("timed out")))
 

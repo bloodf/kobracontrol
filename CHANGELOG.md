@@ -4,6 +4,15 @@ All notable changes are listed here, in the [Keep a Changelog](https://keepachan
 
 ## [Unreleased]
 
+## [0.39.4] - 2026-12-31
+
+### Fixed
+
+- LAN printers: after a No in OrcaSlicer's network permission dialog, Kobra Control no longer brings the dialog back about once a minute. The connection now waits and the tab says why. Only your action asks again: **Try now** in the Kobra Control tab or on the Device tab page, **Allow** in Check everything, **Save settings** or connecting the printer yourself. A Yes there connects at once; a Yes in a dialog OrcaSlicer showed late counts at the next **Try now**. A printer that is just offline still reconnects on its own. The message for a Kobra 3 or S1 printer that another app holds now names **Try now** too, the button beside it, instead of **Retry**, in every language. The first-run offer of another printer and the Printers tab cards have no **Try now** button, so there the refusal is one line without it. Tested with a simulated OrcaSlicer permission check only.
+- LAN: switching to another printer, or closing Kobra Control, now stops the old printer's connection for good. A LAN answer that came after the stop could still connect to the old printer; a timeout could still read the saved certificate pins, look for Rinkhals' Moonraker at the old address and connect through it; a stop while connecting could leave the session open. A stopped connection now ends there. Time limits and the Rinkhals fallback of a running connection are unchanged. Tested with simulated printers only.
+- Turning Kobra Control off, or OrcaSlicer unloading it, no longer starts its printer service again in the background. A Spoolman read or Device tab update of the printer agent that was still under way restarted the service, with three threads nothing stopped and, with Spoolman set, a request to Spoolman. It now does nothing. Tested with simulated printers and a simulated Spoolman only.
+- LAN camera: once the Kobra Control tab's built-in player has switched to ffmpeg because the picture stayed still while the printer's stream kept coming, and ffmpeg shows that stream, it no longer tries the built-in player again after 1, 5 and 25 minutes and then every hour. In a web view that can't play that stream, each try blanked the working ffmpeg picture for more than 10 seconds. The camera now stays with ffmpeg until it is turned off, the page is hidden or leaves the Dashboard, another printer is chosen, the stream address changes (as when the printer restarts) or OrcaSlicer closes. The next start tries the built-in player again, and nothing is saved in Settings. Other built-in player errors, and a still picture while ffmpeg shows no picture of that stream (missing, not checked yet or failing on it), are still tried again on the old schedule. This does not make the built-in player play that stream; why it stays still there is not known yet. Tested with simulated printers and players only, not in OrcaSlicer's Linux Snap or with a printer. GitHub #248, thanks @einherrmerlin.
+
 ## [0.39.3] - 2026-12-31
 
 ### Fixed

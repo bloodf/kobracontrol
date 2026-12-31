@@ -69,7 +69,7 @@ The printer says which model it is when Kobra Control logs in, and Kobra Control
 | Kobra S1 Max | 20029 | Experimental | 350 / 120 °C (chamber 65 °C, experimental) |
 | Kobra 4 | 20028 | Experimental | 300 / 100 °C |
 
-The Kobra 3 and Kobra S1 families let only one app at a time connect over the LAN. If Anycubic Slicer Next, Home Assistant or Kobralink is connected, Kobra Control says so and waits for you to press **Retry** instead of trying again and again. A printer that reports a model code not in this list connects read-only: you see its status and files, but heating, moving, filament and printing stay off until its model is added. The Kobra 2 series has no LAN mode on stock firmware: it works through Anycubic Cloud (below).
+The Kobra 3 and Kobra S1 families let only one app at a time connect over the LAN. If Anycubic Slicer Next, Home Assistant or Kobralink is connected, Kobra Control says so and waits for you to press **Try now** instead of trying again and again. A printer that reports a model code not in this list connects read-only: you see its status and files, but heating, moving, filament and printing stay off until its model is added. The Kobra 2 series has no LAN mode on stock firmware: it works through Anycubic Cloud (below).
 
 ### Anycubic Cloud (opt-in, experimental)
 

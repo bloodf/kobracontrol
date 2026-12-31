@@ -181,8 +181,9 @@ tab are two consumers of that one connection and one state. The scripts use it t
 never opens a second MQTT session to a printer. This is the plugin's own choice; on firmware 2.0.2.8
 the printer accepted a second client (Kobralink) at the same time. When the connection drops the service reconnects
 with a growing delay (2 s doubling to 60 s, reset only after a session has lasted 30 s), recovering
-the credentials again each time. Only the user's Retry, Find certificate and a print job cut that delay short; the
-page's statuses and hellos never do. The certificate comes from the plugin's data folder or the copy bundled with it;
+the credentials again each time. Only the user's Try now, Find certificate and a print job cut that delay short; the
+page's statuses and hellos never do. After OrcaSlicer refuses the printer's address the connection stops retrying on
+its timer and waits for one of those (see OrcaSlicer permissions below). The certificate comes from the plugin's data folder or the copy bundled with it;
 Anycubic Slicer Next's folders are read only when the user runs Find certificate.
 
 On connect the plugin sends three status queries and nothing else. After that it polls status. The
@@ -200,13 +201,13 @@ Page to plugin:
 
 | type | fields | effect |
 |---|---|---|
-| `hello` | `id`, `retry` | resolve the printer, connect, send `config`; a connection that already failed answers its last error at once and keeps its retry delay, unless `retry` is `true` (the page's Retry button), which tries again now and answers at that attempt's result; the result carries `source` (`override`, `remembered`, `preset`, `discovered`) and `note` (one line when the preset's address was not the printer); when no Kobra X is found the error reply has `no_target: true` and `candidates` (`[{ip, name, model}]`, when several answered: the page offers them and sends `cmd choose_printer {host}`) and `pending` (addresses found that OrcaSlicer does not let the plugin reach yet: the page sends `allow_hosts {id, hosts}` once, which the plugin handles on the UI thread so OrcaSlicer's dialog shows at once and a Yes is saved, then says hello again); `cmd search_printer` searches again; with no certificate it has `no_certificate: true`. The `offline` message carries `retry_at` (unix s of the next automatic attempt, 0 when none is planned) |
+| `hello` | `id`, `retry` | resolve the printer, connect, send `config`; a connection that already failed answers its last error at once and keeps its retry delay, unless `retry` is `true` (the page's Try now button), which first asks OrcaSlicer again about an address refused this session (on the UI thread), then tries again now and answers at that attempt's result; the result carries `source` (`override`, `remembered`, `preset`, `discovered`) and `note` (one line when the preset's address was not the printer); when no Kobra X is found the error reply has `no_target: true` and `candidates` (`[{ip, name, model}]`, when several answered: the page offers them and sends `cmd choose_printer {host}`) and `pending` (addresses found that OrcaSlicer does not let the plugin reach yet: the page sends `allow_hosts {id, hosts}` once, which the plugin handles on the UI thread so OrcaSlicer's dialog shows at once and a Yes is saved, then says hello again); `cmd search_printer` searches again; with no certificate it has `no_certificate: true`. The `offline` message carries `retry_at` (unix s of the next automatic attempt, 0 when none is planned) |
 | `lease` | `camera`, `stock`, `mse`, `hidden` | keep status updates coming (sent when one of these changes and renewed every 10 s while the page shows, lapses after 25 s; `hidden`: the page is hidden, the lease ends at once); camera on or off; `stock`: the Stock tab or the Dashboard is on screen (the slot cards and the printer picture show the linked spools); `mse`: the page plays H.264 itself (Media Source Extensions), so the camera uses `Relay` or `FfmpegRelay`, else pictures |
 | `cmd` | `id`, `cmd`, `args`, `gen` | run `Service.cmd_<cmd>(**args)` for printer generation `gen` |
 | `frame_ack` | | the page has shown the last camera frame, or already shows that same picture (ffmpeg repeats a slow camera's frames, a still scene repeats them all) |
 | `video_ack` | | the page took one `video` message of the built-in player's stream (the reader drops to the next keyframe while 45 are unacknowledged) |
 | `video_reset` | | the page's player (re)attached or got a fragment without an init segment: the reader sends the current init again |
-| `video_error` | | the page's player can't play this stream (it refused it, or its picture stayed still for 10 s while the stream kept coming; moving only within the half second it was sent back to on falling behind counts as still): the plugin sends it as pictures (`ffmpeg`) for 60 s, or until the camera is turned off; a Camera stream URL stays so for the session |
+| `video_error` | `stuck` | the page's player can't play this stream (it refused it, or its picture stayed still for 10 s while the stream kept coming; moving only within the half second it was sent back to on falling behind counts as still): the plugin sends it as pictures (`ffmpeg`) for 60 s, then 5 min, 25 min and at most 1 h each time it is refused again, or until the camera is turned off. `stuck: true` (the picture stayed still): from ffmpeg's first picture of that stream, neither the built-in player nor ffmpeg's H.264 copy (the same player) gets it again for the camera session, so no retry blanks a working picture: until no page shows the camera (Turn off, the page hidden or on another tab, another printer), the stream URL changes (the printer rotates it on reboot) or the plugin stops. Until that picture (ffmpeg missing, not checked yet, or failing on the stream) the usual retries; an ffmpeg that stops working later in the session leaves the built-in player off until the camera is turned off. A Camera stream URL stays so for the session |
 | `save_settings` | `id`, `settings`, `printer_guard` for printer edits | validate and store settings; `printers` (`[{id, name, host, cloud, camera_url?}]`, names made unique, a repeated address or cloud id dropped, a blank `camera_url` omitted) and `active_printer` are Settings > Printers: the printer in use stands for `host`, `printer_name`, `cloud_printer` and `camera_url` (`settings.Store.effective`, and an edit of those goes to it), the tab switches to it (`set_target`: new generation, old connection released once no print sent there is still tracked, camera stopped) and the printer agents re-attach (`plugin.follow_selection`); Print and Send go to it (`plugin.selected_host`). An empty list is one printer, as before. `camera_url` (`""` or an http, https or rtsp URL) replaces the stream the printer announces; a new host is asked for on the UI thread |
 | `ui_language` | `value` | store the page's language choice |
 | `bridge_new_key` | `id` | replace the upload bridge's API key; answers `{renewed}` and a new `config` |
@@ -409,6 +410,21 @@ is written around that:
   covered the connection and each IPv4 and IPv6 address was asked about again (#231).
 - A printer address entered after load is not granted yet: OrcaSlicer shows its dialog on the first
   attempt, and the connection error says to allow it and retry.
+- After a refusal nothing asks again on its own. OrcaSlicer keeps no No, and off its UI thread every refused
+  attempt queues another dialog, so the connection (`connection.Connection`) stops retrying on its timer once
+  OrcaSlicer refused it (`held`, no countdown on the page), and does not try at all an address refused in a dialog
+  this session (`plugin._refused`, handed to each new connection as `Connection.refused`), also when the printer agent
+  detaches and attaches again. OrcaSlicer's printer pool calls `connect_printer` on a worker thread on its own; there
+  a refused address is not asked about again. A user action asks again on the UI thread, where the dialog shows
+  inline: Try now (the tab's hello with `retry`; the Device tab page's through `queue_on_main`), Allow, Save,
+  connecting from the UI thread, a printer picked, and Check. Try now also asks about the printer found or remembered
+  for the preset when that address was refused. After a Yes the waiting connection tries once: Try now, Allow and
+  Save through their own retry, also Save onto another printer whose connection waits (`Service.set_target`), and
+  connecting from the UI thread (`KobraAgent.attach`) only when its Yes took the address out of the refused ones.
+  A Yes given meanwhile in a dialog OrcaSlicer queued takes effect at the next Try now, which then asks without a
+  dialog and connects. A printer that is only offline, with no refusal, keeps retrying on the timer. The refusal
+  text names Try now, which the tab and the Device tab page show beside it; where no such button is (the first-run
+  offer of another printer, a Printers tab card) it is one line without that instruction (`connection.shown_error`).
 - A printer address found by the search is not probed from the search thread until granted: off the UI
   thread every refused attempt would queue one more OrcaSlicer dialog (`request_permission`,
   PluginAuditManager.cpp, posts a prompt per denied event with no de-duplication). The page asks the

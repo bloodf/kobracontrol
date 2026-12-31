@@ -20,7 +20,7 @@ let player: Player | null = null;
 // s.video only once frames play; a failure hands the stream to the plugin's ffmpeg fallback.
 const events = {
   playing: () => { if (s.camOn) { s.video = true; s.camError = ''; s.camReason = ''; } },
-  failed: () => { s.video = false; bridge.post({ type: 'video_error' }); },
+  failed: (stuck: boolean) => { s.video = false; bridge.post({ type: 'video_error', stuck }); },
   reset: () => bridge.post({ type: 'video_reset' }),
 };
 watch(vid, el => {

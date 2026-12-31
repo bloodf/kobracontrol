@@ -65,6 +65,31 @@ class CatalogueTests(unittest.TestCase):
                 self.assertNotRegex(text, r"[一-鿿][,;?!]|[一-鿿]\.(\s|$)", en)
 
 
+class ButtonNames(unittest.TestCase):
+    def test_the_refusal_text_names_the_tabs_try_now_button(self):
+        """The LAN refusal text (connection._explain) points at the button next to it in the tab and the Device tab
+        page: its label in each language (ui target.tryNow), never one the page does not show."""
+        ui = os.path.join(ROOT, "ui", "src", "core")
+        with open(os.path.join(ui, "messages.ts"), encoding="utf-8") as f:
+            labels = dict(zip(("en", "pt-BR"), re.findall(r"'target\.tryNow': [\"'](.+?)[\"'],", f.read())))
+        for lang in ("es", "de", "zh-CN", "pl", "ru"):
+            with open(os.path.join(ui, "locales", lang + ".ts"), encoding="utf-8") as f:
+                labels[lang] = re.search(r"'target\.tryNow': [\"'](.+?)[\"'],", f.read()).group(1)
+        self.assertEqual(sorted(labels), sorted(i18n.LANGUAGES))
+        en = next(t for t in marked_texts() if t.startswith("OrcaSlicer has not let kobracontrol reach %s yet."))
+        short = "OrcaSlicer has not let kobracontrol reach %s."   # connection.shown_error: where no such button is
+        self.assertIn(short, marked_texts())
+        for lang in i18n.LANGUAGES:
+            text = en if lang == "en" else i18n.CATALOGUES[lang][en]
+            self.assertEqual(text.count(labels[lang]), 2, lang)
+            self.assertNotIn(labels[lang], short if lang == "en" else i18n.CATALOGUES[lang][short], lang)
+        # A one-client printer another app holds (connection.HELD): the same tab alert and Try now button.
+        held = next(t for t in marked_texts() if t.startswith("The %s at %s takes one app at a time over the LAN"))
+        for lang in i18n.LANGUAGES:
+            text = held if lang == "en" else i18n.CATALOGUES[lang][held]
+            self.assertEqual(text.count(labels[lang]), 1, lang)
+
+
 class LanguageTests(unittest.TestCase):
     def tearDown(self):
         i18n.set_language("en")

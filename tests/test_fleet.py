@@ -180,6 +180,16 @@ class Summary(unittest.TestCase):
         self.assertEqual(cards[1]["error"], "timed out")
         self.assertEqual(sorted(self.svc.opened), ["192.0.2.5", "192.0.2.6"], "only the saved LAN printers")
 
+    def test_a_refused_printer_card_names_no_button_the_card_lacks(self):
+        """A card has no Try now button: OrcaSlicer's refusal is said in one line, without the tab's instruction."""
+        self.fleet.summary(self.rows, camera_on=False)
+        conn = self.fleet._held["192.0.2.6"]
+        conn.denied, conn.error = True, "OrcaSlicer has not let kobracontrol reach 192.0.2.6 yet. ... press Try now ..."
+        self.assertEqual(self.fleet.summary(self.rows, camera_on=False)[1]["error"],
+                         "OrcaSlicer has not let kobracontrol reach 192.0.2.6.")
+        conn.denied = False   # control: any other error is shown as it is
+        self.assertEqual(self.fleet.summary(self.rows, camera_on=False)[1]["error"], conn.error)
+
     def test_the_cloud_is_asked_twice_for_all_its_printers_and_not_again_for_a_while(self):
         self.fleet.summary(self.rows, camera_on=False)
         self.fleet.summary(self.rows, camera_on=False)

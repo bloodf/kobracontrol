@@ -459,7 +459,7 @@ def service(publish=None):
                                spools_path=os.path.join(folder, SPOOLS_FILE) if folder else None,
                                addresses_path=os.path.join(folder, ADDRESSES_FILE) if folder else None, granted=_granted,
                                holder_path=os.path.join(folder, HOLDER_FILE) if folder else None,
-                               **_service_options)
+                               refused=_refused, **_service_options)
             _service.log_tail, _service.about = _log_tail, {"version": VERSION, "orca": _orca_version()}
             _service.on_cloud_printers = adopt_cloud_printers
         elif publish is not None:
@@ -1936,19 +1936,28 @@ def grant_on_ui_thread(svc, host, user=False):
     I/O) shows its dialog inline and saves a Yes; an address allowed in an earlier session passes silently. Off the
     UI thread each refused attempt would queue another dialog instead. An address refused this session is asked
     about again only on a user action (user: Save, connecting the Device tab, the Check script), never on the tab's
-    own hello or a selection change."""
+    own hello or a selection change. Retry asks again too (the tab's hello with retry). Until then the address's
+    connection does not try it (connection.Connection.refused): each try off the UI thread would queue a dialog.
+    True when OrcaSlicer allowed the address just now (asked here, not granted before)."""
     if not host or host in _granted or not locate.lan_address(host) or (host in _refused and not user):
-        return
+        return False
     try:
         svc._ask_orcaslicer(host)
     except PermissionError:
         _refused.add(host)
         log("network access to %s not allowed" % host)
-        return
+        return False
     except OSError:
         pass
     _refused.discard(host)
     _granted.add(host)
+    return True
+
+
+def located_refused(target):
+    """The printer found or remembered for the tab's target (set_target filled in host), refused this session: Retry
+    asks about it too, as about the preset's and the typed address, which were just asked about."""
+    return bool(target.host) and target.host in _refused and target.host not in (target.preset_host, target.override)
 
 
 def allow_now(svc, what):
@@ -1966,6 +1975,7 @@ def allow_now(svc, what):
             svc._ask_orcaslicer(host)
         except PermissionError:
             _refused.add(host)
+            _granted.discard(host)   # declared at load but refused now: Retry and Save ask about it again
             log("network access to %s not allowed" % host)
             return False
         except OSError:
@@ -2257,7 +2267,12 @@ class KobraControlPage(orca.pages.PagesPluginCapabilityBase):
         try:
             if kind == "hello" and browser:
                 target = _target(on_main("page-hints", ui_preset_hints, _last_hints))
+                if data.get("retry") is True:   # the user's Retry: asked on the UI thread, where the dialog shows inline
+                    for host in filter(None, {target.preset_host, target.override}):
+                        grant_from_worker(svc, host)
                 svc.set_target(target)
+                if data.get("retry") is True and located_refused(target):
+                    grant_from_worker(svc, target.host)
                 svc.touch(camera=False, page=page_name(browser, data))
                 svc.submit(data.get("id"), "connect", {"retry": data.get("retry") is True})
                 self._requirements(svc, self._post_config(browser), browser=browser)
@@ -2266,8 +2281,9 @@ class KobraControlPage(orca.pages.PagesPluginCapabilityBase):
                 hints = ui_preset_hints()
                 migrate_cloud_printer(hints)
                 target = _target(hints)
-                grant_on_ui_thread(svc, target.preset_host)
-                grant_on_ui_thread(svc, target.override)   # the address typed in Settings
+                retry = data.get("retry") is True   # the user's Retry asks again about a refused address
+                grant_on_ui_thread(svc, target.preset_host, user=retry)
+                grant_on_ui_thread(svc, target.override, user=retry)   # the address typed in Settings
                 try:
                     plan = agent_host_plan(target.host)   # the printer chosen in Settings, never a guess
                 except Exception as e:   # no preset bundle yet
@@ -2281,6 +2297,8 @@ class KobraControlPage(orca.pages.PagesPluginCapabilityBase):
                 if get_store(self).effective()["web_enabled"] != (_web is not None):
                     sync_web()
                 svc.set_target(target)   # locates the printer and starts its connection on their own threads
+                if retry and located_refused(target):
+                    grant_on_ui_thread(svc, target.host, user=True)
                 svc.touch(camera=False)
                 svc.submit(data.get("id"), "connect", {"retry": data.get("retry") is True})   # only Retry skips the backoff
                 self._requirements(svc, self._post_config())
@@ -2302,7 +2320,7 @@ class KobraControlPage(orca.pages.PagesPluginCapabilityBase):
             elif kind == "video_reset":   # the page's player needs the stream's init segment again
                 svc.video_reset()
             elif kind == "video_error":   # the page's player cannot play this stream: fall back to ffmpeg
-                svc.video_error()
+                svc.video_error(stuck=data.get("stuck") is True)
             elif kind == "cmd" and data.get("cmd") in OPENERS:   # the browser or file manager: from the UI thread
                 svc.touch(page=page_name(browser, data))
                 try:
@@ -3021,9 +3039,18 @@ class KobraAgent(pa.PrinterAgentBase):
         return self.attach(host)
 
     def attach(self, host):
-        """UI thread: attach to the shared connection of host (whose own thread does the I/O), leaving the previous one."""
-        grant_on_ui_thread(service(), host, user=True)
+        """Attach to the shared connection of host (whose own thread does the I/O), leaving the previous one. On the UI
+        thread connecting is the user's (the Device tab, a printer picked) and asks again about a refused address;
+        OrcaSlicer's printer pool also calls connect_printer on a worker thread on its own, where a refused address is
+        not asked about again: OrcaSlicer would only queue another dialog each time."""
+        ui = threading.current_thread() is threading.main_thread()
+        allowed = grant_on_ui_thread(service(), host, user=ui)
         conn = service().connection(host)   # raises (the cloud is off) before this agent lets go of its printer
+        # The user's Yes just now on the UI thread: a connection held since OrcaSlicer refused it (a No in this
+        # session, or its own attempt off the UI thread) connects without Try now. Never from the pool's worker
+        # thread, nor for an address granted before (no fresh answer), nor for a connection not held by a refusal.
+        if ui and allowed and conn.held and conn.denied:
+            conn.retry()
         self._preset_model, self._nozzle = preset_printer()   # the push thread can't read presets
         previous = self._detach()
         self.host = host
@@ -3104,8 +3131,11 @@ class KobraAgent(pa.PrinterAgentBase):
         while self._links_busy.acquire(blocking=False):
             try:
                 want = self._links_want
+                # Only the running service, for an attached agent: a read let go after unload (a late thread, a
+                # queued catalog re-read) never starts a new service nor asks Spoolman.
+                svc = _service if self.host else None
                 try:
-                    links = service().links_for(want[1])
+                    links = svc.links_for(want[1]) if svc is not None else None
                 except Exception as e:   # Spoolman down: keep the last links
                     log("Spoolman links for the Device tab not read (%s)" % e)
                     links = None
@@ -3204,7 +3234,8 @@ class KobraAgent(pa.PrinterAgentBase):
         return [tray if t == bambu.VIRTUAL_TRAY else t for t in trays]
 
     def _push(self):
-        view = service().view_for(self.host)
+        svc = _service   # only the running service: a push let go after unload never starts a new one
+        view = svc.view_for(self.host) if svc is not None else None
         if view is None:
             return
         if view["connected"] and not self._was_connected:

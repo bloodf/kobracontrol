@@ -97,9 +97,11 @@ const LIVE = 1.1;   // the page's own live rule: at most LIVE_LAG_S behind, give
 
 /** A player fed the way Relay feeds it: init, then one 150 ms fragment every 150 ms of wall time from `at` s. */
 async function run(video: FakeVideo, ms: number, opts: { at?: number, gapFromMs?: number, gapMs?: number, on?: Record<string, () => void> } = {}) {
-  const events = { playing: 0, failed: 0, reset: 0 };
+  const events = { playing: 0, failed: 0, reset: 0, stuck: [] as boolean[] };
   const p = new Player(video as unknown as HTMLVideoElement, {
-    playing: () => { events.playing++; }, failed: () => { events.failed++; opts.on?.failed?.(); }, reset: () => { events.reset++; },
+    playing: () => { events.playing++; },
+    failed: (stuck: boolean) => { events.failed++; events.stuck.push(stuck); opts.on?.failed?.(); },
+    reset: () => { events.reset++; },
   });
   p.init('avc1.64c028', msg('init'));
   await settle();
@@ -125,8 +127,17 @@ test('#248: a decoder that never starts is seeked to live once, then handed to f
   const { events, failedAt } = await run(v, 20000);
   assert.ok(v.seeks.length <= 1, 'one jump back to live at most, not one per second: ' + v.seeks.map(s => s.toFixed(2)));
   assert.equal(events.failed, 1, 'video_error once');
+  assert.deepEqual(events.stuck, [true], 'said stuck: the plugin keeps ffmpeg for the camera session');
   assert.ok(failedAt[0] >= 10000 && failedAt[0] <= 12000, 'after about 10 s of media: ' + failedAt[0]);
   assert.equal(events.playing, 0);
+});
+
+test('#248: a player that fails outright (a decode error) is not said stuck: the plugin tries it again later', async () => {
+  const v = new FakeVideo('plays');
+  const { events } = await run(v, 1500, { on: {} });
+  assert.equal(events.failed, 0);
+  v.dispatchEvent(new Event('error'));
+  assert.deepEqual(events.stuck, [false]);
 });
 
 test('#248: a decoder that moves only briefly after each jump back to live is not seeked again, then handed to ffmpeg once', async () => {
@@ -194,7 +205,7 @@ test('#248: a pause in the data (the printer stalls, then sends again) is not a 
 test('#248: a picture that freezes while media keeps coming is handed to ffmpeg', async () => {
   const v = new FakeVideo({ freezesAfterMs: 4000 });
   const { events, failedAt } = await run(v, 20000);
-  assert.equal(events.failed, 1);
+  assert.deepEqual(events.stuck, [true]);
   assert.ok(failedAt[0] >= 13500 && failedAt[0] <= 15500, 'about 10 s after it froze (at 4 s): ' + failedAt[0]);
 });
 

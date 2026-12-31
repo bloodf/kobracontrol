@@ -1526,6 +1526,19 @@ class GrantOnUiThread(PluginCase):
 
 
 class AllowNow(PluginCase):
+    def test_a_refusal_takes_a_load_time_grant_back(self):
+        """No to Allow for an address granted at load: Retry and Save ask about it again (grant_on_ui_thread), and the
+        connection does not try it on its own meanwhile."""
+        plugin._granted.add("10.0.0.2")
+        svc = _AskSvc(PermissionError("no"), target=mock.Mock(host="10.0.0.2"))
+        self.assertFalse(plugin.allow_now(svc, "printer"))
+        self.assertIn("10.0.0.2", plugin._refused)
+        self.assertNotIn("10.0.0.2", plugin._granted)
+        svc.exc = None
+        plugin.grant_on_ui_thread(svc, "10.0.0.2", user=True)
+        self.assertEqual(svc.asked, ["10.0.0.2", "10.0.0.2"])
+        self.assertIn("10.0.0.2", plugin._granted)
+
     def test_printer(self):
         conn = mock.Mock()
         svc = _AskSvc(target=types.SimpleNamespace(host="10.0.0.2"))
@@ -1626,10 +1639,13 @@ class PageBasics(PageCase):
     def test_stream_and_lease_messages(self):
         self.page.on_message({"type": "lease", "camera": "live", "stock": "yes", "mse": True, "hidden": 1})
         self.svc.touch.assert_called_with(camera="live", stock=False, mse=True, page="tab", hidden=False)
-        for kind, method in (("frame_ack", "ack_frame"), ("video_ack", "video_ack"), ("video_reset", "video_reset"),
-                             ("video_error", "video_error")):
+        for kind, method in (("frame_ack", "ack_frame"), ("video_ack", "video_ack"), ("video_reset", "video_reset")):
             self.page.handle({"type": kind})
             getattr(self.svc, method).assert_called_once_with()
+        for stuck, expected in ((None, False), ("yes", False), (1, False), (False, False), (True, True)):   # #248
+            self.svc.video_error.reset_mock()
+            self.page.handle({"type": "video_error", **({} if stuck is None else {"stuck": stuck})})
+            self.svc.video_error.assert_called_once_with(stuck=expected)
 
     def test_cmd_generation_must_be_an_int(self):
         self.page.handle({"type": "cmd", "id": 1, "cmd": "spools", "gen": True})
@@ -1748,7 +1764,65 @@ class PageBrowser(PageCase):
         self.assertEqual(called, ["follow-selection"])
 
 
+    def test_retry_asks_about_the_address_on_the_ui_thread(self):
+        """The Device tab page's Retry: its message comes on a bridge thread, so the address is asked about on the UI
+        thread (queue_on_main), where OrcaSlicer shows its dialog inline, before the connection tries again. A hello
+        without Retry asks nothing."""
+        ran = []
+        plugin._refused.add("10.0.0.2")
+        plugin._last_hints = ("10.0.0.2", "Kobra", "")
+        self.patch(plugin, "on_main", lambda key, fn, default: fn() if key == "page-hints" else
+                   (ran.append(key), fn())[1])
+        self.svc._ask_orcaslicer.side_effect = PermissionError("no")
+        self.patch(plugin, "ui_preset_hints", lambda: plugin._last_hints)
+        self.page.handle({"type": "hello", "id": "a"}, browser=True)
+        self.svc._ask_orcaslicer.assert_not_called()
+        self.page.handle({"type": "hello", "id": "b", "retry": True}, browser=True)
+        self.assertEqual(ran, ["grant-printer"])
+        self.svc._ask_orcaslicer.assert_called_once_with("10.0.0.2")
+        self.svc.submit.assert_called_with("b", "connect", {"retry": True})
+
+    def test_retry_asks_about_a_found_printer_refused_this_session(self):
+        """Retry on the Device tab page also asks about the printer found or remembered for the preset when it was
+        refused this session (the address the error names), once, on the UI thread; never another address."""
+        ran = []
+        plugin._refused.update({"10.0.0.9", "10.0.0.7"})
+        plugin._last_hints = ("10.0.0.2", "Kobra", "")
+        plugin._granted.add("10.0.0.2")
+        self.patch(plugin, "on_main", lambda key, fn, default: fn() if key == "page-hints" else
+                   (ran.append(key), fn())[1])
+        self.patch(plugin, "ui_preset_hints", lambda: plugin._last_hints)
+        self.svc.set_target.side_effect = lambda target, retry=False: setattr(target, "host", "10.0.0.9")
+        self.page.handle({"type": "hello", "id": "a"}, browser=True)
+        self.svc._ask_orcaslicer.assert_not_called()
+        self.page.handle({"type": "hello", "id": "b", "retry": True}, browser=True)
+        self.svc._ask_orcaslicer.assert_called_once_with("10.0.0.9")
+        self.assertEqual(ran, ["grant-printer"])
+        self.assertNotIn("10.0.0.9", plugin._refused)
+        self.svc.submit.assert_called_with("b", "connect", {"retry": True})
+
+
 class PageTab(PageCase):
+    def test_retry_asks_about_a_found_printer_refused_this_session(self):
+        """The tab's Retry asks about the printer found or remembered for the preset when it was refused this session,
+        once, after the preset's address; not on a plain hello, and not twice when it is the preset's address."""
+        self.patch(plugin, "automagic", lambda: None)
+        self.patch(plugin, "agent_host_plan", lambda host: None)
+        self.patch(plugin, "ui_preset_hints", lambda: ("10.0.0.2", "Kobra", ""))
+        plugin._refused.update({"10.0.0.2", "10.0.0.9"})
+        found = ["10.0.0.9"]
+        self.svc.set_target.side_effect = lambda target, retry=False: setattr(target, "host", found[0])
+        self.svc._ask_orcaslicer.side_effect = PermissionError("no")
+        self.page.handle({"type": "hello", "id": "a"})
+        self.svc._ask_orcaslicer.assert_not_called()
+        self.page.handle({"type": "hello", "id": "b", "retry": True})
+        self.assertEqual([c.args for c in self.svc._ask_orcaslicer.call_args_list], [("10.0.0.2",), ("10.0.0.9",)])
+        self.svc.submit.assert_called_with("b", "connect", {"retry": True})
+        found[0] = "10.0.0.2"   # the preset's own address was the printer: asked once
+        self.svc._ask_orcaslicer.reset_mock()
+        self.page.handle({"type": "hello", "id": "c", "retry": True})
+        self.svc._ask_orcaslicer.assert_called_once_with("10.0.0.2")
+
     def test_invalid_combined_record_and_expired_form_never_report_success(self):
         store = plugin.get_store()
         store.update({"printers": PRINTERS, "active_printer": "a"})
@@ -2060,6 +2134,121 @@ class AgentDiscovery(AgentCase):
 
 
 class AgentAttach(AgentCase):
+    def test_a_refused_address_is_asked_again_only_from_the_ui_thread(self):
+        """OrcaSlicer's printer pool calls connect_printer on a worker thread on its own (its reconnects): a refused
+        address is not asked about again there, where OrcaSlicer would only queue another dialog. From the UI thread
+        (the user connecting the Device tab, a printer picked) it is."""
+        self.bundle()
+        plugin._refused.add("10.0.0.2")
+        self.svc._ask_orcaslicer.side_effect = PermissionError("no")
+        worker = threading.Thread(target=self.agent.attach, args=("10.0.0.2",))
+        worker.start()
+        worker.join(10)
+        self.svc._ask_orcaslicer.assert_not_called()
+        self.svc.connection.assert_called_with("10.0.0.2")   # the connection says why it does not connect
+        self.agent.attach("10.0.0.2")
+        self.svc._ask_orcaslicer.assert_called_once_with("10.0.0.2")
+
+    def test_a_yes_from_the_ui_thread_connects_the_waiting_connection_once(self):
+        """After a No the connection waits; the pool's reconnects on its worker thread neither ask nor try. Connecting
+        from the Device tab (UI thread) asks, and its Yes connects without Retry, with one credentials lookup."""
+        import connection
+        import test_edges_service as tes
+        self.bundle()
+        for obj, name, value in ((connection, "RETRY_FIRST", 0.01), (connection, "RETRY_MAX", 0.02),
+                                 (connection.rinkhals, "probe", lambda host, port: None), (kobra, "Printer", tes.FakePrinter)):
+            self.patch(obj, name, value)
+        answer, fetches = [PermissionError("no")], []
+
+        def ask(host):   # OrcaSlicer's dialog: the scripted answer
+            if answer:
+                raise answer[0]
+        self.svc._ask_orcaslicer.side_effect = ask
+        conn = connection.Connection(tes.HOST, lambda: None, lambda m: None, refused=plugin._refused,
+                                     fetch=lambda host, port=18910: fetches.append(host) or tes.CREDS)
+        self.addCleanup(conn.stop)
+        self.svc.connection.side_effect = lambda host: conn.start()
+
+        def on_worker():
+            worker = threading.Thread(target=self.agent.attach, args=(tes.HOST,))
+            worker.start()
+            worker.join(10)
+        on_worker()   # the pool's first connect: asked once (a dialog OrcaSlicer queues), refused
+        self.assertTrue(wait(lambda: conn.held and conn.denied, 5))
+        on_worker()   # a pool reconnect: no dialog, no attempt
+        time.sleep(0.2)
+        self.assertEqual((self.svc._ask_orcaslicer.call_count, fetches, conn.failures), (1, [], 1))
+        answer.clear()   # Yes this time
+        self.agent.attach(tes.HOST)
+        self.assertTrue(wait(lambda: conn.connected, 5))
+        self.assertEqual(self.svc._ask_orcaslicer.call_count, 2)
+        self.agent.attach(tes.HOST)   # once allowed, connecting again retries nothing
+        time.sleep(0.2)
+        self.assertEqual(fetches, [tes.HOST])
+
+    def test_connecting_after_a_refusal_retries_only_on_a_yes(self):
+        """A No again, or a Yes for a connection no refusal holds, leaves the connection's retry delay alone."""
+        self.bundle()
+        conns = {"10.0.0.2": mock.Mock(held=True, denied=True), "10.0.0.3": mock.Mock(held=False, denied=False)}
+        self.svc.connection.side_effect = conns.get
+        plugin._refused.add("10.0.0.2")
+        self.svc._ask_orcaslicer.side_effect = PermissionError("no")
+        self.agent.attach("10.0.0.2")
+        self.svc._ask_orcaslicer.side_effect = None
+        self.agent.attach("10.0.0.3")   # a healthy connection: the Yes retries nothing
+        conns["10.0.0.3"].retry.assert_not_called()
+        conns["10.0.0.2"].retry.assert_not_called()
+        self.agent.attach("10.0.0.2")
+        conns["10.0.0.2"].retry.assert_called_once_with()
+
+    def test_a_yes_from_the_ui_thread_connects_a_connection_its_own_attempt_had_refused(self):
+        """Review of 0.39.4: OrcaSlicer refused the connection's own attempt off the UI thread, so the address never
+        entered _refused, and the connection waits for the user. Connecting from the Device tab asks, and the Yes
+        connects it once, whether or not the address was refused in the dialog before."""
+        self.bundle()
+        self.svc._ask_orcaslicer.side_effect = None   # Yes
+        for host, refused_before in (("10.0.0.9", False), ("10.0.0.8", True)):
+            with self.subTest(refused_before=refused_before):
+                conn = mock.Mock(held=True, denied=True)
+                self.svc.connection.side_effect = lambda h, conn=conn: conn
+                if refused_before:
+                    plugin._refused.add(host)
+                self.agent.attach(host)
+                self.svc._ask_orcaslicer.assert_called_with(host)
+                self.assertIn(host, plugin._granted)
+                self.assertNotIn(host, plugin._refused)
+                conn.retry.assert_called_once_with()
+                self.agent.attach(host)   # granted now: connecting again neither asks nor retries again
+                conn.retry.assert_called_once_with()
+
+    def test_a_held_connection_is_not_retried_without_the_users_yes_on_the_ui_thread(self):
+        """No retry from the pool's worker thread (even when OrcaSlicer passes the address silently), for an address
+        granted before (nothing was asked), after a No (the refusal stays until the user acts), or for a connection
+        held by another app rather than by OrcaSlicer's refusal."""
+        self.bundle()
+        conn = mock.Mock(held=True, denied=True)
+        self.svc.connection.side_effect = lambda host: conn
+        self.svc._ask_orcaslicer.side_effect = None
+        worker = threading.Thread(target=self.agent.attach, args=("10.0.0.2",))
+        worker.start()
+        worker.join(10)
+        self.svc._ask_orcaslicer.assert_called_once_with("10.0.0.2")
+        conn.retry.assert_not_called()
+        plugin._granted.add("10.0.0.3")
+        self.agent.attach("10.0.0.3")
+        self.assertEqual(self.svc._ask_orcaslicer.call_count, 1)   # granted before: not asked
+        conn.retry.assert_not_called()
+        self.svc._ask_orcaslicer.side_effect = PermissionError("no")
+        self.agent.attach("10.0.0.4")
+        self.assertIn("10.0.0.4", plugin._refused)
+        self.assertNotIn("10.0.0.4", plugin._granted)
+        conn.retry.assert_not_called()
+        self.svc._ask_orcaslicer.side_effect = None
+        conn.denied = False   # a one-client printer another app holds: only Try now tries again
+        self.agent.attach("10.0.0.5")
+        self.assertIn("10.0.0.5", plugin._granted)
+        conn.retry.assert_not_called()
+
     def test_a_printer_that_cannot_be_reached_keeps_the_old_one(self):
         self.agent.host = "10.0.0.2"
         self.svc.connection.side_effect = kobra.KobraError("Anycubic Cloud is off")
@@ -2104,6 +2293,7 @@ class AgentAttach(AgentCase):
         self.assertTrue(self.logged("filament presets not readable"))
 
     def test_links(self):
+        plugin._service, self.agent.host = self.svc, "10.0.0.2"   # attached: the running service reads them
         self.svc.links_for.return_value = (["s"], {0: 1})
         self.agent._load_links("target")
         self.assertEqual(self.agent._links, (["s"], {0: 1}))
@@ -2126,10 +2316,23 @@ class AgentAttach(AgentCase):
                 self.agent._load_links("B")          # busy: done right after A's
                 return (["a"], {0: 1})
             return (["b"], {0: 2})
+        plugin._service, self.agent.host = self.svc, "10.0.0.2"
         self.svc.links_for.side_effect = links_for
         self.agent._load_links("A")
         self.assertEqual(self.agent._links, (["b"], {0: 2}))
         self.assertEqual([c.args[0] for c in self.svc.links_for.call_args_list], ["A", "B"])
+
+    def test_a_read_let_go_after_unload_starts_no_service(self):
+        """A links thread (or a catalog re-read queued on the UI thread) that runs after on_unload: no new service, no
+        Spoolman read. It called the lazy plugin.service() (UnloadCycles failed once)."""
+        started = mock.Mock(return_value=self.svc)
+        self.patch(plugin, "service", started)
+        self.agent._load_links("target")   # unloaded: no host, no service
+        plugin._service = self.svc
+        self.agent._load_links("target")   # reloaded at once: the new capabilities' service is not this agent's
+        started.assert_not_called()
+        self.svc.links_for.assert_not_called()
+        self.assertEqual(self.agent._links, ([], {}))
 
     def test_bound_spools(self):
         self.agent.host = "10.0.0.2"
@@ -2221,7 +2424,18 @@ class AgentPush(AgentCase):
         self.patch(self.agent, "_push", _Raises(AssertionError("pushed after stop")))
         self.agent._push_loop(stop)
 
+    def test_a_push_let_go_after_unload_starts_no_service(self):
+        """The push thread past its stop check when the plugin unloads: no new service."""
+        started = mock.Mock(return_value=self.svc)
+        self.patch(plugin, "service", started)
+        self.svc.view_for.return_value = {"connected": True}
+        self.agent.dev_id, self.agent.host = "dev", "10.0.0.2"
+        self.agent._push()
+        started.assert_not_called()
+        self.assertEqual(self.messages, [])
+
     def test_connected_is_announced_once_and_offline_sends_no_status(self):
+        plugin._service = self.svc
         connects = []
         self.agent.set_on_local_connect_fn(lambda *a: connects.append(a))
         self.agent.set_on_printer_connected_fn(lambda *a: connects.append(a))

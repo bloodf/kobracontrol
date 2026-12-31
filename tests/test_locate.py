@@ -14,6 +14,7 @@ from unittest import mock
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path[:0] = [os.path.join(ROOT, "src", "kobracontrol"), os.path.join(ROOT, "tests")]
 
+import connection  # noqa: E402
 import kobra  # noqa: E402
 import locate  # noqa: E402
 import service  # noqa: E402
@@ -599,6 +600,31 @@ class ServiceLocates(unittest.TestCase):
             reply = wait(lambda: next((m for m in published if m.get("id") == "c"), None), 15)
         self.assertEqual(reply["result"], {"address": "10.0.0.3"})
         self.assertEqual((svc.target.host, svc.generation), ("10.0.0.3", gen + 1))
+
+    def test_a_refused_known_printer_beside_an_offer_names_no_button_the_page_lacks(self):
+        """The known printer refused in OrcaSlicer's dialog while another Kobra X answers: the first-run offer shows the
+        error and has no Try now button, so the refusal is said without the tab's instruction to press it."""
+        svc, published = self.service()
+        self.hello(svc, published)
+        conn = svc.connections["127.0.0.1"]
+        conn.stop()   # no attempt replaces the error set below
+        wait(lambda: not conn.connected, 15)
+        svc.locate_error = locate.NotFound("A different Anycubic printer answered at 10.0.0.3. Use it?",
+                                           [{"ip": "10.0.0.3", "name": "B", "model": "", "needs_allow": False,
+                                             "different": True}])
+        for rid, denied, error in (("h2", True, connection._explain("127.0.0.1", PermissionError())),
+                                   ("h3", False, "timed out")):   # control: any other error is kept as it is
+            conn.denied, conn.error = denied, error
+            svc.submit(rid, "connect", {})
+            reply = wait(lambda r=rid: next((m for m in published if m.get("id") == r), None), 20)
+            self.assertTrue(reply["no_target"])
+            self.assertIn("Use it?", reply["error"])
+            if denied:
+                self.assertIn("Try now", error)
+                self.assertTrue(reply["error"].startswith("OrcaSlicer has not let kobracontrol reach 127.0.0.1. "))
+                self.assertNotIn("Try now", reply["error"])
+            else:
+                self.assertTrue(reply["error"].startswith("timed out "))
 
     def test_the_record_keeps_the_values_of_the_moment_it_connected(self):
         """N3: the record thread gets the identity at connect time, not the target's later state."""

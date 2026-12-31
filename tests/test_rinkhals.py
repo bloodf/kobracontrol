@@ -204,6 +204,61 @@ class Detection(unittest.TestCase):
             conn._poll()
         self.assertEqual((conn.transport, len(fetches)), ("rinkhals", 1))
 
+    def test_no_fallback_after_stop(self):
+        """A LAN step that fails after stop() (its join gave up first) reads no pin, probes no Moonraker and opens
+        nothing: the loop ends. Without stop() the same failure still falls back (control case)."""
+        for stop_at in (None, "fetch", "probe"):
+            pins = mock.Mock(get=mock.Mock(return_value=None))
+            probes, fetches = [], []
+
+            def fetch(host, port=18910):
+                fetches.append(port)
+                if stop_at == "fetch":
+                    conn.stop()   # on the loop thread: no join, as when stop()'s join already gave up
+                raise kobra.KobraError("timed out")
+
+            def probe(host, port=rinkhals.PORT, timeout=rinkhals.PROBE_TIMEOUT):
+                probes.append(port)
+                if stop_at == "probe":
+                    conn.stop()
+                return None if stop_at is None else {"components": ["kobra"]}
+            conn = connection.Connection(self.fake.host, lambda: None, lambda *_: None, http_port=closed_port(),
+                                         mqtt_port=closed_port(), fetch=fetch, pins=pins)
+            conn.rinkhals_port = self.fake.port
+            self.addCleanup(conn.stop)
+            with mock.patch.object(rinkhals, "probe", probe), \
+                    mock.patch.object(rinkhals, "model_code", side_effect=AssertionError("opened after stop")):
+                conn.start()
+                if stop_at is None:
+                    wait(lambda: conn.failures)
+                    conn.stop()
+                conn._thread.join(5)
+            self.assertFalse(conn._thread.is_alive(), stop_at)
+            self.assertEqual(conn.transport, "", stop_at)
+            self.assertEqual(len(fetches), 1, stop_at)
+            if stop_at == "fetch":
+                self.assertEqual((probes, pins.get.call_count), ([], 0))
+            else:
+                self.assertEqual((probes, pins.get.call_count), ([self.fake.port], 1), stop_at)
+
+    def test_no_moonraker_session_after_stop(self):
+        """Already on Rinkhals: stop() while the model is read (its join gave up) opens no Moonraker session."""
+        conn = connection.Connection(self.fake.host, lambda: None, lambda *_: None, http_port=closed_port(),
+                                     mqtt_port=closed_port())
+        conn.rinkhals_port, conn.transport = self.fake.port, "rinkhals"
+        self.addCleanup(conn.stop)
+
+        def model_code(host, port):
+            conn.stop()   # on the loop thread: no join
+            return "20025"
+        with mock.patch.object(rinkhals, "model_code", model_code), \
+                mock.patch.object(rinkhals.MoonrakerPrinter, "connect", autospec=True) as connect:
+            conn.start()
+            conn._thread.join(5)
+        self.assertFalse(conn._thread.is_alive())
+        connect.assert_not_called()
+        self.assertFalse(conn.connected)
+
     def test_a_pinned_printer_never_falls_back(self):
         """A printer whose certificate is remembered from a LAN session is reached over the LAN: its LAN error stays."""
         import certs
