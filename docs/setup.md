@@ -292,6 +292,8 @@ hand instead, for a preset that already has another address:
    - **Host type**: OctoPrint
    - **Hostname, IP or URL**: `127.0.0.1:8765` (the port from step 1)
    - **API Key / Password**: paste the key
+   - **Device UI**: leave it empty. With an address there, OrcaSlicer's Device tab opens that address instead of
+     Kobra Control.
 4. Press **Test**. OrcaSlicer should report a successful connection.
 
 **Upload** stores the plate's G-code on the printer. **Upload and Print** after Kobra print setup prints at once with

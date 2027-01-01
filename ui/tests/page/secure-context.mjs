@@ -42,13 +42,14 @@ window.probe = async mode => {
   const c = AgoraRTC.createClient({ mode: 'live', codec: 'h264', role: 'host' });   // as core/cloudCamera.ts
   if (mode) c.setEncryptionConfig(mode, 'k3y', new Uint8Array(32));
   const requested = () => __seen.requests.some(h => /^webrtc2[-.]/.test(h));   // the access point, not statistics
+  const past = () => requested() && (!mode || __seen.imported > 0);   // encrypted: also wait until importKey's then() has counted the key
   let failed = null;
   const joined = c.join('0123456789abcdef0123456789abcdef', 'ch1', 'tok', 4242).then(() => 'joined', e => { failed = e; });
   const end = Date.now() + ${WAIT};
-  while (!failed && !requested() && Date.now() < end) await Promise.race([joined, new Promise(res => setTimeout(res, 50))]);
+  while (!failed && !past() && Date.now() < end) await Promise.race([joined, new Promise(res => setTimeout(res, 50))]);
   const msg = String(failed && failed.message || '');
   r.join = failed && /importKey/.test(msg) && !__seen.requests.length ? ${JSON.stringify(STOPPED)}
-    : requested() && (!mode || __seen.imported > 0) ? ${JSON.stringify(PAST)}
+    : past() ? ${JSON.stringify(PAST)}
     : 'no signal: ' + (failed ? msg : 'no access point request and no error') + ', keys imported: ' + __seen.imported;
   c.leave().catch(() => {});
   return r;

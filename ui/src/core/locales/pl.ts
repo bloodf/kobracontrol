@@ -832,7 +832,7 @@ export const pl: Record<PolishKey, string> = {
   'bridge.newKeyFailed': 'Brak nowego klucza: {error}',
   'bridge.steps': 'Konfiguracja OrcaSlicer',
   'bridge.step1': 'Edytuj profil drukarki Anycubic i otwórz jej ustawienia połączenia (ikona obok drukarki).',
-  'bridge.step2': 'Typ hosta: OctoPrint. Nazwa hosta, IP lub URL: {address}',
+  'bridge.step2': 'Typ hosta: OctoPrint. Nazwa hosta, IP lub URL: {address}. Pole UI urządzenia zostaw puste: z adresem w tym polu karta Urządzenie w OrcaSlicer otworzy ten adres zamiast Kobra Control.',
   'bridge.step3': 'Klucz API / hasło: wklej klucz z góry, a potem kliknij Testuj.',
   'bridge.step4': "Prześlij zapisuje plik na drukarce. Prześlij i drukuj drukuje ze slotami wybranymi w ustawieniach druku Kobra; przesłanie z innego narzędzia czeka, aż klikniesz tutaj Uruchom.",
   'bridge.pending.title': 'Czeka wydruk z OrcaSlicer',

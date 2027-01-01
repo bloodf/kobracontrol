@@ -819,7 +819,7 @@ export const es: Record<MessageKey, string> = {
   'bridge.newKeyFailed': "No hay clave nueva: {error}",
   'bridge.steps': "Configurar OrcaSlicer",
   'bridge.step1': "Edita el perfil de impresora Anycubic y abre su Conexión (el icono junto a la impresora).",
-  'bridge.step2': "Tipo de host: OctoPrint. Nombre de host, IP o URL: {address}",
+  'bridge.step2': "Tipo de host: OctoPrint. Nombre de host, IP o URL: {address}. Deja IU de dispositivo vacío: con una dirección ahí, la pestaña Dispositivo de OrcaSlicer abre esa dirección en lugar de Kobra Control.",
   'bridge.step3': "Clave de API / Contraseña: pega la clave de arriba y pulsa Probar.",
   'bridge.step4': "Subir guarda el archivo en la impresora. Subir e imprimir imprime con las ranuras elegidas en la configuración de impresión Kobra; una subida desde otra herramienta espera a que pulses Iniciar aquí.",
   'bridge.pending.title': "Una impresión de OrcaSlicer está esperando",

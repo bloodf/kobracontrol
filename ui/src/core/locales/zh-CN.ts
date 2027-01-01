@@ -791,7 +791,7 @@ export const zhCN: Record<MessageKey, string> = {
   'bridge.newKeyFailed': "未生成新密钥：{error}",
   'bridge.steps': "设置 OrcaSlicer",
   'bridge.step1': "编辑 Anycubic 打印机预设，打开“连接”设置（打印机旁边的图标）。",
-  'bridge.step2': "主机类型：OctoPrint。主机名、IP 或 URL：{address}",
+  'bridge.step2': "主机类型：OctoPrint。主机名、IP 或 URL：{address}。“设备用户界面”请留空：如果填了地址，OrcaSlicer 的设备标签页会打开该地址，而不是 Kobra Control。",
   'bridge.step3': "API 密钥 / 密码：粘贴上面的密钥，然后点击“测试”。",
   'bridge.step4': "“上传”会把文件存到打印机上。“上传并打印”会使用 Kobra 打印设置中选择的槽位打印；来自其他工具的上传会等你在这里点击“开始”。",
   'bridge.pending.title': "有一个来自 OrcaSlicer 的打印在等待",
