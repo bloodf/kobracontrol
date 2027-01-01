@@ -116,12 +116,24 @@ test('Linux with RTCPeerConnection, a secure context and crypto.subtle asks for 
   assert.deepEqual(asked, ['ticket'], 'the SDK already ran in this page (fakeAgora), so only the ticket');
 });
 
-test('Linux without one of the three says why, on Linux, and asks the plugin for nothing', async () => {
-  for (const offers of [{ rtc: false, secure: true, subtle: true }, { rtc: true, secure: false, subtle: true }, { rtc: true, secure: true, subtle: false }]) {
-    const { states, asked } = await startIn(LINUX, offers);
-    assert.deepEqual(states, ['error:linux'], JSON.stringify(offers));
-    assert.deepEqual(asked, [], 'no SDK and no ticket: ' + JSON.stringify(offers));
+test('Linux without WebRTC says why, on Linux, and asks the plugin for nothing', async () => {
+  const { states, asked } = await startIn(LINUX, { rtc: false, secure: true, subtle: true });
+  assert.deepEqual([states, asked], [['error:linux'], []]);
+});
+
+// tdue21 on Orca Cloud: Windows' Kobra Control tab has WebRTC but is no secure context (WebView2's NavigateToString),
+// so no crypto.subtle, which the SDK's encrypted join needs. It said "no WebRTC"; it now says what is missing, on
+// every system, without asking for the SDK or a ticket (a ticket makes the printer stream).
+test('WebRTC without a secure context or crypto.subtle is its own reason, not "no WebRTC", and asks for nothing', async () => {
+  const WIN = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Edg/131.0.0.0';
+  for (const ua of [WIN, MAC, LINUX]) {
+    for (const offers of [{ rtc: true, secure: false, subtle: false }, { rtc: true, secure: false, subtle: true }, { rtc: true, secure: true, subtle: false }]) {
+      const { states, asked } = await startIn(ua, offers);
+      assert.deepEqual([states, asked], [['error:insecure'], []], ua + ' ' + JSON.stringify(offers));
+    }
   }
+  const { states } = await startIn(WIN, { rtc: false, secure: false, subtle: false });
+  assert.deepEqual(states, ['error:unsupported'], 'no WebRTC at all stays that reason');
 });
 
 test('other systems without WebRTC keep the general reason, Android too; with it they play as before', async () => {

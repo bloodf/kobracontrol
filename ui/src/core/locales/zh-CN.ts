@@ -980,6 +980,7 @@ export const zhCN: Record<MessageKey, string> = {
   'cam.cloud.connecting': "正在通过 Anycubic Cloud 连接摄像头…",
   'cam.cloud.unsupported': "此 OrcaSlicer 无法播放云端摄像头：其网页视图不支持 WebRTC。局域网模式下摄像头可用。",
   'cam.cloud.linux': "Linux 上的此 OrcaSlicer 无法播放云端摄像头：其网页视图不支持 WebRTC。要在这里查看，请在打印机上开启局域网模式。",
+  'cam.cloud.insecure': "此标签页无法播放云端摄像头：OrcaSlicer 将它作为非安全上下文的页面打开，因此它有 WebRTC，却没有摄像头加密所需的 Web Crypto。OrcaSlicer 的设备标签页（关闭打印机代理时）从本地地址显示 Kobra Control，那是安全上下文：请在那里尝试摄像头。局域网模式下摄像头可用。",
   'cam.cloud.none': "Anycubic Cloud 显示此打印机没有摄像头。",
   'cam.cloud.kvs': "Anycubic Cloud 暂不支持此打印机的摄像头类型。要在这里查看，请在打印机上开启局域网模式。",
   'cam.cloud.sdk': "摄像头播放器未能加载。请重新开启；如果仍然失败，请保存诊断信息。",

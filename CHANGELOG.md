@@ -4,6 +4,12 @@ All notable changes are listed here, in the [Keep a Changelog](https://keepachan
 
 ## [Unreleased]
 
+## [0.39.5] - 2027-01-01
+
+### Fixed
+
+- Anycubic Cloud camera: on Windows, the Kobra Control tab no longer says OrcaSlicer's web view has no WebRTC. It has WebRTC; what it lacks is a secure context, and so Web Crypto (`crypto.subtle`), which the Agora player needs to join the camera's encrypted channel. OrcaSlicer on Windows loads the tab with WebView2's `NavigateToString`, which drops the page's `file://` base address, so the page is not a secure context. macOS and Linux load it with its `file://` base. The tab now says that, in every language, with no **Turn on** again, and it asks Anycubic Cloud for no viewing ticket. It points to OrcaSlicer's Device tab with printer agents off, which shows Kobra Control from the local bridge at `http://127.0.0.1`, a secure context, and to LAN mode. A missing WebRTC still gives the old message. Playing the cloud camera in the Windows tab is still not possible, and the check stays: in headless Chrome, the bundled Agora SDK's encrypted join fails without `crypto.subtle`, and a loopback page in an iframe of the tab would not be a secure context either. Tested in headless Chrome on macOS only, with no network, not on Windows, not in OrcaSlicer and not with a printer's camera; the Device tab route is untested on Windows. Reported by tdue21 on Orca Cloud.
+
 ## [0.39.4] - 2026-12-31
 
 ### Fixed

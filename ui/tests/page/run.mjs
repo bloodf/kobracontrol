@@ -4780,6 +4780,22 @@ test('anycubic cloud camera: on Linux it starts when the web view offers WebRTC,
   eq(cmds('cloud_camera_sdk'), [], 'and no SDK');
   window.RTCPeerConnection = rtc;
 `);
+// tdue21 on Orca Cloud: Windows' Kobra Control tab (WebView2, NavigateToString) has WebRTC but is no secure context,
+// so no crypto.subtle for the SDK's encrypted join (ui/tests/page/secure-context.mjs). It said "no WebRTC".
+test('anycubic cloud camera: WebRTC without a secure context says so and points to the Device tab, asking for nothing', `
+  await ready(VIEW({transport: 'cloud'}));
+  Object.defineProperty(navigator, 'userAgent', {get: () => 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Edg/131.0.0.0'});
+  assert(typeof RTCPeerConnection === 'function', 'WebRTC is there');
+  Object.defineProperty(window, 'isSecureContext', {get: () => false, configurable: true});
+  await click(byTest('camera'));
+  await until(() => q('.cam-empty[data-reason="insecure"]'), 'the reason is the missing secure context');
+  const why = text(q('.cam-empty'));
+  assert(why.includes('secure context') && why.includes('Web Crypto') && why.includes('Device tab') && why.includes('LAN mode'), 'says what is missing and what to try: ' + why);
+  assert(!why.includes('no WebRTC'), 'not the no-WebRTC reason: ' + why);
+  assert(!byTest('cam-retry'), 'no Turn on again: it would fail the same way');
+  eq(cmds('cloud_camera'), [], 'no ticket asked (it would make the printer stream)');
+  eq(cmds('cloud_camera_sdk'), [], 'and no SDK');
+`);
 test('anycubic cloud camera: Stop then Start during the SDK download waits for it; a channel without its key fails plainly', `
   await ready(VIEW({transport: 'cloud'}));
   Object.defineProperty(navigator, 'userAgent', {get: () => 'Mozilla/5.0 (Macintosh)'});

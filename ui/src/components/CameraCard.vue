@@ -68,7 +68,7 @@ const cloudCam = new CloudCamera(() => cvid.value, {
   ticket: () => bridge.command('cloud_camera'),
 }, (state, error, detail) => { cloudState.value = state; cloudError.value = error ?? ''; cloudDetail.value = detail ?? ''; });
 const CLOUD_WHY: Record<CloudCamError, MessageKey> = {
-  unsupported: 'cam.cloud.unsupported', linux: 'cam.cloud.linux', none: 'cam.cloud.none', kvs: 'cam.cloud.kvs', sdk: 'cam.cloud.sdk',
+  unsupported: 'cam.cloud.unsupported', linux: 'cam.cloud.linux', insecure: 'cam.cloud.insecure', none: 'cam.cloud.none', kvs: 'cam.cloud.kvs', sdk: 'cam.cloud.sdk',
   ticket: 'cam.cloud.ticket', join: 'cam.cloud.join', nokey: 'cam.cloud.nokey', timeout: 'cam.cloud.timeout', left: 'cam.cloud.left', network: 'cam.cloud.network',
   expired: 'cam.cloud.expired',
 };
@@ -131,7 +131,7 @@ const alt = computed(() => t('cam.alt', { printer: printerName.value }));
         <template #picture>
           <video ref="cvid" class="oui-camera-picture" :class="{ 'cam-hidden': cloudState !== 'live' }" muted autoplay playsinline disablepictureinpicture data-test="cam-video" :aria-label="alt"></video>
           <OuiEmpty v-if="cloudState !== 'live'" class="cam-empty" :state="cloudState === 'error' ? 'error' : 'loading'" :icon="cameraOff" :title="cloudMsg" role="status" :data-reason="cloudError">
-            <template v-if="cloudState === 'error' && !['unsupported', 'linux', 'none', 'kvs'].includes(cloudError)" #actions>
+            <template v-if="cloudState === 'error' && !['unsupported', 'linux', 'insecure', 'none', 'kvs'].includes(cloudError)" #actions>
               <Button size="small" severity="secondary" :label="t('cam.start')" data-test="cam-retry" @click="cloudStart"><template #icon><OuiIcon :icon="camera" :size="14" /></template></Button>
             </template>
           </OuiEmpty>

@@ -12,10 +12,13 @@ export interface AgoraTicket {
 export type Ticket = AgoraTicket | { kind: 'lan' | 'none' | 'kvs' };
 export type CloudCamState = 'off' | 'loading' | 'live' | 'error';
 /** unsupported: no WebRTC in this web view (webrtcSupport); linux: the same on Linux, where most OrcaSlicer web views
- *  lack it (one that has it plays, as on macOS and Windows); none: the printer
+ *  lack it (one that has it plays in a secure context, as on macOS); insecure: WebRTC is there but the page is not a secure
+ *  context (no crypto.subtle): OrcaSlicer on Windows loads the plugin tab with WebView2's NavigateToString, which drops
+ *  the file:// base URL, and Agora's join() needs crypto.subtle for the encrypted channel Anycubic hands out. The Device
+ *  tab page (http://127.0.0.1, the bridge) is a secure context. none: the printer
  *  has no camera; kvs: a camera type not supported yet; expired: the viewing token ran out (start again); nokey: the
  *  ticket names an encryption mode without its key or salt. */
-export type CloudCamError = 'unsupported' | 'linux' | 'none' | 'kvs' | 'sdk' | 'ticket' | 'join' | 'nokey' | 'timeout' | 'left' | 'network' | 'expired';
+export type CloudCamError = 'unsupported' | 'linux' | 'insecure' | 'none' | 'kvs' | 'sdk' | 'ticket' | 'join' | 'nokey' | 'timeout' | 'left' | 'network' | 'expired';
 export interface VideoReport { n: number; action: string; state: string; code: number | null }
 
 declare global { interface Window { AgoraRTC?: IAgoraRTC } }
@@ -83,7 +86,9 @@ export class CloudCamera {
   async start(): Promise<void> {
     const run = ++this.run;
     const can = webrtcSupport();
-    if (!can.rtc || !can.secure || !can.subtle) return this.onState('error', onLinux() ? 'linux' : 'unsupported');
+    if (!can.rtc) return this.onState('error', onLinux() ? 'linux' : 'unsupported');
+    // the SDK's join() calls crypto.subtle for any encryption mode; without it the join fails after a ticket was spent
+    if (!can.secure || !can.subtle) return this.onState('error', 'insecure');
     this.onState('loading');   // at once: a second press finds it starting
     this.published = false;
     await this.leave();

@@ -1029,6 +1029,7 @@ export const pl: Record<PolishKey, string> = {
   'cam.cloud.connecting': "Łączenie z kamerą przez Anycubic Cloud…",
   'cam.cloud.unsupported': "Ten OrcaSlicer nie odtworzy kamery z chmury: jego widok WWW nie ma WebRTC. W trybie LAN kamera działa.",
   'cam.cloud.linux': "Ten OrcaSlicer w systemie Linux nie odtworzy kamery z chmury: jego widok WWW nie ma WebRTC. Aby ją tu zobaczyć, włącz tryb LAN na drukarce.",
+  'cam.cloud.insecure': "Ta karta nie odtworzy kamery z chmury: OrcaSlicer otwiera ją jako stronę, która nie jest bezpiecznym kontekstem, więc ma WebRTC, ale nie ma Web Crypto, którego potrzebuje szyfrowanie kamery. Karta Urządzenie w OrcaSlicer (z wyłączonymi agentami drukarki) pokazuje Kobra Control z adresu lokalnego, który jest bezpiecznym kontekstem: spróbuj kamery tam. W trybie LAN kamera działa.",
   'cam.cloud.none': "Według Anycubic Cloud ta drukarka nie ma kamery.",
   'cam.cloud.kvs': "Typ kamery tej drukarki nie jest jeszcze obsługiwany przez Anycubic Cloud. Aby ją tu zobaczyć, włącz tryb LAN na drukarce.",
   'cam.cloud.sdk': "Odtwarzacz kamery się nie wczytał. Włącz ponownie; jeśli dalej nie działa, zapisz diagnostykę.",

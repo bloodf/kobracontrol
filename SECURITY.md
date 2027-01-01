@@ -133,7 +133,9 @@ Anycubic's cloud. Turning it on changes what leaves your computer:
   `*.agora.io`, `*.sd-rtn.com`, `*.rtesvc.com`, `*.rtnsvc.com`, `*.realtimemesh.com` and `*.sdrtnsvc.com` over HTTPS and secure WebSockets. It subscribes
   to the camera without publishing local audio or video. This experimental viewer needs WebRTC, a secure context
   and `crypto.subtle` in OrcaSlicer's web view, which most Linux builds lack, and does not support Amazon Kinesis
-  Video Streams. A configured local stream or Rinkhals camera uses the local path instead.
+  Video Streams. On Windows, OrcaSlicer loads the Kobra Control tab with WebView2's `NavigateToString`, which is not a
+  secure context, so the tab says so and asks for no ticket; the Device tab page comes from the loopback bridge
+  (`http://127.0.0.1`), which is one. The gate stays: the SDK's encrypted join needs `crypto.subtle`. A configured local stream or Rinkhals camera uses the local path instead.
 - **Save diagnostics** (Settings > General) writes a text file into the plugin's own storage folder and sends it
   nowhere. Tokens, keys, passwords (also quoted ones with spaces), e-mail and MAC addresses, serial numbers and other
   long ids, UUIDs, cloud printer ids, IPv4 and IPv6 addresses, host names in links and in `host=`/`Host:` values,

@@ -74,5 +74,18 @@ class BuiltPage(unittest.TestCase):
             self.assertTrue(all(r["ok"] for r in done))
 
 
+class CloudCameraSecureContext(unittest.TestCase):
+    def test_shipped_agora_sdk_needs_a_secure_context_for_an_encrypted_join(self):
+        """The cloud camera's gate (ui/src/core/cloudCamera.ts) is what the shipped SDK needs, checked in real secure and
+        insecure contexts with no network (ui/tests/page/secure-context.mjs): Anycubic's encrypted join stops at
+        crypto.subtle outside a secure context, a loopback page passes it, and an iframe can't fix an insecure parent.
+        Reported by tdue21 on Orca Cloud (Windows' Kobra Control tab)."""
+        if not NODE:
+            self.fail("Node.js is needed for the page tests: put node on PATH or set NODE")
+        proc = subprocess.run([NODE, os.path.join(ROOT, "ui", "tests", "page", "secure-context.mjs")], capture_output=True,
+                              text=True, timeout=180, cwd=os.path.join(ROOT, "ui"))
+        self.assertEqual(proc.returncode, 0, proc.stdout[-4000:] + proc.stderr[-3000:])
+
+
 if __name__ == "__main__":
     unittest.main()
