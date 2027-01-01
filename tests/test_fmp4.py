@@ -388,9 +388,8 @@ class RelayTests(unittest.TestCase):
         wait(lambda: len(self.inits()) == 2)
         self.assertEqual(self.inits()[0], self.inits()[1])
         self.relay.stop()
-        count = len(self.parts)
-        self.relay.resend_init()   # stopped: nothing to resend
-        self.assertEqual(len(self.parts), count)
+        self.relay.resend_init()   # stopped: nothing to resend (a fragment in delivery at the stop may still land)
+        self.assertEqual(len(self.inits()), 2)
 
     def test_a_page_that_does_not_ack_gets_keyframes_only_after_a_backlog(self):
         self.auto_ack = False
@@ -459,11 +458,30 @@ class RelayTests(unittest.TestCase):
         self.assertEqual(self.errors, [])
 
     def test_stop_ends_the_connection(self):
+        """Nothing reaches the page after stop() but the message already in delivery at that instant. The run thread
+        is held after it sees the stop (a busy machine may wake it late), so only the stop itself can end the pump."""
+        inside, go, woke = threading.Event(), threading.Event(), threading.Event()
+        pump = []
+
+        def on_video(part):
+            self.parts.append(part)
+            if not pump:   # the first message: held in delivery until the test has stopped the relay
+                pump.append(threading.current_thread())
+                inside.set()
+                go.wait(10)
+
+        def attend(*a, **kw):
+            changed = camera.Relay._attend(self.relay, *a, **kw)
+            woke.wait(10)
+            return changed
+        self.relay.on_frame, self.relay._attend = on_video, attend
+        self.addCleanup(woke.set)
         self.relay.start()
-        wait(lambda: self.parts)
-        self.relay.stop()
+        self.assertTrue(inside.wait(10))
+        self.relay.stop()   # returns while a delivery is under way: no lock is held across on_video
         count = len(self.parts)
-        time.sleep(0.3)
+        go.set()
+        wait(lambda: not pump[0].is_alive() or len(self.parts) > count)
         self.assertEqual(len(self.parts), count)
 
 

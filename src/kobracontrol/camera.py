@@ -507,8 +507,8 @@ class Relay(Camera):
         self._sgen += 1
         gen = self._sgen
 
-        def over():   # stopped, or a newer connection took over
-            return done.is_set() or gen != self._sgen
+        def over():   # stopped (at once: `done` waits for _attend to wake), or a newer connection took over
+            return done.is_set() or stop.is_set() or gen != self._sgen
 
         def pump():
             conn = None
@@ -516,7 +516,7 @@ class Relay(Camera):
                 conn = self.connect(parts.hostname, parts.port or 80, timeout=STALL_S)
                 conn.connect()
                 box["sock"] = conn.sock
-                if done.is_set():
+                if over():
                     return
                 conn.request("GET", (parts.path or "/") + ("?" + parts.query if parts.query else ""))
                 resp = conn.getresponse()
@@ -642,8 +642,8 @@ class FfmpegRelay(Relay):
 
         def pump():
             try:
-                self._pour(lambda: os.read(out_r, 65536), fmp4.Mp4FragmentSplitter(), done.is_set,
-                           lambda: self._played(box))
+                self._pour(lambda: os.read(out_r, 65536), fmp4.Mp4FragmentSplitter(),
+                           lambda: done.is_set() or stop.is_set(), lambda: self._played(box))
             except fmp4.Unsupported as e:
                 box.update(reason="unsupported", error=str(e))
             except (OSError, ValueError, struct.error) as e:
