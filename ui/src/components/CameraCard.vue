@@ -6,10 +6,9 @@ import { camera, cameraOff, settings } from '@orca-plugins/ui-foundation/src/ico
 import * as bridge from '../core/bridge';
 import { s, openSettings, controlsOff, link, printerName, noFfmpeg, requirement } from '../app/store';
 import { t } from '../core/i18n';
-import { remote, remoteOff } from '../core/host';
-import type { MessageKey } from '../core/messages';
+import { deviceTab, remote, remoteOff } from '../core/host';
 import { Player } from '../core/player';
-import { CloudCamera, type CloudCamError, type CloudCamState } from '../core/cloudCamera';
+import { CloudCamera, cloudWhy, type CloudCamError, type CloudCamState } from '../core/cloudCamera';
 
 // The picture's shape (the widget's setting): the card hugs that box at any widget width, the picture is shown whole in it.
 const props = withDefaults(defineProps<{ config?: { aspect?: string } }>(), { config: () => ({}) });
@@ -67,14 +66,9 @@ const cloudCam = new CloudCamera(() => cvid.value, {
   sdk: part => bridge.command('cloud_camera_sdk', { part }),
   ticket: () => bridge.command('cloud_camera'),
 }, (state, error, detail) => { cloudState.value = state; cloudError.value = error ?? ''; cloudDetail.value = detail ?? ''; });
-const CLOUD_WHY: Record<CloudCamError, MessageKey> = {
-  unsupported: 'cam.cloud.unsupported', linux: 'cam.cloud.linux', insecure: 'cam.cloud.insecure', none: 'cam.cloud.none', kvs: 'cam.cloud.kvs', sdk: 'cam.cloud.sdk',
-  ticket: 'cam.cloud.ticket', join: 'cam.cloud.join', nokey: 'cam.cloud.nokey', timeout: 'cam.cloud.timeout', left: 'cam.cloud.left', network: 'cam.cloud.network',
-  expired: 'cam.cloud.expired',
-};
 // Over web access the cloud camera stays in OrcaSlicer (its ticket is the Anycubic account's): said, never tried.
 const cloudOff = remoteOff('cmd', 'cloud_camera') || remoteOff('cmd', 'cloud_camera_sdk');
-const cloudMsg = computed(() => (cloudError.value ? t(CLOUD_WHY[cloudError.value], { error: cloudDetail.value }) : t('cam.cloud.connecting')));
+const cloudMsg = computed(() => (cloudError.value ? t(cloudWhy(cloudError.value, deviceTab), { error: cloudDetail.value }) : t('cam.cloud.connecting')));
 const cloudStart = () => { void cloudCam.start(); };
 let resume = false;   // left because the page was hidden: joined again when it shows
 const cloudStop = () => { resume = false; void cloudCam.stop(); };

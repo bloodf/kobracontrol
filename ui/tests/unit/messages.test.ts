@@ -71,3 +71,18 @@ test('every address source the plugin sends has a text (locating.py ORIGIN_TEXT)
   assert.ok(sources.includes('chosen'), 'ORIGIN_TEXT not read');
   for (const s of sources) assert.ok(`conn.source.${s}` in en, `conn.source.${s} missing`);
 });
+
+// tdue21 on Orca Cloud: the cloud camera's "insecure" reason (no crypto.subtle, in a page that isn't a secure context or
+// in one that is) is told in plain words, with the setup's labels as each language shows them: Settings > Upload bridge
+// here, and OrcaSlicer's own name for its Device tab. The Device tab's own variant sends nobody to the Device tab.
+test('the cloud camera\'s missing-browser-features reason names the setup in each language\'s own labels', () => {
+  const deviceTab = { en: 'Device tab', 'pt-BR': 'aba Dispositivo', es: 'pestaña Dispositivo', de: 'Gerät-Tab', pl: 'karcie Urządzenie', ru: 'вкладке «Принтер»', 'zh-CN': '设备标签页' } as Record<string, string>;
+  for (const [lang, dict] of Object.entries({ en, ...others } as Record<string, Record<string, string>>)) {
+    const tab = dict['cam.cloud.insecure'], here = dict['cam.cloud.insecureHere'];
+    assert.ok(tab.includes(`${dict['nav.settings']} > ${dict['bridge.title']}`), `${lang}: Settings > Upload bridge: ${tab}`);
+    assert.ok(tab.includes(deviceTab[lang]), `${lang}: the Device tab: ${tab}`);
+    assert.ok(!here.includes(deviceTab[lang]) && !here.includes(dict['bridge.title']), `${lang}: the Device tab's variant: ${here}`);
+    for (const s of [tab, here]) assert.ok(!/Web Crypto|secure context|contexto seguro|sicherer Kontext|bezpieczn|безопасн|安全上下文/.test(s), `${lang}: no jargon: ${s}`);
+  }
+  assert.ok(!de['devicetab.note'].includes('Geräte-Tab') && !de['devicetab.refused.body'].includes('Geräte-Tab'), 'German: OrcaSlicer calls it Gerät');
+});

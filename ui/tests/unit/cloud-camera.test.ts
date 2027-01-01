@@ -3,7 +3,8 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 
 (globalThis as any).window = globalThis;   // the class reads window.setTimeout / clearTimeout and window.isSecureContext
-const { CloudCamera } = await import('../../src/core/cloudCamera.ts');
+const { CloudCamera, cloudWhy } = await import('../../src/core/cloudCamera.ts');
+const { en } = await import('../../src/core/messages.ts');
 
 test("an older stop's late leave does not turn a newer start off", async () => {
   const states: string[] = [];
@@ -134,6 +135,19 @@ test('WebRTC without a secure context or crypto.subtle is its own reason, not "n
   }
   const { states } = await startIn(WIN, { rtc: false, secure: false, subtle: false });
   assert.deepEqual(states, ['error:unsupported'], 'no WebRTC at all stays that reason');
+});
+
+// Both variants of that reason's text: the Kobra Control tab's sends the user to the Device tab (with its setup) or LAN
+// mode; the Device tab's own can only say LAN mode. Every other reason reads the same in both.
+test('the missing-browser-features text has a Device tab variant that leaves only LAN mode', () => {
+  assert.equal(cloudWhy('insecure', false), 'cam.cloud.insecure');
+  assert.equal(cloudWhy('insecure', true), 'cam.cloud.insecureHere');
+  const [tab, here] = [en[cloudWhy('insecure', false)], en[cloudWhy('insecure', true)]];
+  assert.ok(tab.includes('Settings > Upload bridge') && tab.includes('Device tab') && tab.includes('LAN mode'), tab);
+  assert.ok(here.includes('LAN mode') && !/Device tab|Upload bridge|printer agents/.test(here), here);
+  for (const e of ['unsupported', 'linux', 'none', 'kvs', 'sdk', 'ticket', 'join', 'nokey', 'timeout', 'left', 'network', 'expired'] as const) {
+    assert.equal(cloudWhy(e, true), cloudWhy(e, false), e);
+  }
 });
 
 test('other systems without WebRTC keep the general reason, Android too; with it they play as before', async () => {

@@ -3,6 +3,7 @@
 // not part of this page: it is run once, on the first start, under the page's script nonce (the Device tab's CSP).
 // Stopping only leaves the channel: the printer stops streaming once its last viewer is gone.
 import type { EncryptionMode, IAgoraRTC, IAgoraRTCClient } from 'agora-rtc-sdk-ng';
+import type { MessageKey } from './messages';
 
 export interface AgoraTicket {
   kind: 'agora'; appid: string; channel: string; token: string | null; uid: number | string | null;
@@ -12,13 +13,23 @@ export interface AgoraTicket {
 export type Ticket = AgoraTicket | { kind: 'lan' | 'none' | 'kvs' };
 export type CloudCamState = 'off' | 'loading' | 'live' | 'error';
 /** unsupported: no WebRTC in this web view (webrtcSupport); linux: the same on Linux, where most OrcaSlicer web views
- *  lack it (one that has it plays in a secure context, as on macOS); insecure: WebRTC is there but the page is not a secure
- *  context (no crypto.subtle): OrcaSlicer on Windows loads the plugin tab with WebView2's NavigateToString, which drops
- *  the file:// base URL, and Agora's join() needs crypto.subtle for the encrypted channel Anycubic hands out. The Device
- *  tab page (http://127.0.0.1, the bridge) is a secure context. none: the printer
+ *  lack it (one that has it plays in a secure context, as on macOS); insecure: WebRTC is there but crypto.subtle is not,
+ *  because the page is not a secure context or the web view lacks it anyway; Agora's join() needs it for the
+ *  encrypted channel Anycubic hands out. OrcaSlicer on Windows loads the plugin tab with WebView2's NavigateToString,
+ *  which drops the file:// base URL. The Device tab page (http://127.0.0.1, the bridge: printer agents off, the
+ *  preset's host on the bridge) is a secure context. none: the printer
  *  has no camera; kvs: a camera type not supported yet; expired: the viewing token ran out (start again); nokey: the
  *  ticket names an encryption mode without its key or salt. */
 export type CloudCamError = 'unsupported' | 'linux' | 'insecure' | 'none' | 'kvs' | 'sdk' | 'ticket' | 'join' | 'nokey' | 'timeout' | 'left' | 'network' | 'expired';
+const CLOUD_WHY: Record<CloudCamError, MessageKey> = {
+  unsupported: 'cam.cloud.unsupported', linux: 'cam.cloud.linux', insecure: 'cam.cloud.insecure', none: 'cam.cloud.none', kvs: 'cam.cloud.kvs', sdk: 'cam.cloud.sdk',
+  ticket: 'cam.cloud.ticket', join: 'cam.cloud.join', nokey: 'cam.cloud.nokey', timeout: 'cam.cloud.timeout', left: 'cam.cloud.left', network: 'cam.cloud.network',
+  expired: 'cam.cloud.expired',
+};
+/** The text of a reason. In the Device tab (core/host.ts deviceTab) the insecure one can't send anyone to the Device
+ *  tab, so only LAN mode is left; web access never gets that far (the cloud camera stays in OrcaSlicer there). */
+export const cloudWhy = (e: CloudCamError, inDeviceTab: boolean): MessageKey =>
+  (e === 'insecure' && inDeviceTab ? 'cam.cloud.insecureHere' : CLOUD_WHY[e]);
 export interface VideoReport { n: number; action: string; state: string; code: number | null }
 
 declare global { interface Window { AgoraRTC?: IAgoraRTC } }
