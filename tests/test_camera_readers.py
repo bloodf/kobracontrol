@@ -18,7 +18,7 @@ sys.path[:0] = [os.path.join(ROOT, "src", "kobracontrol"), os.path.join(ROOT, "t
 import camera  # noqa: E402
 import fmp4  # noqa: E402
 from test_camera import PipeTracker, process_exists  # noqa: E402
-from test_fmp4 import SAMPLE, boxes, frames, wait  # noqa: E402
+from test_fmp4 import SAMPLE, boxes, frames, stop_during_a_held_flush, wait  # noqa: E402
 
 EVENTS = fmp4.Remuxer().feed(SAMPLE)
 CODEC, INIT = EVENTS[0][1], EVENTS[0][2]
@@ -296,6 +296,14 @@ class FfmpegRelayTests(unittest.TestCase):
         wait(lambda: len(self.commands) >= 4)
         self.assertTrue(self.parts)
         self.assertEqual([r for r, _ in self.errors], ["failed"])   # away for now, not unsupported
+
+    def test_stop_during_a_held_flush_sends_no_keyframe_after_it(self):
+        def make(on_video, clock):
+            relay = camera.FfmpegRelay(lambda: self.url, on_video, ffmpeg_path=self.exe, popen=self.popen,
+                                       log=lambda *a: None, clock=clock)
+            self.addCleanup(relay.close)
+            return relay
+        stop_during_a_held_flush(self, make, "Mp4FragmentSplitter")
 
     def test_ffmpeg_missing_or_refused(self):
         with mock.patch.object(camera, "find_ffmpeg", return_value=None):

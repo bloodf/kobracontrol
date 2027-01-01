@@ -66,6 +66,40 @@ def frames(parts):
     return sum(kind == b"moof" for p in parts if "data" in p for kind, _ in boxes(p["data"]))
 
 
+def stop_during_a_held_flush(test, make, parser):
+    """A keyframe sends the held fragment, then itself: one FragmentBatch.add, two messages. stop() lands while the
+    first is in delivery, which takes longer than BATCH_S (the clock moves on), and the keyframe must not follow it.
+    make(on_video, clock) builds the relay; parser is the fmp4 class its session reads with, scripted here."""
+    now, parts, pump, go = [0.0], [], [], threading.Event()
+    script = [("init", "avc1.64c028", b"init"), ("media", b"k1", True), ("media", b"m2", False),
+              ("media", b"k3", True)]
+
+    class Scripted:
+        def __init__(self):
+            self.todo = list(script)
+
+        def feed(self, chunk):
+            events, self.todo = self.todo, []
+            return events
+
+    def on_video(part):
+        parts.append(part)
+        if part.get("data") == b"m2":   # the held fragment, flushed by the keyframe: held in delivery
+            pump.append(threading.current_thread())
+            go.wait(10)
+
+    with mock.patch.object(fmp4, parser, Scripted):
+        relay = make(on_video, lambda: now[0])
+        test.addCleanup(go.set)
+        relay.start()
+        wait(lambda: pump)
+        relay.stop()
+    now[0] += 1.0
+    go.set()
+    wait(lambda: not pump[0].is_alive())
+    test.assertEqual([p.get("data") for p in parts], [None, b"k1", b"m2"])
+
+
 def wait(pred, timeout=10.0):
     end = time.monotonic() + timeout
     while time.monotonic() < end:
@@ -483,6 +517,13 @@ class RelayTests(unittest.TestCase):
         go.set()
         wait(lambda: not pump[0].is_alive() or len(self.parts) > count)
         self.assertEqual(len(self.parts), count)
+
+    def test_stop_during_a_held_flush_sends_no_keyframe_after_it(self):
+        def make(on_video, clock):
+            relay = camera.Relay(lambda: self.url, on_video, log=lambda *a: None, clock=clock)
+            self.addCleanup(relay.close)
+            return relay
+        stop_during_a_held_flush(self, make, "Remuxer")
 
 
 if __name__ == "__main__":

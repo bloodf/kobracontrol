@@ -565,7 +565,9 @@ class Relay(Camera):
 
     def _pour(self, read, parser, over, played):
         """The stream's chunks through the parser (its init and fragments) to the page, until it ends or over()."""
-        batch = fmp4.FragmentBatch(self._emit, self.clock)
+        # over() per message: a keyframe's add() sends the held fragments, then the keyframe, and a stop() may land
+        # while the first is in delivery
+        batch = fmp4.FragmentBatch(lambda event: over() or self._emit(event), self.clock)
         while not over():
             chunk = read()
             if not chunk:
